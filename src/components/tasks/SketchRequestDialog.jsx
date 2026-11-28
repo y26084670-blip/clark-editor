@@ -17,6 +17,7 @@ import {
 import { femmCurrents, importFemm } from "../../services/femmGeometryImport.js";
 import { createStoredZip } from "../../services/zipStore.js";
 import { validateTaskName } from "../../services/taskDirectoryService.js";
+import { GeometryExamplesDialog } from "./GeometryExamplesDialog.jsx";
 import "./SketchRequestDialog.css";
 
 const headings = {
@@ -39,6 +40,7 @@ export function SketchRequestDialog(props) {
     version = 0,
     sourceVersion = 0,
     editedCondition = false;
+  const [examplesOpen, setExamplesOpen] = createSignal(false);
   const [variant, setVariant] = createSignal(0),
     [files, setFiles] = createSignal([]);
   const [title, setTitle] = createSignal(""),
@@ -80,6 +82,11 @@ export function SketchRequestDialog(props) {
     if (fileInput) fileInput.value = "";
   }
   function attach(items) {
+    if (!direct()) {
+      const selection = new DataTransfer();
+      for (const file of items) selection.items.add(file);
+      fileInput.files = selection.files;
+    }
     setFiles(items.map((file) => ({ file, url: URL.createObjectURL(file) })));
   }
   async function selectExample(index) {
@@ -120,9 +127,20 @@ export function SketchRequestDialog(props) {
       if (own === sourceVersion) setLoading(false);
     }
   }
+  function applyExample(index) {
+    if (index >= 0) {
+      void selectExample(index);
+    } else if (variant() >= 0) {
+      reset();
+      setVariant(-1);
+      setTitle("");
+      if (!editedCondition) setDescription(ownCondition[props.mode]);
+    }
+  }
   createEffect(() => {
     const mode = props.mode;
     untrack(() => {
+      setExamplesOpen(false);
       if (mode) {
         if (!dialog.open) dialog.showModal();
         void selectExample(0);
@@ -314,40 +332,41 @@ export function SketchRequestDialog(props) {
             <p>Распакуйте полученный от ИИ ZIP в каталог задания и проверьте модель в Editor. Папка <code>input3XX</code> должна лежать непосредственно в каталоге задания.</p>
           </section>
         </Show>
-        <label>
-          Пример
-          <select
-            aria-label="Пример"
-            value={variant()}
-            disabled={saving()}
-            onChange={(e) => void selectExample(Number(e.currentTarget.value))}
-          >
-            <Show when={variant() < 0}>
-              <option value="-1" disabled>
-                Свои файлы
-              </option>
-            </Show>
-            <For each={examples[props.mode] ?? []}>
-              {(sample, i) => (
-                <option value={i()} selected={variant() === i()}>
-                  {sample.label}
+        <Show when={direct()}>
+          <label>
+            Пример
+            <select
+              aria-label="Пример"
+              value={variant()}
+              disabled={saving()}
+              onChange={(e) => void selectExample(Number(e.currentTarget.value))}
+            >
+              <Show when={variant() < 0}>
+                <option value="-1" disabled>
+                  Свои файлы
                 </option>
-              )}
-            </For>
-          </select>
-        </label>
-        <Show when={!direct() && variant() >= 0}>
-          <p class="geometry-example-reference">
-            <a href={geometryAsset("frame-reference.zip")} download>Скачать контрольное задание CLARK для примера</a>
-            {" "}
-            <span class="geometry-example-attribution">
-              По сведениям владельца проекта, пример подготовлен в обычном чате ChatGPT Pro с моделью GPT-6.x Sol. Точный номер выпуска не зафиксирован.
-            </span>
-          </p>
+              </Show>
+              <For each={examples.direct}>
+                {(sample, i) => (
+                  <option value={i()} selected={variant() === i()}>
+                    {sample.label}
+                  </option>
+                )}
+              </For>
+            </select>
+          </label>
         </Show>
-        <label>
-          {direct() ? "Название задания" : "Название запроса"}
+        <div classList={{ "geometry-request-fields": !direct() }}>
+          <div class="geometry-title-heading">
+            <label for="geometry-request-title">{direct() ? "Название задания" : "Название запроса"}</label>
+            <Show when={!direct()}>
+              <button type="button" class="geometry-examples-trigger" aria-haspopup="dialog" onClick={() => setExamplesOpen(true)}>
+                примеры
+              </button>
+            </Show>
+          </div>
           <input
+            id="geometry-request-title"
             value={title()}
             disabled={loading() || saving()}
             maxLength={120}
@@ -356,10 +375,11 @@ export function SketchRequestDialog(props) {
               setTitle(e.currentTarget.value);
             }}
           />
-        </label>
-        <label>
-          Заменить исходные файлы
+          <label for="geometry-source-files">
+            {props.mode === "sketch" ? "Файлы эскизов" : "Заменить исходные файлы"}
+          </label>
           <input
+            id="geometry-source-files"
             type="file"
             ref={fileInput}
             accept={accept[props.mode]}
@@ -367,26 +387,27 @@ export function SketchRequestDialog(props) {
             disabled={saving()}
             onChange={replaceFiles}
           />
-        </label>
+        </div>
         <Show when={loading()}>
           <p role="status">Чтение исходных файлов…</p>
         </Show>
-        <div class="sketch-request-previews">
-          <For each={files()}>
-            {(item) => (
-              <figure>
-                <Show when={props.mode === "sketch"}>
+        <Show when={props.mode === "sketch"}>
+          <div class="sketch-request-previews" role="group" aria-label="Миниатюры эскизов">
+            <For each={files()} fallback={<span class="geometry-sketch-placeholder">место для загруженных эскизов</span>}>
+              {(item) => (
+                <figure>
                   <img src={item.url} alt={item.file.name} />
-                </Show>
-                <figcaption>
-                  <a href={item.url} download={item.file.name}>
-                    {item.file.name}
-                  </a>
-                </figcaption>
-              </figure>
-            )}
-          </For>
-        </div>
+                  <figcaption>{item.file.name}</figcaption>
+                </figure>
+              )}
+            </For>
+          </div>
+        </Show>
+        <Show when={direct() && files().length}>
+          <div class="sketch-request-previews">
+            <figure><figcaption><a href={files()[0].url} download={files()[0].file.name}>{files()[0].file.name}</a></figcaption></figure>
+          </div>
+        </Show>
         <Show when={!direct()}>
           <div class="geometry-instruction-heading">
             <label for="geometry-user-instructions">Инструкции пользователя по задаче</label>
@@ -547,6 +568,15 @@ export function SketchRequestDialog(props) {
           Закрыть
         </button>
       </footer>
+      <Show when={examplesOpen() && !direct() && props.mode}>
+        <GeometryExamplesDialog
+          mode={props.mode}
+          activeIndex={variant()}
+          files={files()}
+          onApply={applyExample}
+          onClose={() => setExamplesOpen(false)}
+        />
+      </Show>
     </dialog>
   );
 }

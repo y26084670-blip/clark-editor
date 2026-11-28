@@ -1,6 +1,7 @@
-.sketch-request-dialog { width: min(800px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); box-sizing: border-box; padding: 0; border: 1px solid #667686; border-radius: 8px; background: #1d2228; color: #edf2f7; color-scheme: dark; }
-.sketch-request-dialog::backdrop { background: rgb(0 0 0 / 58%); }
-.sketch-request-dialog[open] { display: flex; flex-direction: column; }
+.sketch-request-dialog, .geometry-examples-dialog { width: min(800px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); box-sizing: border-box; padding: 0; border: 1px solid #667686; border-radius: 8px; background: #1d2228; color: #edf2f7; color-scheme: dark; }
+.geometry-examples-dialog { width: min(460px, calc(100vw - 32px)); }
+.sketch-request-dialog::backdrop, .geometry-examples-dialog::backdrop { background: rgb(0 0 0 / 58%); }
+.sketch-request-dialog[open], .geometry-examples-dialog[open] { display: flex; flex-direction: column; }
 .sketch-request-dialog header, .sketch-request-dialog footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 18px; flex-shrink: 0; }
 .sketch-request-dialog header { border-bottom: 1px solid #46515e; }
 .sketch-request-dialog footer { border-top: 1px solid #46515e; justify-content: flex-start; flex-wrap: nowrap; gap: 8px; overflow-x: auto; }
@@ -15,7 +16,7 @@
 .geometry-chat-workflow th:first-child { width: 35%; }
 .geometry-chat-workflow td small { display: block; margin-top: 2px; }
 .geometry-chat-workflow p { margin: 8px 0; }
-.geometry-chat-workflow > p, .geometry-example-attribution { color: #b8bec5; font-weight: 400; }
+.geometry-chat-workflow > p, .geometry-example-attribution, .geometry-sketch-placeholder, .sketch-request-previews figcaption { color: #b8bec5; }
 .geometry-chat-note { padding-left: 9px; border-left: 3px solid #8eaac2; }
 .geometry-example-reference { margin: 4px 0 12px; }
 .geometry-instruction-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin-top: 12px; }
@@ -29,10 +30,22 @@
 .sketch-request-dialog a { color: #9ed0ff; }
 .sketch-request-dialog summary { cursor: pointer; }
 .sketch-request-dialog .sketch-request-primary { background: #234c72; }
+.geometry-request-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: "title sources" "name picker"; align-items: baseline; gap: 5px 12px; margin-top: 12px; }
+.geometry-request-fields .geometry-title-heading { grid-area: title; display: flex; align-items: baseline; gap: 8px; }
+.geometry-request-fields label { margin: 0; }
+.geometry-request-fields label[for="geometry-source-files"] { grid-area: sources; }
+.geometry-request-fields input { min-width: 0; margin: 0; align-self: stretch; }
+.geometry-request-fields #geometry-request-title { grid-area: name; }
+.geometry-request-fields #geometry-source-files { grid-area: picker; }
+.sketch-request-dialog .geometry-examples-trigger { color: #b8bec5; padding: 2px 6px; }
+.sketch-request-dialog :is(small, a, .geometry-chat-workflow > p, .geometry-example-attribution, .geometry-examples-trigger, .geometry-sketch-placeholder, figcaption, .sketch-request-error) { font-size: 8pt; font-weight: 400; }
+.sketch-request-dialog :is(small, .geometry-chat-workflow > p) code { font-size: inherit; }
 .sketch-request-previews { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 10px; }
+.sketch-request-previews[role="group"] { min-height: 118px; align-items: center; }
+.geometry-sketch-placeholder { width: 100%; text-align: center; }
 .sketch-request-previews figure { margin: 0; width: 150px; }
-.sketch-request-previews img { width: 150px; height: 100px; object-fit: contain; background: #111820; }
-.sketch-request-previews figcaption { font-size: 12px; overflow-wrap: anywhere; }
+.sketch-request-previews img { display: block; width: 150px; height: 100px; object-fit: contain; background: #111820; }
+.sketch-request-previews figcaption { overflow-wrap: anywhere; }
 .sketch-request-error { color: #ffaaaa; white-space: pre-wrap; }
 .sketch-request-error:empty { display: none; }
 .sketch-request-result { border-top: 1px solid #46515e; margin-top: 16px; padding-top: 14px; }
@@ -42,3 +55,7 @@
 .geometry-currents { display: grid; grid-template-columns: repeat(auto-fit,minmax(74px,1fr)); gap: 8px; border: 1px solid #46515e; }
 .geometry-currents label { margin: 0; }
 .sketch-request-dialog footer { flex-wrap: wrap; }
+@media (max-width: 520px) {
+  .geometry-request-fields { grid-template-columns: minmax(0, 1fr); grid-template-areas: "title" "name" "sources" "picker"; }
+  .geometry-request-fields label[for="geometry-source-files"] { margin-top: 6px; }
+}

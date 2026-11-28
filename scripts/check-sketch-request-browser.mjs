@@ -36,12 +36,20 @@ page.on("request", req => { if (/chatgpt\.com|api\.openai\.com/u.test(req.url())
 const check = (name, condition) => { assert.ok(condition, name); checks.push(name); console.log("PASS", name); };
 const button = name => page.getByRole("button", { name, exact: true });
 const dialog = page.locator(".sketch-request-dialog");
+const examplesButton = dialog.getByRole("button", { name: "примеры", exact: true });
+const examplesDialog = page.getByRole("dialog", { name: "Примеры", exact: true });
+const exampleSelect = examplesDialog.getByRole("combobox", { name: "Пример", exact: true });
+const applyExample = () => examplesDialog.getByRole("button", { name: "Применить", exact: true }).click();
 const workflow = dialog.getByRole("region", { name: "Порядок работы с ИИ", exact: true });
 const chatTable = workflow.getByRole("table");
 const removedFollowUp = "После первой выдачи объяснить";
 const repeatabilityNote = "Повторный запрос может дать другую геометрию. Даже у одной модели при тех же исходниках могут различаться число крупных ШГ, положение их границ и внутреннее разбиение";
 
-async function checkChatTable(packageName) {
+async function checkSmallText(nodes) {
+  const sizes = await nodes.evaluateAll(items => items.map(node => getComputedStyle(node).fontSize));
+  assert.ok(sizes.length > 0 && sizes.every(size => Math.abs(parseFloat(size) - 8 * 96 / 72) < 0.01));
+}
+async function checkChatTable(packageName, source) {
   assert.deepEqual(await chatTable.getByRole("columnheader").allTextContents(), ["Что приложить", "Что написать в чате"]);
   const rows = chatTable.locator("tbody tr");
   assert.equal(await rows.count(), 2);
@@ -57,16 +65,50 @@ async function checkChatTable(packageName) {
   assert.equal((await note.innerText()).trim(), repeatabilityNote);
   check(packageName + " — both attachments have the corresponding chat prompts and a static note below",
     await note.isVisible() && await note.evaluate(el => el.previousElementSibling?.tagName === "TABLE"));
-  const supportingText = dialog.locator(".geometry-chat-workflow > p, .geometry-chat-workflow code, .geometry-example-attribution");
+  const supportingText = workflow.locator(":scope > p, code");
   const styles = await supportingText.evaluateAll(nodes => nodes.map(node => {
     const { color, fontWeight } = getComputedStyle(node);
     return { color, fontWeight };
   }));
   const promptColor = await task.last().evaluate(node => getComputedStyle(node).color);
-  const referenceColor = await dialog.locator(".geometry-example-reference a").evaluate(node => getComputedStyle(node).color);
-  check(packageName + " — the three notes and the attribution use regular muted text distinct from prompts and links",
-    styles.length === 5 && styles.every(style => style.color === styles[0].color && style.fontWeight === "400")
-    && styles[0].color !== promptColor && styles[0].color !== referenceColor);
+  await checkSmallText(dialog.locator("small, small code, .geometry-chat-workflow > p, .geometry-chat-workflow code, a, .geometry-examples-trigger, figcaption"));
+  check(packageName + " — notes and auxiliary text are 8pt, and chat commands retain their own emphasis",
+    styles.length === 4 && styles.every(style => style.color === styles[0].color && style.fontWeight === "400")
+    && styles[0].color !== promptColor);
+  check(packageName + " — the main panel has no example list or source and reference download links",
+    await dialog.getByRole("combobox").count() === 0 && await dialog.getByRole("link", { name: source }).count() === 0
+    && await dialog.locator(".geometry-example-reference").count() === 0);
+  check(packageName + " — the native file field shows the loaded example", await dialog.locator("#geometry-source-files").evaluate(input => input.files[0]?.name) === source);
+  for (const [width, height] of [[1100, 600], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    check(packageName + " — title and file picker occupy equal columns with aligned labels at " + width,
+      await dialog.locator(".geometry-request-fields").evaluate(fields => {
+        const bounds = selector => fields.querySelector(selector).getBoundingClientRect();
+        const name = bounds("#geometry-request-title"), file = bounds("#geometry-source-files");
+        const nameLabel = bounds('label[for="geometry-request-title"]'), fileLabel = bounds('label[for="geometry-source-files"]');
+        const examples = bounds(".geometry-examples-trigger");
+        return Math.abs(name.width - file.width) <= 1 && Math.abs(name.top - file.top) <= 1 && file.left > name.right
+          && Math.abs(nameLabel.top - fileLabel.top) <= 1 && examples.left >= nameLabel.right && examples.right <= name.right
+          && Math.abs(name.width * 2 + parseFloat(getComputedStyle(fields).columnGap) - fields.clientWidth) <= 1;
+      }));
+  }
+  await examplesButton.click();
+  assert.equal(await exampleSelect.inputValue(), "0");
+  const reference = examplesDialog.locator(".geometry-example-reference");
+  assert.equal(await reference.getByRole("link").getAttribute("href"), "/clark-editor/geometry/frame-reference.zip");
+  assert.match(await reference.innerText(), /ChatGPT Pro с моделью GPT-6\.x Sol/);
+  const attribution = await reference.locator("span").evaluate(node => [getComputedStyle(node).color, getComputedStyle(node).fontWeight]);
+  assert.deepEqual(attribution, [styles[0].color, "400"]);
+  await checkSmallText(examplesDialog.locator("a, .geometry-example-attribution"));
+  const download = page.waitForEvent("download");
+  await examplesDialog.getByRole("link", { name: source, exact: true }).click();
+  const file = await download;
+  assert.equal(file.suggestedFilename(), source);
+  const downloaded = await readFile(await file.path());
+  check(packageName + " — the modal identifies the reference and downloads the selected example source",
+    downloaded.equals(await readFile(path.join(root, "public/geometry", source))));
+  await examplesDialog.getByRole("button", {name:"Закрыть", exact:true}).click();
+  check(packageName + " — closing examples returns focus to the main form", await examplesButton.evaluate(node => node === document.activeElement));
 }
 const aiSection = page.locator(".side-panel details").filter({ hasText: "Подготовка геометрии" });
 const command = aiSection.getByRole("button", { name: "Запрос к ИИ по эскизу…", exact: true });
@@ -81,10 +123,12 @@ const snapshot = () => page.evaluate(() => taskFixture.snapshot());
 const addImage = buffer => dialog.locator('input[type="file"]').setInputFiles({ name: "Эскиз.png", mimeType: "image/png", buffer });
 async function checkPickerCancel(mode) {
   const state = () => dialog.evaluate(el => ({
-    open: el.open, example: el.querySelector("select").value,
+    open: el.open, example: el.querySelector("select")?.value,
     title: el.querySelector("input:not([type=file])").value,
     instructions: el.querySelector("textarea")?.value,
-    sources: [...el.querySelectorAll("figcaption a")].map(a => [a.download, a.href]),
+    sources: [...el.querySelector("input[type=file]").files].map(file => file.name),
+    captions: [...el.querySelectorAll("figcaption")].map(node => node.textContent),
+    previews: [...el.querySelectorAll("figure img")].map(img => img.src),
     ready: !el.querySelector("footer button:nth-of-type(2)").disabled,
   }));
   const before = await state();
@@ -164,13 +208,12 @@ try {
   const condition = dialog.getByLabel("Инструкции пользователя по задаче", { exact: true });
   await page.waitForFunction(() => document.querySelector(".sketch-request-dialog textarea")?.value.includes("μr=500"));
   const defaultCondition = await condition.inputValue();
-  await checkChatTable("Подготовленный пакет эскиза");
+  await checkChatTable("Подготовленный пакет эскиза", "frame.svg");
   check("workflow retains the steps for preparing the package and unpacking the result",
     (await workflow.innerText()).includes("Скачать пакет ZIP") && (await workflow.innerText()).toLowerCase().includes("распакуйте"));
-  check("the editable field identifies its file and the example explains its origin",
+  check("the editable field identifies its file",
     await condition.getAttribute("aria-describedby") === "geometry-instruction-file"
-    && await dialog.locator("#geometry-instruction-file code").innerText() === "REQUEST.md"
-    && (await dialog.locator(".geometry-example-reference").innerText()).includes("ChatGPT Pro с моделью GPT-6.x Sol"));
+    && await dialog.locator("#geometry-instruction-file code").innerText() === "REQUEST.md");
   for (const width of [320, 390, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     check("table and cell text fit without horizontal scrolling at " + width + "px", await chatTable.evaluate(table => {
@@ -187,6 +230,13 @@ try {
     && await dialog.getByRole('link',{name:'Скачать REQUEST.md отдельно',exact:true}).count() === 0);
   await prepare.click(); await readyZip();
   await checkPickerCancel("sketch prototype");
+  await examplesButton.click();
+  await exampleSelect.selectOption("1");
+  await examplesDialog.getByRole("link", {name:"frame.png",exact:true}).waitFor();
+  await page.keyboard.press("Escape");
+  check("browsing another example and pressing Escape preserves the original sketch and prepared ZIP",
+    !(await examplesDialog.isVisible()) && await dialog.locator("img[alt='frame.svg']").isVisible()
+    && await condition.inputValue() === defaultCondition && await dialog.getByRole("button", {name:"Скачать пакет ZIP",exact:true}).isEnabled());
   await requestFromZip("REQUEST-default.md");
   const defaultRequest = await readFile(path.join(out, "REQUEST-default.md"), "utf8");
   check("unchanged example is exported as the user condition", defaultRequest.includes(defaultCondition) && defaultRequest.includes("в корень итогового ZIP"));
@@ -227,6 +277,29 @@ try {
   await open(); await dialog.waitFor({ state: "visible" });
   await dialog.getByText("frame.svg", { exact:true }).waitFor();
   check("fresh sketch includes a ready prototype", await prepare.isEnabled());
+  await examplesButton.click(); await exampleSelect.selectOption("-1"); await applyExample();
+  const previews = dialog.getByRole("group", {name:"Миниатюры эскизов"});
+  const placeholder = previews.getByText("место для загруженных эскизов", {exact:true});
+  await checkSmallText(placeholder);
+  check("own files starts with a centered gray placeholder in the empty thumbnail row", await placeholder.evaluate(node => {
+    const row = node.parentElement.getBoundingClientRect(), text = document.createRange();
+    text.selectNodeContents(node);
+    const bounds = text.getBoundingClientRect();
+    return row.height >= 100 && Math.abs(bounds.x + bounds.width / 2 - row.x - row.width / 2) < 2
+      && Math.abs(bounds.y + bounds.height / 2 - row.y - row.height / 2) < 3
+      && getComputedStyle(node).color === "rgb(184, 190, 197)";
+  }) && await prepare.isDisabled() && await dialog.locator("#geometry-source-files").evaluate(input => input.files.length === 0));
+  await dialog.getByLabel("Файлы эскизов", {exact:true}).setInputFiles(["front.png", "side.png"].map(name => ({ name, mimeType: "image/png", buffer: png })));
+  await previews.getByRole("img", {name:"side.png"}).waitFor();
+  assert.equal(await placeholder.count(), 0);
+  await examplesButton.click();
+  check("both uploaded sketches retain thumbnails and downloadable originals in the examples window",
+    await exampleSelect.inputValue() === "-1" && await examplesDialog.getByRole("link").count() === 2
+    && await examplesDialog.getByRole("link", {name:"side.png"}).getAttribute("download") === "side.png"
+    && await previews.locator("img").count() === 2);
+  await applyExample();
+  assert.equal(await previews.getByRole("img").count(), 2);
+  assert.deepEqual(await dialog.locator("#geometry-source-files").evaluate(input => [...input.files].map(file => file.name)), ["front.png", "side.png"]);
   await addImage(png);
   await dialog.getByLabel("Название запроса", { exact: true }).fill("Блок по наброску");
   await dialog.getByLabel("Инструкции пользователя по задаче", { exact: true }).fill("Длина 40 мм; остальные размеры уточнить.");
@@ -285,9 +358,8 @@ try {
   await page.keyboard.press("Escape"); await dialog.waitFor({ state: "hidden" });
   check("closing keeps the loaded dirty task untouched", JSON.stringify(await snapshot()) === JSON.stringify(before));
   await open();
-  const select = dialog.getByLabel("Пример", { exact: true });
-  await select.selectOption("1");
-  await dialog.getByRole("link", {name:"frame.png", exact:true}).waitFor();
+  await examplesButton.click(); await exampleSelect.selectOption("1"); await applyExample();
+  await dialog.getByRole("img", {name:"frame.png", exact:true}).waitFor();
   const pngCondition = await condition.inputValue();
   check("PNG prototype includes matching editable drawing instructions", pngCondition.includes("frame.png") && !pngCondition.includes("SVG"));
   check("the PNG example omits the follow-up question", !pngCondition.includes(removedFollowUp));
@@ -295,8 +367,8 @@ try {
 
   const meshAction = aiSection.getByRole("button", {name:"Запрос к ИИ по сетке…", exact:true});
   await open(meshAction);
-  await dialog.getByRole("link", {name:"frame.msh", exact:true}).waitFor();
-  await checkChatTable("Подготовленный пакет сетки");
+  await page.waitForFunction(() => document.querySelector("#geometry-source-files").files[0]?.name === "frame.msh");
+  await checkChatTable("Подготовленный пакет сетки", "frame.msh");
   const meshText = dialog.getByLabel("Инструкции пользователя по задаче", {exact:true});
   const meshCondition = await meshText.inputValue();
   check("mesh example is ready with tagged frame and magnet regions", meshCondition.includes("группа 2 magnet"));
@@ -313,7 +385,8 @@ try {
 
   const directAction = aiSection.getByRole("button", {name:"Прямой импорт геометрии…", exact:true});
   await open(directAction);
-  check("the procedural importer keeps its own workflow", await workflow.count() === 0);
+  const select = dialog.getByLabel("Пример", { exact: true });
+  check("the procedural importer keeps its own workflow", await workflow.count() === 0 && await select.isVisible() && await examplesButton.count() === 0);
   const buildTask = dialog.getByRole("button", {name:"Построить задание", exact:true});
   const saveTask = dialog.getByRole("button", {name:"Сохранить в проект", exact:true});
   for (const [i, file] of [[0,"TVV320_1.fem"],[1,"TVV320_2.fem"],[2,"magnet.step"]]) {
