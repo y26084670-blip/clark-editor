@@ -339,7 +339,10 @@ export function SketchRequestDialog(props) {
         <Show when={!direct() && variant() >= 0}>
           <p class="geometry-example-reference">
             <a href={geometryAsset("frame-reference.zip")} download>Скачать контрольное задание CLARK для примера</a>
-            {" "}По сведениям владельца проекта, пример подготовлен в обычном чате ChatGPT Pro с моделью GPT-6.x Sol. Точный номер выпуска не зафиксирован.
+            {" "}
+            <span class="geometry-example-attribution">
+              По сведениям владельца проекта, пример подготовлен в обычном чате ChatGPT Pro с моделью GPT-6.x Sol. Точный номер выпуска не зафиксирован.
+            </span>
           </p>
         </Show>
         <label>

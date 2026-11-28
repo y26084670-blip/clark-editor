@@ -38,6 +38,7 @@ const button = name => page.getByRole("button", { name, exact: true });
 const dialog = page.locator(".sketch-request-dialog");
 const workflow = dialog.getByRole("region", { name: "Порядок работы с ИИ", exact: true });
 const chatTable = workflow.getByRole("table");
+const removedFollowUp = "После первой выдачи объяснить";
 const repeatabilityNote = "Повторный запрос может дать другую геометрию. Даже у одной модели при тех же исходниках могут различаться число крупных ШГ, положение их границ и внутреннее разбиение";
 
 async function checkChatTable(packageName) {
@@ -56,6 +57,16 @@ async function checkChatTable(packageName) {
   assert.equal((await note.innerText()).trim(), repeatabilityNote);
   check(packageName + " — both attachments have the corresponding chat prompts and a static note below",
     await note.isVisible() && await note.evaluate(el => el.previousElementSibling?.tagName === "TABLE"));
+  const supportingText = dialog.locator(".geometry-chat-workflow > p, .geometry-chat-workflow code, .geometry-example-attribution");
+  const styles = await supportingText.evaluateAll(nodes => nodes.map(node => {
+    const { color, fontWeight } = getComputedStyle(node);
+    return { color, fontWeight };
+  }));
+  const promptColor = await task.last().evaluate(node => getComputedStyle(node).color);
+  const referenceColor = await dialog.locator(".geometry-example-reference a").evaluate(node => getComputedStyle(node).color);
+  check(packageName + " — the three notes and the attribution use regular muted text distinct from prompts and links",
+    styles.length === 5 && styles.every(style => style.color === styles[0].color && style.fontWeight === "400")
+    && styles[0].color !== promptColor && styles[0].color !== referenceColor);
 }
 const aiSection = page.locator(".side-panel details").filter({ hasText: "Подготовка геометрии" });
 const command = aiSection.getByRole("button", { name: "Запрос к ИИ по эскизу…", exact: true });
@@ -179,6 +190,8 @@ try {
   await requestFromZip("REQUEST-default.md");
   const defaultRequest = await readFile(path.join(out, "REQUEST-default.md"), "utf8");
   check("unchanged example is exported as the user condition", defaultRequest.includes(defaultCondition) && defaultRequest.includes("в корень итогового ZIP"));
+  check("the SVG example omits the follow-up question in the panel and REQUEST.md",
+    !defaultCondition.includes(removedFollowUp) && !defaultRequest.includes(removedFollowUp));
   await condition.focus(); await condition.press("Control+End"); await condition.pressSequentially("; материал назначу позже");
   check("typing preserves the starting text", await condition.inputValue() === defaultCondition + "; материал назначу позже");
   await condition.fill("d=12 мм, использовать не более 12 шестигранников");
@@ -275,7 +288,9 @@ try {
   const select = dialog.getByLabel("Пример", { exact: true });
   await select.selectOption("1");
   await dialog.getByRole("link", {name:"frame.png", exact:true}).waitFor();
-  check("PNG prototype includes matching editable drawing instructions", (await condition.inputValue()).includes("frame.png") && !(await condition.inputValue()).includes("SVG"));
+  const pngCondition = await condition.inputValue();
+  check("PNG prototype includes matching editable drawing instructions", pngCondition.includes("frame.png") && !pngCondition.includes("SVG"));
+  check("the PNG example omits the follow-up question", !pngCondition.includes(removedFollowUp));
   await prepare.click(); await readyZip(); await downloadZip("example-png.zip"); await close();
 
   const meshAction = aiSection.getByRole("button", {name:"Запрос к ИИ по сетке…", exact:true});
@@ -283,8 +298,12 @@ try {
   await dialog.getByRole("link", {name:"frame.msh", exact:true}).waitFor();
   await checkChatTable("Подготовленный пакет сетки");
   const meshText = dialog.getByLabel("Инструкции пользователя по задаче", {exact:true});
-  check("mesh example is ready with tagged frame and magnet regions", (await meshText.inputValue()).includes("группа 2 magnet"));
-  await prepare.click(); await readyZip(); await checkPickerCancel("mesh"); await downloadZip("example-mesh.zip");
+  const meshCondition = await meshText.inputValue();
+  check("mesh example is ready with tagged frame and magnet regions", meshCondition.includes("группа 2 magnet"));
+  await prepare.click(); await readyZip(); await checkPickerCancel("mesh");
+  const meshRequest = await requestFromZip("example-mesh.md");
+  check("mesh REQUEST.md contains the editable example without the follow-up question",
+    meshRequest.includes(meshCondition) && !meshRequest.includes(removedFollowUp));
   await meshText.fill("Экструзия 20 мм");
   await dialog.locator('input[type=file]').setInputFiles(path.join(root,"public/geometry/frame.msh"));
   check("changing the mesh preserves a manually edited condition", await meshText.inputValue() === "Экструзия 20 мм");

@@ -15,6 +15,7 @@
 .geometry-chat-workflow th:first-child { width: 35%; }
 .geometry-chat-workflow td small { display: block; margin-top: 2px; }
 .geometry-chat-workflow p { margin: 8px 0; }
+.geometry-chat-workflow > p, .geometry-example-attribution { color: #b8bec5; font-weight: 400; }
 .geometry-chat-note { padding-left: 9px; border-left: 3px solid #8eaac2; }
 .geometry-example-reference { margin: 4px 0 12px; }
 .geometry-instruction-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin-top: 12px; }
