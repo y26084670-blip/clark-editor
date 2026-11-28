@@ -97,7 +97,7 @@ async function applyFirstExample() {
   await applyExample();
 }
 async function checkChatTable(packageName, source) {
-  assert.deepEqual(await chatTable.getByRole("columnheader").allTextContents(), ["Что приложить", "Что написать в чате"]);
+  assert.deepEqual(await chatTable.getByRole("columnheader").allTextContents(), ["Что приложить", "Что написать в чате (минимум)"]);
   const rows = chatTable.locator("tbody tr");
   assert.equal(await rows.count(), 2);
   const context = rows.nth(0).getByRole("cell");

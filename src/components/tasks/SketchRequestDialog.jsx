@@ -315,7 +315,7 @@ export function SketchRequestDialog(props) {
             <h3 id="geometry-chat-workflow-title">Порядок работы с ИИ</h3>
             <table aria-labelledby="geometry-chat-workflow-title">
               <thead>
-                <tr><th scope="col">Что приложить</th><th scope="col">Что написать в чате</th></tr>
+                <tr><th scope="col">Что приложить</th><th scope="col">Что написать в чате (минимум)</th></tr>
               </thead>
               <tbody>
                 <tr>
