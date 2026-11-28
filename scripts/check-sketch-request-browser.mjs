@@ -2,6 +2,7 @@
 import { chooseProjectDisk } from "./browser-project-access.mjs";
 import { createServer } from "vite";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -96,6 +97,21 @@ async function applyFirstExample() {
   await exampleSelect.selectOption("0");
   await applyExample();
 }
+async function checkFieldLayout(label) {
+  for (const [width, height] of [[1100, 600], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    check(label + " — title and file picker occupy equal columns with aligned labels at " + width,
+      await dialog.locator(".geometry-request-fields").evaluate(fields => {
+        const bounds = selector => fields.querySelector(selector).getBoundingClientRect();
+        const name = bounds("#geometry-request-title"), file = bounds("#geometry-source-files");
+        const nameLabel = bounds('label[for="geometry-request-title"]'), fileLabel = bounds('label[for="geometry-source-files"]');
+        const examples = bounds(".geometry-examples-trigger");
+        return Math.abs(name.width - file.width) <= 1 && Math.abs(name.top - file.top) <= 1 && file.left > name.right
+          && Math.abs(nameLabel.top - fileLabel.top) <= 1 && examples.left >= nameLabel.right && examples.right <= name.right
+          && Math.abs(name.width * 2 + parseFloat(getComputedStyle(fields).columnGap) - fields.clientWidth) <= 1;
+      }));
+  }
+}
 async function checkChatTable(packageName, source) {
   assert.deepEqual(await chatTable.getByRole("columnheader").allTextContents(), ["Что приложить", "Что написать в чате (минимум)"]);
   const rows = chatTable.locator("tbody tr");
@@ -126,19 +142,7 @@ async function checkChatTable(packageName, source) {
     await dialog.getByRole("combobox").count() === 0 && await dialog.getByRole("link", { name: source }).count() === 0
     && await dialog.locator(".geometry-example-reference").count() === 0);
   check(packageName + " — the native file field shows the loaded example", await dialog.locator("#geometry-source-files").evaluate(input => input.files[0]?.name) === source);
-  for (const [width, height] of [[1100, 600], [1440, 900]]) {
-    await page.setViewportSize({ width, height });
-    check(packageName + " — title and file picker occupy equal columns with aligned labels at " + width,
-      await dialog.locator(".geometry-request-fields").evaluate(fields => {
-        const bounds = selector => fields.querySelector(selector).getBoundingClientRect();
-        const name = bounds("#geometry-request-title"), file = bounds("#geometry-source-files");
-        const nameLabel = bounds('label[for="geometry-request-title"]'), fileLabel = bounds('label[for="geometry-source-files"]');
-        const examples = bounds(".geometry-examples-trigger");
-        return Math.abs(name.width - file.width) <= 1 && Math.abs(name.top - file.top) <= 1 && file.left > name.right
-          && Math.abs(nameLabel.top - fileLabel.top) <= 1 && examples.left >= nameLabel.right && examples.right <= name.right
-          && Math.abs(name.width * 2 + parseFloat(getComputedStyle(fields).columnGap) - fields.clientWidth) <= 1;
-      }));
-  }
+  await checkFieldLayout(packageName);
   await examplesButton.click();
   assert.equal(await exampleSelect.inputValue(), "0");
   const reference = examplesDialog.locator(".geometry-example-reference");
@@ -159,6 +163,10 @@ async function checkChatTable(packageName, source) {
 }
 const aiSection = page.locator(".side-panel details").filter({ hasText: "Подготовка геометрии" });
 const command = aiSection.getByRole("button", { name: "Запрос к ИИ по эскизу…", exact: true });
+const directAction = aiSection.getByRole("button", {name:"Прямой импорт геометрии…", exact:true});
+const buildTask = dialog.getByRole("button", {name:"Построить задание", exact:true});
+const downloadTask = dialog.getByRole("button", {name:"Скачать задание ZIP", exact:true});
+const saveTask = dialog.getByRole("button", {name:"Сохранить в проект", exact:true});
 const prepare = dialog.getByRole("button", { name: "Подготовить ZIP", exact: true });
 const close = () => dialog.getByRole("button", { name: "Закрыть", exact: true }).click();
 const open = async (action = command) => {
@@ -167,6 +175,22 @@ const open = async (action = command) => {
   await action.click();
 };
 const snapshot = () => page.evaluate(() => taskFixture.snapshot());
+const diskFiles = () => page.evaluate(async () => {
+  async function entries(dir, prefix = "") {
+    const result = [];
+    for await (const [name, handle] of dir) {
+      const path = prefix + name;
+      if (handle.kind === "directory") { result.push([path + "/"]); result.push(...await entries(handle, path + "/")); }
+      else {
+        const data = await (await handle.getFile()).arrayBuffer();
+        const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", data))].join(",");
+        result.push([path, hash]);
+      }
+    }
+    return result.sort((a, b) => a[0].localeCompare(b[0]));
+  }
+  return entries(await navigator.storage.getDirectory());
+});
 const addImage = buffer => dialog.locator('input[type="file"]').setInputFiles({ name: "Эскиз.png", mimeType: "image/png", buffer });
 async function checkPickerCancel(mode) {
   const state = () => dialog.evaluate(el => ({
@@ -204,18 +228,25 @@ async function downloadZip(filename, label = "Скачать пакет ZIP") {
 }
 const readyZip = () => page.waitForFunction(() => [...document.querySelectorAll('.sketch-request-dialog footer button')]
   .some(button => button.textContent === 'Скачать пакет ZIP' && !button.disabled));
-async function requestFromZip(filename) {
-  const zipName = filename.replace(/\.md$/i, '.zip'); await downloadZip(zipName);
-  const bytes = await readFile(path.join(out, zipName));
+function zipEntries(bytes) {
+  const entries = new Map();
   for (let offset = 0; bytes.readUInt32LE(offset) === 0x04034b50;) {
     assert.equal(bytes.readUInt16LE(offset + 8), 0, 'expected ZIP/STORE');
     const size = bytes.readUInt32LE(offset + 18), nameSize = bytes.readUInt16LE(offset + 26), extraSize = bytes.readUInt16LE(offset + 28);
     const name = bytes.subarray(offset + 30, offset + 30 + nameSize).toString('utf8');
     const start = offset + 30 + nameSize + extraSize;
-    if (name === 'REQUEST.md') { const text = bytes.subarray(start, start + size).toString('utf8');await writeFile(path.join(out, filename), text);return text; }
+    entries.set(name, bytes.subarray(start, start + size));
     offset = start + size;
   }
-  throw Error('REQUEST.md missing from downloaded ZIP');
+  return entries;
+}
+async function requestFromZip(filename) {
+  const download = await downloadZip(filename.replace(/\.md$/i, ".zip"));
+  const entries = zipEntries(await readFile(await download.path()));
+  assert(entries.has("REQUEST.md"), "REQUEST.md missing from downloaded ZIP");
+  const text = entries.get("REQUEST.md").toString("utf8");
+  await writeFile(path.join(out, filename), text);
+  return text;
 }
 try {
   await page.goto(base + "/clark-editor/__sketch-fixture");
@@ -226,24 +257,10 @@ try {
   await aiSection.locator("summary").press("Enter");
   check("ZIP command is available without disk, project or task", await command.isEnabled());
   const emptyBefore = await snapshot();
-  const filesBefore = await page.evaluate(async () => {
-    async function entries(dir, prefix = "") {
-      const result = [];
-      for await (const [name, handle] of dir) {
-        const path = prefix + name;
-        if (handle.kind === "directory") { result.push([path + "/"]); result.push(...await entries(handle, path + "/")); }
-        else {
-          const data = await (await handle.getFile()).arrayBuffer();
-          const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", data))].join(",");
-          result.push([path, hash]);
-        }
-      }
-      return result.sort((a, b) => a[0].localeCompare(b[0]));
-    }
-    window.sketchFixtureFiles = () => navigator.storage.getDirectory().then(dir => entries(dir));
+  const filesBefore = await diskFiles();
+  await page.evaluate(() => {
     window.sketchOriginalPicker = window.showDirectoryPicker;
     window.showDirectoryPicker = () => { throw new Error("Sketch must not request a project directory"); };
-    return window.sketchFixtureFiles();
   });
   const png = Buffer.from(await page.evaluate(() => {
     const c = document.createElement("canvas"); c.width = 200; c.height = 120;
@@ -312,7 +329,15 @@ try {
   check("sketch and d alone produce a request with layout and trial-dimension rules", minimal.includes("d = 10 мм")
     && minimal.includes("SKETCH-LAYOUT-01") && minimal.includes("ПРОБНЫЕ"));
   check("ZIP preparation creates no task and changes no files or model", JSON.stringify(await snapshot()) === JSON.stringify(emptyBefore)
-    && JSON.stringify(await page.evaluate(() => window.sketchFixtureFiles())) === JSON.stringify(filesBefore));
+    && JSON.stringify(await diskFiles()) === JSON.stringify(filesBefore));
+  await close();
+  await open(directAction);
+  await applyFirstExample();
+  await buildTask.click();
+  await dialog.locator(".sketch-request-result").waitFor();
+  check("without a project the ZIP is available and direct saving explains how to select a project",
+    await downloadTask.isEnabled() && await saveTask.isDisabled()
+    && (await saveTask.getAttribute("title")).includes("выберите локальный проект"));
   await close();
   await page.evaluate(() => { window.showDirectoryPicker = window.sketchOriginalPicker; });
   if (await button("Закрыть дополнительные функции").isVisible()) await button("Закрыть дополнительные функции").click();
@@ -440,31 +465,104 @@ try {
   await checkEmptyRequest("Файлы сетки");
   await close();
 
-  const directAction = aiSection.getByRole("button", {name:"Прямой импорт геометрии…", exact:true});
   await open(directAction);
-  const select = dialog.getByLabel("Пример", { exact: true });
-  check("the procedural importer keeps its own workflow", await workflow.count() === 0 && await select.isVisible() && await examplesButton.count() === 0);
-  const buildTask = dialog.getByRole("button", {name:"Построить задание", exact:true});
-  const saveTask = dialog.getByRole("button", {name:"Сохранить в проект", exact:true});
-  for (const [i, file] of [[0,"TVV320_1.fem"],[1,"TVV320_2.fem"],[2,"magnet.step"]]) {
-    await select.selectOption(String(i));
-    await dialog.getByRole("link", {name:file,exact:true}).waitFor();
+  const titleField = dialog.getByLabel("Название задания", {exact:true});
+  const geometryFile = dialog.getByLabel("Файлы геометрии для импорта", {exact:true});
+  check("direct import starts with a blank name and a single native file field",
+    await titleField.inputValue() === "" && await buildTask.isDisabled() && await workflow.count() === 0
+    && await dialog.getByRole("combobox").count() === 0
+    && await geometryFile.evaluate(el => !el.files.length && !el.multiple && el.accept === ".fem,.step,.stp"));
+  await checkFieldLayout("Direct import");
+  await checkSmallText(examplesButton);
+  const outputHelp = dialog.getByRole("note");
+  check("both output actions explain saving to a project and manually extracting the same task folder",
+    (await outputHelp.innerText()).includes("ZIP содержит папку с теми же исходными данными")
+    && (await saveTask.getAttribute("title")).includes("без скачивания и распаковки ZIP")
+    && (await downloadTask.getAttribute("title")).includes("распакуйте ZIP в каталог проекта")
+    && await saveTask.getAttribute("aria-describedby") === await outputHelp.getAttribute("id")
+    && await downloadTask.getAttribute("aria-describedby") === await outputHelp.getAttribute("id"));
+
+  const directSamples = [
+    ["TVV320_1.fem", "TVV320_1-reference.zip", "токи статора равны нулю", "24 ШГ"],
+    ["TVV320_2.fem", "TVV320_2-reference.zip", "для режима нагрузки", "24 ШГ"],
+    ["magnet.step", "magnet-reference.zip", "20 × 40 × 10 мм", "1 ШГ"],
+  ];
+  for (const [i, [file, zipName, explanation, count]] of directSamples.entries()) {
+    await examplesButton.click();
+    await exampleSelect.selectOption(String(i));
+    const sourceLink = examplesDialog.getByRole("link", {name:file, exact:true});
+    const reference = examplesDialog.getByRole("link", {name:"Скачать готовое задание CLARK (ZIP)", exact:true});
+    const notes = examplesDialog.locator(".geometry-example-attribution");
+    check("example shows its source, description and applicable FEM/ANS checks for " + file,
+      await sourceLink.getAttribute("download") === file && (await notes.innerText()).includes(explanation)
+      && await examplesDialog.getByRole("link", {name:"Исходные FEM/ANS и проверочные расчёты"}).count() === Number(file.endsWith(".fem")));
+    await checkSmallText(notes);
+    const inputDownload = page.waitForEvent("download");
+    await sourceLink.click();
+    const source = await inputDownload;
+    assert((await readFile(await source.path())).equals(await readFile(path.join(root, "public/geometry", file))));
+    const pendingDownload = page.waitForEvent("download");
+    await reference.click();
+    const exampleZip = await pendingDownload;
+    assert.equal(exampleZip.suggestedFilename(), zipName);
+    const expected = await readFile(await exampleZip.path());
+    await applyExample();
+    await page.waitForFunction(name => document.querySelector("#geometry-source-files").files[0]?.name === name, file);
+    assert.equal(await titleField.inputValue(), path.parse(file).name);
+    assert.equal(await dialog.getByRole("link").count(), 0);
     await buildTask.click();
     const result = dialog.locator(".sketch-request-result");
     await result.waitFor();
-    check("direct import produces a native task for "+file, (await result.innerText()).includes(i===2 ? "1 ШГ" : "24 ШГ"));
-    if (i === 2) await checkPickerCancel("STEP");
-    await downloadZip(file+".zip","Скачать задание ZIP");
+    check("direct import produces a native task for "+file, (await result.innerText()).includes(count));
+    if (file.endsWith(".step")) await checkPickerCancel("STEP");
+    const rebuilt = await downloadZip(file+".zip", "Скачать задание ZIP");
+    check("the downloadable example matches the newly built task byte for byte for " + file,
+      (await readFile(await rebuilt.path())).equals(expected));
   }
-  await dialog.getByLabel("Название задания",{exact:true}).fill("STEP edited");
+  await examplesButton.click();
+  await exampleSelect.selectOption("0");
+  await page.keyboard.press("Escape");
+  check("browsing another prototype keeps the prepared STEP task and restores focus",
+    await examplesButton.evaluate(el => el === document.activeElement) && await downloadTask.isEnabled()
+    && await geometryFile.evaluate(el => el.files[0]?.name) === "magnet.step");
+  await examplesButton.click();
+  await exampleSelect.selectOption("-1");
+  await applyExample();
+  check("switching to own import clears the sample file and result", await buildTask.isDisabled() && await downloadTask.isDisabled());
+  await titleField.fill("STEP edited");
+  await geometryFile.setInputFiles(path.join(root, "public/geometry/magnet.step"));
+  await examplesButton.click();
+  check("a custom import keeps the entered name and offers only its own source in the examples window",
+    await exampleSelect.inputValue() === "-1" && await examplesDialog.getByRole("link").count() === 1
+    && await examplesDialog.getByRole("link", {name:"magnet.step",exact:true}).isVisible());
+  await examplesDialog.getByRole("button", {name:"Закрыть",exact:true}).click();
+  assert.equal(await titleField.inputValue(), "STEP edited");
   await dialog.getByLabel("Mz, кА/м",{exact:true}).fill("720");
   await dialog.getByLabel("Разбиение каждого ШГ (D1 D2 D3)",{exact:true}).fill("3 4 1");
   check("editing STEP parameters invalidates the former task", await saveTask.isDisabled());
   await buildTask.click();
   await dialog.getByText("1 ШГ · 12 ЭО · Mz = 720 кА/м",{exact:true}).waitFor();
+  check("the built task can be saved directly before downloading its ZIP", await saveTask.isEnabled());
+  const editedZip = await downloadZip("step-edited.zip", "Скачать задание ZIP");
+  const expectedFiles = [...zipEntries(await readFile(await editedZip.path()))].map(([name, bytes]) =>
+    [name, [...createHash("sha256").update(bytes).digest()].join(",")]
+  ).sort(([a], [b]) => a.localeCompare(b));
+  const savedFiles = async () => {
+    const project = "clark.projects/Project/";
+    return (await diskFiles())
+      .filter(([name, hash]) => hash && name.startsWith(project + "STEP edited/"))
+      .map(([name, hash]) => [name.slice(project.length), hash]);
+  };
+  assert.deepEqual(await savedFiles(), []);
   await saveTask.click(); await dialog.waitFor({state:"hidden"});
+  // Project creation writes its own message into the unapproved-task marker. Both paths retain it.
+  const taskData = manifest => manifest.map(([name, hash]) => name.endsWith("/input3XX/_nogo.e3d") ? [name] : [name, hash]);
+  assert.deepEqual(taskData(await savedFiles()), taskData(expectedFiles));
   check("direct import selects the new editable task in its project", await page.locator("#listTask .listTask-item.selected").filter({hasText:"STEP edited"}).count() === 1);
-  await open(directAction); await dialog.getByRole("link",{name:"TVV320_1.fem",exact:true}).waitFor();
+  await open(directAction);
+  check("reopening direct import starts with no file", await titleField.inputValue() === "" && await buildTask.isDisabled());
+  await applyFirstExample();
+  await page.waitForFunction(() => document.querySelector("#geometry-source-files").files[0]?.name === "TVV320_1.fem");
   await dialog.getByLabel("Название задания",{exact:true}).fill("STEP edited");
   await buildTask.click(); await saveTask.click();
   check("collision preserves the existing task and shows the name", (await dialog.getByRole("alert").innerText()).includes("STEP edited"));

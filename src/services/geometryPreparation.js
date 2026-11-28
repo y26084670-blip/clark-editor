@@ -3,16 +3,41 @@ import { REQUEST_CHAT_PROMPT, RESULT_ZIP_LAYOUT, sha256 } from "./sketchRequestS
 
 export const geometryAsset = (name) =>
   `${typeof import.meta.env === "object" ? import.meta.env.BASE_URL : "/"}geometry/${name}`;
+const frameReference = {
+  file: "frame-reference.zip",
+  description: "По сведениям владельца проекта, пример подготовлен в обычном чате ChatGPT Pro с моделью GPT-6.x Sol. Точный номер выпуска не зафиксирован.",
+};
 export const examples = {
   sketch: [
-    { label: "Рамка и магнит — SVG", file: "frame.svg", conditions: "sketch.txt" },
-    { label: "Рамка и магнит — PNG", file: "frame.png", conditions: "sketch.txt" },
+    { label: "Рамка и магнит — SVG", file: "frame.svg", conditions: "sketch.txt", reference: frameReference },
+    { label: "Рамка и магнит — PNG", file: "frame.png", conditions: "sketch.txt", reference: frameReference },
   ],
-  mesh: [{ label: "Рамка и магнит — сетка Gmsh", file: "frame.msh", conditions: "mesh.txt" }],
+  mesh: [{ label: "Рамка и магнит — сетка Gmsh", file: "frame.msh", conditions: "mesh.txt", reference: frameReference }],
   direct: [
-    { label: "FEMM · ТВВ-320, холостой ход", file: "TVV320_1.fem" },
-    { label: "FEMM · ТВВ-320, нагрузка", file: "TVV320_2.fem" },
-    { label: "STEP · прямоугольный магнит", file: "magnet.step" },
+    {
+      label: "FEMM · ТВВ-320, холостой ход",
+      file: "TVV320_1.fem",
+      reference: {
+        file: "TVV320_1-reference.zip",
+        description: "Прямой импорт FEMM. В задании 24 ШГ, длина по X составляет 6000 мм. Ток возбуждения равен 2920 А, токи статора равны нулю.",
+      },
+    },
+    {
+      label: "FEMM · ТВВ-320, нагрузка",
+      file: "TVV320_2.fem",
+      reference: {
+        file: "TVV320_2-reference.zip",
+        description: "Прямой импорт FEMM. В задании 24 ШГ, длина по X составляет 6000 мм. Токи обмоток взяты из файла для режима нагрузки.",
+      },
+    },
+    {
+      label: "STEP · прямоугольный магнит",
+      file: "magnet.step",
+      reference: {
+        file: "magnet-reference.zip",
+        description: "Прямой импорт STEP. Магнит размером 20 × 40 × 10 мм задан одним ШГ с разбиением 2 × 4 × 1 и намагниченностью Mz = 800 кА/м.",
+      },
+    },
   ],
 };
 export async function fetchGeometryAsset(name, signal) {

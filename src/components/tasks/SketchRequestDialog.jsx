@@ -26,7 +26,9 @@ const headings = {
   direct: "Прямой импорт геометрии",
 };
 const accept = { sketch: ".svg,.png,.jpg,.jpeg,.webp", mesh: ".msh", direct: ".fem,.step,.stp" };
-const sourceLabels = { sketch: "Файлы эскизов", mesh: "Файлы сетки", direct: "Заменить исходные файлы" };
+const sourceLabels = { sketch: "Файлы эскизов", mesh: "Файлы сетки", direct: "Файлы геометрии для импорта" };
+const saveTaskHint = "Записывает файлы задания прямо в новую папку выбранного проекта, без скачивания и распаковки ZIP.";
+const downloadTaskHint = "Скачивает те же исходные данные в ZIP для переноса. В архив уже входит папка с названием задания. Для ручного добавления распакуйте ZIP в каталог проекта.";
 const ownCondition = {
   sketch:
     "Используй приложенные изображения. Определи тела, размеры и оси. Уточни недостающие размеры и материал. Подготовь крупные ШГ, затем назначь dp.",
@@ -84,27 +86,28 @@ export function SketchRequestDialog(props) {
     if (fileInput) fileInput.value = "";
   }
   function attach(items) {
-    if (!direct()) {
-      const selection = new DataTransfer();
-      for (const file of items) selection.items.add(file);
-      fileInput.files = selection.files;
-    }
+    const selection = new DataTransfer();
+    for (const file of items) selection.items.add(file);
+    fileInput.files = selection.files;
     setFiles(items.map((file) => ({ file, url: URL.createObjectURL(file) })));
   }
-  async function selectExample(index) {
+  function resetForm(index) {
     reset();
-    const own = sourceVersion,
-      mode = props.mode,
-      sample = examples[mode][index];
     setVariant(index);
     editedTitle = false;
-    editedCondition = false;
-    setDescription("");
     setTitle("");
-    setLoading(true);
     setLength("6000");
     setDp("2 4 1");
     setMz("800");
+  }
+  async function selectExample(index) {
+    resetForm(index);
+    const own = sourceVersion,
+      mode = props.mode,
+      sample = examples[mode][index];
+    editedCondition = false;
+    setDescription("");
+    setLoading(true);
     try {
       const [data, condition] = await Promise.all([
         fetchGeometryAsset(sample.file).then((r) => r.blob()),
@@ -131,11 +134,8 @@ export function SketchRequestDialog(props) {
     }
   }
   function startOwnRequest() {
-    reset();
-    setVariant(-1);
-    editedTitle = false;
-    setTitle("");
-    if (!editedCondition) setDescription(ownCondition[props.mode]);
+    resetForm(-1);
+    if (!editedCondition) setDescription(ownCondition[props.mode] ?? "");
   }
   function applyExample(index) {
     if (index >= 0) void selectExample(index);
@@ -147,11 +147,8 @@ export function SketchRequestDialog(props) {
       setExamplesOpen(false);
       if (mode) {
         if (!dialog.open) dialog.showModal();
-        if (mode === "direct") void selectExample(0);
-        else {
-          editedCondition = false;
-          startOwnRequest();
-        }
+        editedCondition = false;
+        startOwnRequest();
       } else {
         reset();
         if (dialog.open) dialog.close();
@@ -181,7 +178,7 @@ export function SketchRequestDialog(props) {
         mode === "direct" && /\.fem$/i.test(items[0].name) ? femmCurrents(await items[0].text()) : {};
       if (own !== sourceVersion) return;
       if (!editedCondition && !direct()) setDescription(ownCondition[mode]);
-      if (mode === "direct" || !editedTitle) setTitle(items[0].name.replace(/\.[^.]+$/, ""));
+      if (!editedTitle) setTitle(items[0].name.replace(/\.[^.]+$/, ""));
       setCurrents(values);
       attach(items);
     } catch (e) {
@@ -341,38 +338,12 @@ export function SketchRequestDialog(props) {
             <p>Распакуйте полученный от ИИ ZIP в каталог задания и откройте в Editor. Папка <code>input3XX</code> должна лежать в каталоге задания.</p>
           </section>
         </Show>
-        <Show when={direct()}>
-          <label>
-            Пример
-            <select
-              aria-label="Пример"
-              value={variant()}
-              disabled={saving()}
-              onChange={(e) => void selectExample(Number(e.currentTarget.value))}
-            >
-              <Show when={variant() < 0}>
-                <option value="-1" disabled>
-                  Свои файлы
-                </option>
-              </Show>
-              <For each={examples.direct}>
-                {(sample, i) => (
-                  <option value={i()} selected={variant() === i()}>
-                    {sample.label}
-                  </option>
-                )}
-              </For>
-            </select>
-          </label>
-        </Show>
-        <div classList={{ "geometry-request-fields": !direct() }}>
+        <div class="geometry-request-fields">
           <div class="geometry-title-heading">
             <label for="geometry-request-title">{direct() ? "Название задания" : "Название запроса"}</label>
-            <Show when={!direct()}>
-              <button type="button" class="geometry-examples-trigger" aria-haspopup="dialog" onClick={() => setExamplesOpen(true)}>
-                примеры
-              </button>
-            </Show>
+            <button type="button" class="geometry-examples-trigger" aria-haspopup="dialog" disabled={saving()} onClick={() => setExamplesOpen(true)}>
+              примеры
+            </button>
           </div>
           <input
             id="geometry-request-title"
@@ -411,10 +382,8 @@ export function SketchRequestDialog(props) {
             </For>
           </div>
         </Show>
-        <Show when={direct() && files().length}>
-          <div class="sketch-request-previews">
-            <figure><figcaption><a href={files()[0].url} download={files()[0].file.name}>{files()[0].file.name}</a></figcaption></figure>
-          </div>
+        <Show when={direct() && !files().length}>
+          <small>Выберите модель ТВВ-320 (.fem) или прямоугольные тела STEP (.step, .stp).</small>
         </Show>
         <Show when={!direct()}>
           <div class="geometry-instruction-heading">
@@ -472,10 +441,7 @@ export function SketchRequestDialog(props) {
             }
           >
             <p>
-              Профиль ТВВ-320 в чистой 2D-постановке. Контуры и обмотки привязаны к исходной геометрии FEMM.{" "}
-              <a href={geometryAsset("03_CLARK_FEMM_2D.zip")} download>
-                Исходные FEM/ANS и проверочные расчёты
-              </a>
+              Профиль ТВВ-320 в чистой 2D-постановке. Контуры и обмотки привязаны к исходной геометрии FEMM.
             </p>
             <label>
               Длина вдоль X, мм
@@ -535,6 +501,12 @@ export function SketchRequestDialog(props) {
         <Show when={notice()}>
           <p role="status">{notice()}</p>
         </Show>
+        <Show when={direct()}>
+          <p id="geometry-task-output-help" role="note"><small>
+            «Сохранить в проект» сразу создаёт папку задания. ZIP содержит папку с теми же исходными данными.
+            Для ручного добавления задания распакуйте архив в каталог проекта.
+          </small></p>
+        </Show>
         <Show when={error()}>
           <p class="sketch-request-error" role="alert">
             {error()}
@@ -550,7 +522,13 @@ export function SketchRequestDialog(props) {
         >
           {busy() ? "Подготовка пакета…" : direct() ? "Построить задание" : "Подготовить ZIP"}
         </button>
-        <button type="button" disabled={!prepared() || saving()} onClick={download}>
+        <button
+          type="button"
+          disabled={!prepared() || saving()}
+          title={direct() ? downloadTaskHint : undefined}
+          aria-describedby={direct() ? "geometry-task-output-help" : undefined}
+          onClick={download}
+        >
           {direct() ? "Скачать задание ZIP" : "Скачать пакет ZIP"}
         </button>
         <Show when={!direct()}>
@@ -562,11 +540,8 @@ export function SketchRequestDialog(props) {
           <button
             type="button"
             disabled={!props.project || !prepared() || saving()}
-            title={
-              props.project
-                ? "Сохранить новое задание в выбранном локальном проекте"
-                : "Выберите локальный проект на вкладке заданий"
-            }
+            title={props.project ? saveTaskHint : saveTaskHint + " Сначала выберите локальный проект на вкладке «Выбор задания»."}
+            aria-describedby="geometry-task-output-help"
             onClick={save}
           >
             {saving() ? "Сохранение…" : "Сохранить в проект"}
@@ -576,7 +551,7 @@ export function SketchRequestDialog(props) {
           Закрыть
         </button>
       </footer>
-      <Show when={examplesOpen() && !direct() && props.mode}>
+      <Show when={examplesOpen() && props.mode}>
         <GeometryExamplesDialog
           mode={props.mode}
           activeIndex={variant()}

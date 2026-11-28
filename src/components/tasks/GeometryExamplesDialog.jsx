@@ -45,13 +45,16 @@ export function GeometryExamplesDialog(props) {
           {(selected) => (
             <>
               <p class="geometry-example-reference">
-                <a href={geometryAsset("frame-reference.zip")} download>Скачать контрольное задание CLARK для примера</a>
+                <a href={geometryAsset(selected().reference.file)} download>
+                  {props.mode === "direct" ? "Скачать готовое задание CLARK (ZIP)" : "Скачать контрольное задание CLARK для примера"}
+                </a>
                 {" "}
-                <span class="geometry-example-attribution">
-                  По сведениям владельца проекта, пример подготовлен в обычном чате ChatGPT Pro с моделью GPT-6.x Sol. Точный номер выпуска не зафиксирован.
-                </span>
+                <span class="geometry-example-attribution">{selected().reference.description}</span>
               </p>
               <p><a href={geometryAsset(selected().file)} download={selected().file}>{selected().file}</a></p>
+              <Show when={selected().file.endsWith(".fem")}>
+                <p><a href={geometryAsset("03_CLARK_FEMM_2D.zip")} download>Исходные FEM/ANS и проверочные расчёты</a></p>
+              </Show>
             </>
           )}
         </Show>
