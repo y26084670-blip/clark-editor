@@ -49,6 +49,53 @@ async function checkSmallText(nodes) {
   const sizes = await nodes.evaluateAll(items => items.map(node => getComputedStyle(node).fontSize));
   assert.ok(sizes.length > 0 && sizes.every(size => Math.abs(parseFloat(size) - 8 * 96 / 72) < 0.01));
 }
+async function checkEmptyRequest(label) {
+  const picker = dialog.getByLabel(label, { exact: true });
+  const sketch = label === "Файлы эскизов";
+  check(label + " — a new request has no title, attachments or prepared ZIP",
+    await picker.evaluate(input => input.files.length === 0 && input.value === "")
+    && await dialog.getByLabel("Название запроса", { exact: true }).inputValue() === ""
+    && await prepare.isDisabled() && await dialog.locator(".sketch-request-result").count() === 0);
+  const instructions = await dialog.getByLabel("Инструкции пользователя по задаче", { exact: true }).inputValue();
+  check(label + " — the fresh form contains the general instructions for its mode",
+    instructions.includes(sketch ? "приложенные изображения" : "меткам и связности сетки")
+    && !instructions.includes("μr=500"));
+  const thumbnailRow = dialog.getByRole("group", { name: "Миниатюры эскизов" });
+  if (sketch) {
+    check("the initial sketch row has its centered hint and no thumbnail",
+      await thumbnailRow.getByText("место для загруженных эскизов", { exact: true }).isVisible()
+      && await thumbnailRow.locator("img").count() === 0);
+  } else {
+    check("the empty mesh input accepts one .msh file", await picker.evaluate(input => input.accept === ".msh" && !input.multiple)
+      && await thumbnailRow.count() === 0);
+  }
+}
+async function checkRequestHeight(label) {
+  const heights = [];
+  for (const height of [600, 900, 1200]) {
+    await page.setViewportSize({ width: 1440, height });
+    const layout = await dialog.evaluate(el => {
+      const panel = el.getBoundingClientRect();
+      const content = el.querySelector(".sketch-request-content").getBoundingClientRect();
+      const footer = el.querySelector("footer").getBoundingClientRect();
+      const text = el.querySelector("textarea").getBoundingClientRect();
+      return { top: panel.top, bottom: panel.bottom, footer: footer.bottom, text: text.height,
+        visibleText: Math.min(footer.top, text.bottom) - Math.max(content.top, text.top) };
+    });
+    check(label + " — the panel uses the full viewport height and its buttons stay visible at " + height,
+      Math.abs(layout.top) <= 1 && Math.abs(layout.bottom - height) <= 1 && Math.abs(layout.footer - height) <= 2);
+    assert.ok(layout.visibleText >= 70, "the instruction field is visible on opening, including at the minimum height");
+    heights.push(layout.text);
+  }
+  check(label + " — extra height is allocated to the instruction field", Math.abs(heights[2] - heights[1] - 300) <= 1);
+  await page.setViewportSize({ width: 1440, height: 900 });
+}
+async function applyFirstExample() {
+  await examplesButton.click();
+  assert.equal(await exampleSelect.inputValue(), "-1");
+  await exampleSelect.selectOption("0");
+  await applyExample();
+}
 async function checkChatTable(packageName, source) {
   assert.deepEqual(await chatTable.getByRole("columnheader").allTextContents(), ["Что приложить", "Что написать в чате"]);
   const rows = chatTable.locator("tbody tr");
@@ -206,6 +253,9 @@ try {
   }), "base64");
   await command.click(); await dialog.waitFor({ state: "visible" });
   const condition = dialog.getByLabel("Инструкции пользователя по задаче", { exact: true });
+  await checkEmptyRequest("Файлы эскизов");
+  await checkRequestHeight("sketch");
+  await applyFirstExample();
   await page.waitForFunction(() => document.querySelector(".sketch-request-dialog textarea")?.value.includes("μr=500"));
   const defaultCondition = await condition.inputValue();
   await checkChatTable("Подготовленный пакет эскиза", "frame.svg");
@@ -275,9 +325,7 @@ try {
   const before = await snapshot();
   await button("Выбор задания").click();
   await open(); await dialog.waitFor({ state: "visible" });
-  await dialog.getByText("frame.svg", { exact:true }).waitFor();
-  check("fresh sketch includes a ready prototype", await prepare.isEnabled());
-  await examplesButton.click(); await exampleSelect.selectOption("-1"); await applyExample();
+  await checkEmptyRequest("Файлы эскизов");
   const previews = dialog.getByRole("group", {name:"Миниатюры эскизов"});
   const placeholder = previews.getByText("место для загруженных эскизов", {exact:true});
   await checkSmallText(placeholder);
@@ -285,12 +333,17 @@ try {
     const row = node.parentElement.getBoundingClientRect(), text = document.createRange();
     text.selectNodeContents(node);
     const bounds = text.getBoundingClientRect();
-    return row.height >= 100 && Math.abs(bounds.x + bounds.width / 2 - row.x - row.width / 2) < 2
+    return row.height >= bounds.height && Math.abs(bounds.x + bounds.width / 2 - row.x - row.width / 2) < 2
       && Math.abs(bounds.y + bounds.height / 2 - row.y - row.height / 2) < 3
       && getComputedStyle(node).color === "rgb(184, 190, 197)";
   }) && await prepare.isDisabled() && await dialog.locator("#geometry-source-files").evaluate(input => input.files.length === 0));
+  const title = dialog.getByLabel("Название запроса", {exact:true});
+  await title.fill("Два вида");
+  await condition.fill("Толщина 8 мм");
   await dialog.getByLabel("Файлы эскизов", {exact:true}).setInputFiles(["front.png", "side.png"].map(name => ({ name, mimeType: "image/png", buffer: png })));
   await previews.getByRole("img", {name:"side.png"}).waitFor();
+  check("attaching the first sketches preserves the previously entered title and instructions",
+    await title.inputValue() === "Два вида" && await condition.inputValue() === "Толщина 8 мм");
   assert.equal(await placeholder.count(), 0);
   await examplesButton.click();
   check("both uploaded sketches retain thumbnails and downloadable originals in the examples window",
@@ -337,9 +390,7 @@ try {
   await requestFromZip("REQUEST-updated.md");
   check("rebuilt package uses the current condition", (await readFile(path.join(out, "REQUEST-updated.md"), "utf8")).includes("длина 50 мм"));
   await close(); await open();
-  await dialog.getByText("frame.svg", {exact:true}).waitFor();
-  check("reopening starts a new request with the editable example", await condition.inputValue() === defaultCondition && await prepare.isEnabled() && await dialog.getByLabel("Название запроса", { exact: true }).inputValue() === "Рамка и отдельный магнит"
-    && await dialog.locator("figure").count() === 1 && await dialog.locator(".sketch-request-result").count() === 0);
+  await checkEmptyRequest("Файлы эскизов");
   await addImage(png);
   await page.evaluate(() => {
     const digest = crypto.subtle.digest.bind(crypto.subtle); let first = true;
@@ -367,6 +418,9 @@ try {
 
   const meshAction = aiSection.getByRole("button", {name:"Запрос к ИИ по сетке…", exact:true});
   await open(meshAction);
+  await checkEmptyRequest("Файлы сетки");
+  await checkRequestHeight("mesh");
+  await applyFirstExample();
   await page.waitForFunction(() => document.querySelector("#geometry-source-files").files[0]?.name === "frame.msh");
   await checkChatTable("Подготовленный пакет сетки", "frame.msh");
   const meshText = dialog.getByLabel("Инструкции пользователя по задаче", {exact:true});
@@ -381,6 +435,9 @@ try {
   check("changing the mesh preserves a manually edited condition", await meshText.inputValue() === "Экструзия 20 мм");
   await prepare.click(); await readyZip();
   check("edited mesh request packages the source and new condition", (await requestFromZip("mesh-custom.md")).includes("Экструзия 20 мм"));
+  await close();
+  await open(meshAction);
+  await checkEmptyRequest("Файлы сетки");
   await close();
 
   const directAction = aiSection.getByRole("button", {name:"Прямой импорт геометрии…", exact:true});

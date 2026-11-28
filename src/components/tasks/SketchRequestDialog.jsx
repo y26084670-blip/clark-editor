@@ -26,6 +26,7 @@ const headings = {
   direct: "Прямой импорт геометрии",
 };
 const accept = { sketch: ".svg,.png,.jpg,.jpeg,.webp", mesh: ".msh", direct: ".fem,.step,.stp" };
+const sourceLabels = { sketch: "Файлы эскизов", mesh: "Файлы сетки", direct: "Заменить исходные файлы" };
 const ownCondition = {
   sketch:
     "Используй приложенные изображения. Определи тела, размеры и оси. Уточни недостающие размеры и материал. Подготовь крупные ШГ, затем назначь dp.",
@@ -39,9 +40,10 @@ export function SketchRequestDialog(props) {
     generation,
     version = 0,
     sourceVersion = 0,
+    editedTitle = false,
     editedCondition = false;
   const [examplesOpen, setExamplesOpen] = createSignal(false);
-  const [variant, setVariant] = createSignal(0),
+  const [variant, setVariant] = createSignal(-1),
     [files, setFiles] = createSignal([]);
   const [title, setTitle] = createSignal(""),
     [description, setDescription] = createSignal("");
@@ -95,6 +97,7 @@ export function SketchRequestDialog(props) {
       mode = props.mode,
       sample = examples[mode][index];
     setVariant(index);
+    editedTitle = false;
     editedCondition = false;
     setDescription("");
     setTitle("");
@@ -127,15 +130,16 @@ export function SketchRequestDialog(props) {
       if (own === sourceVersion) setLoading(false);
     }
   }
+  function startOwnRequest() {
+    reset();
+    setVariant(-1);
+    editedTitle = false;
+    setTitle("");
+    if (!editedCondition) setDescription(ownCondition[props.mode]);
+  }
   function applyExample(index) {
-    if (index >= 0) {
-      void selectExample(index);
-    } else if (variant() >= 0) {
-      reset();
-      setVariant(-1);
-      setTitle("");
-      if (!editedCondition) setDescription(ownCondition[props.mode]);
-    }
+    if (index >= 0) void selectExample(index);
+    else if (variant() >= 0) startOwnRequest();
   }
   createEffect(() => {
     const mode = props.mode;
@@ -143,7 +147,11 @@ export function SketchRequestDialog(props) {
       setExamplesOpen(false);
       if (mode) {
         if (!dialog.open) dialog.showModal();
-        void selectExample(0);
+        if (mode === "direct") void selectExample(0);
+        else {
+          editedCondition = false;
+          startOwnRequest();
+        }
       } else {
         reset();
         if (dialog.open) dialog.close();
@@ -173,7 +181,7 @@ export function SketchRequestDialog(props) {
         mode === "direct" && /\.fem$/i.test(items[0].name) ? femmCurrents(await items[0].text()) : {};
       if (own !== sourceVersion) return;
       if (!editedCondition && !direct()) setDescription(ownCondition[mode]);
-      setTitle(items[0].name.replace(/\.[^.]+$/, ""));
+      if (mode === "direct" || !editedTitle) setTitle(items[0].name.replace(/\.[^.]+$/, ""));
       setCurrents(values);
       attach(items);
     } catch (e) {
@@ -282,6 +290,7 @@ export function SketchRequestDialog(props) {
     <dialog
       ref={dialog}
       class="sketch-request-dialog"
+      classList={{ "geometry-ai-request": !direct() }}
       aria-labelledby="geometry-preparation-title"
       onCancel={(e) => {
         if (e.target !== e.currentTarget) return;
@@ -372,12 +381,11 @@ export function SketchRequestDialog(props) {
             maxLength={120}
             onInput={(e) => {
               invalidate();
+              editedTitle = true;
               setTitle(e.currentTarget.value);
             }}
           />
-          <label for="geometry-source-files">
-            {props.mode === "sketch" ? "Файлы эскизов" : "Заменить исходные файлы"}
-          </label>
+          <label for="geometry-source-files">{sourceLabels[props.mode]}</label>
           <input
             id="geometry-source-files"
             type="file"
@@ -416,7 +424,7 @@ export function SketchRequestDialog(props) {
           <textarea
             id="geometry-user-instructions"
             aria-describedby="geometry-instruction-file"
-            rows={6}
+            rows={3}
             maxLength={SKETCH_LIMITS.description}
             value={description()}
             disabled={loading()}
