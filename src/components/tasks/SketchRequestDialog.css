@@ -9,6 +9,10 @@
 .sketch-request-dialog footer .sketch-request-close { margin-left: auto; }
 .sketch-request-dialog h2 { margin: 0; font-size: 20px; }
 .sketch-request-content { overflow: auto; padding: 0 18px 18px; min-height: 0; line-height: 1.45; }
+.geometry-ai-request { height: 100dvh; max-height: 100dvh; }
+.geometry-ai-request > .sketch-request-content { display: flex; flex: 1; flex-direction: column; }
+.geometry-ai-request > .sketch-request-content > :not(textarea) { flex: none; }
+.geometry-ai-request > .sketch-request-content > textarea { flex: 1 0 auto; }
 .geometry-chat-workflow h3 { margin: 12px 0 6px; font-size: 1em; }
 .geometry-chat-workflow table { width: 100%; border-collapse: collapse; table-layout: fixed; text-align: left; }
 .geometry-chat-workflow th, .geometry-chat-workflow td { padding: 6px 9px; border: 1px solid #4e5c69; vertical-align: top; overflow-wrap: anywhere; }
@@ -41,7 +45,7 @@
 .sketch-request-dialog :is(small, a, .geometry-chat-workflow > p, .geometry-example-attribution, .geometry-examples-trigger, .geometry-sketch-placeholder, figcaption, .sketch-request-error) { font-size: 8pt; font-weight: 400; }
 .sketch-request-dialog :is(small, .geometry-chat-workflow > p) code { font-size: inherit; }
 .sketch-request-previews { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 10px; }
-.sketch-request-previews[role="group"] { min-height: 118px; align-items: center; }
+.sketch-request-previews[role="group"] { min-height: 2em; align-items: center; }
 .geometry-sketch-placeholder { width: 100%; text-align: center; }
 .sketch-request-previews figure { margin: 0; width: 150px; }
 .sketch-request-previews img { display: block; width: 150px; height: 100px; object-fit: contain; background: #111820; }
@@ -55,6 +59,15 @@
 .geometry-currents { display: grid; grid-template-columns: repeat(auto-fit,minmax(74px,1fr)); gap: 8px; border: 1px solid #46515e; }
 .geometry-currents label { margin: 0; }
 .sketch-request-dialog footer { flex-wrap: wrap; }
+@media (max-height: 740px) {
+  .geometry-ai-request > header, .geometry-ai-request > footer { padding-block: 6px; }
+  .geometry-ai-request > .sketch-request-content { padding-bottom: 8px; }
+  .geometry-chat-workflow { line-height: 1.3; }
+  .geometry-chat-workflow h3 { margin: 6px 0 4px; }
+  .geometry-chat-workflow th, .geometry-chat-workflow td { padding-block: 3px; }
+  .geometry-chat-workflow > p { margin: 4px 0; }
+  .geometry-request-fields, .geometry-instruction-heading { margin-top: 8px; }
+}
 @media (max-width: 520px) {
   .geometry-request-fields { grid-template-columns: minmax(0, 1fr); grid-template-areas: "title" "name" "sources" "picker"; }
   .geometry-request-fields label[for="geometry-source-files"] { margin-top: 6px; }
