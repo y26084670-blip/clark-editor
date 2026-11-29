@@ -103,7 +103,7 @@ export function discoverPlanarSymmetry(model,graph,metadata,{selectedFaces,tol=1
   const descriptions=graph.faces.filter(f=>selected.has(f.id)).map(f=>({id:f.id,area:f.area,meta:meta.get(f.id),
     outer:describeLoop(f.outer,model.points,tol),holes:f.holes.map(h=>describeLoop(h,model.points,tol))}));
   const byId=new Map(descriptions.map(f=>[f.id,f]));
-  const radius=Math.max(1,...model.points.map(p=>Math.hypot(...p))),atol=tol/(radius*4);
+  const radius=model.points.reduce((r,p)=>Math.max(r,Math.hypot(...p)),1),atol=tol/(radius*4);
   const self=descriptions.map(f=>{
     if(!anchorOf(f,tol))return {region:f.id,order:null,continuous:true,anglesDeg:[]};
     const a=rotations(f,f,tol,atol),n=a.length;

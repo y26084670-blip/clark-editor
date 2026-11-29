@@ -3,6 +3,7 @@
 import earcut from 'three/src/extras/lib/earcut.js';
 import {arcData, polygonArea, reconstructFaces, convexSection} from './geometry.js';
 import {refinedContourTriangles, transverseQuality} from './qualityPartition.js';
+import {rotateSection} from './symmetry.js';
 const TAU=2*Math.PI;
 const sub=(a,b)=>[a[0]-b[0],a[1]-b[1]], dot=(a,b)=>a[0]*b[0]+a[1]*b[1], cross=(a,b)=>a[0]*b[1]-a[1]*b[0];
 const dist=(a,b)=>Math.hypot(...sub(a,b)), mix=(a,b,t)=>[a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1])];
@@ -162,19 +163,22 @@ export function certifyPartition(loops,blocks,tol=1e-8){
     if(residual>tol*8)throw Error('Partition boundary coverage mismatch');}
   return true;
 }
-export function partitionModel(model,{tolerance=0.1,tol=1e-8,selectedFaces,maxBlocks=12000,minBlockEdge=1,minQuality=.05}={}){
+export function partitionModel(model,{tolerance=0.1,tol=1e-8,selectedFaces,regionGroups=[],maxBlocks=12000,minBlockEdge=1,minQuality=.05}={}){
   certifyGraph(model,tol);const source=reconstructFaces(model,{tol}),poly=polygonize(model,tolerance,{tol});
   const mapping=new Map();for(const l of [...model.labels,...(model.holes??[]).map(h=>({...h,hole:true}))]){const face=source.faceAt(l.point);if(mapping.has(face.id))throw Error('Multiple region labels in one face');mapping.set(face.id,l);}
   if(model.format==='FEMM'&&mapping.size!==source.faces.length)throw Error('Every bounded FEMM face needs an explicit material or hole label');
   // Reconstruct from the shared polygonal graph and verify its topology against analytic faces.
   const after=reconstructFaces(poly,{tol});if(after.faces.length!==source.faces.length)throw Error('Boundary approximation changed number of faces');
-  const regions=[];let total=0;
+  const regions=[];
   for(const f of source.faces){const label=mapping.get(f.id);if(label?.hole)continue;
     const loops=[loopPoints(f.outer,poly,model),...f.holes.map(h=>loopPoints(h,poly,model))],area=loops.reduce((s,p)=>s+polygonArea(p),0);
     const error=area-f.area;if(Math.abs(error)>Math.max(1e-7,f.area*1e-9))throw Error('Area not conserved in region '+(f.id+1));
     if(label){const p=after.faceAt(label.point);if(Math.abs(p.area-area)>Math.max(1e-7,area*1e-9))throw Error('Material label changed face during approximation');}
     if(selectedFaces&&!selectedFaces.includes(f.id))continue;
-    const candidates=[];
+    regions.push({id:f.id,label,area:f.area,polygonArea:area,error,loops});
+  }
+  function decompose(r){
+    const {loops,polygonArea:area}=r,candidates=[];
     function candidate(build){try{const blocks=build(),a=blocks.reduce((s,p)=>s+polygonArea(p),0);
       if(blocks.length&&blocks.every(p=>convexSection(p))&&Math.abs(a-area)<=Math.max(1e-7,area*1e-9)){
         const min=Math.min(...blocks.map(minEdge)),q=Math.min(...blocks.map(transverseQuality));
@@ -186,14 +190,38 @@ export function partitionModel(model,{tolerance=0.1,tol=1e-8,selectedFaces,maxBl
     candidate(()=>contourTriangles(loops,tol));
     for(const rot of [false,true])candidate(()=>mergeBlocks(slabs(loops,tol,rot),tol));
     if(!candidates.some(c=>!c.bad))candidate(()=>mergeBlocks(refinedContourTriangles(loops,{minEdge:minBlockEdge,quality:minQuality*1.1,maxTriangles:Math.min(6000,2*maxBlocks),maxRounds:20,tol}),tol,minQuality));
-    if(!candidates.length)throw Error('Cannot decompose region '+(f.id+1)+' without invalid sections');
+    if(!candidates.length)throw Error('Cannot decompose region '+(r.id+1)+' without invalid sections');
     // Never prefer a smaller but invalid geometry over an admissible one.
     candidates.sort((a,b)=>a.bad-b.bad||a.blocks.length-b.blocks.length||b.q-a.q||b.min-a.min);
     let accepted;
     for(const c of candidates)try{certifyPartition(loops,c.blocks,tol);accepted=c;break;}catch{}
-    if(!accepted)throw Error('Cannot certify partition coverage in region '+(f.id+1));
-    const {blocks,min}=accepted;total+=blocks.length;if(total>maxBlocks)throw Error('Large-block budget exceeded; change geometric tolerance or decomposition');
-    regions.push({id:f.id,label,area:f.area,polygonArea:area,error,loops,blocks,minEdge:min});
+    if(!accepted)throw Error('Cannot certify partition coverage in region '+(r.id+1));
+    r.blocks=accepted.blocks;r.minEdge=accepted.min;
   }
-  return {regions,totalBlocks:total,maxBoundaryError:poly.maxError,sourceFaces:source.faces.length};
+  // Polygonize all shared boundaries once. Only reuse a partition if every
+  // rotated copy certifies against its actual polygonal region. An analytic
+  // symmetry alone does not authorize shifting a separately faceted interface.
+  const byId=new Map(regions.map(r=>[r.id,r])),acceptedGroups=[],rejectedGroups=[],covered=new Set();
+  for(const g of regionGroups){
+    if(g.images.length<2)continue;
+    const r=byId.get(g.representative);
+    if(!r||g.images.some(i=>!byId.has(i.region)||covered.has(i.region)))continue;
+    if(!r.blocks)decompose(r);
+    const copies=[];
+    try{
+      for(const i of g.images){
+        const dst=byId.get(i.region),blocks=i.region===r.id?r.blocks:r.blocks.map(b=>b.map(v=>rotateSection(v,i.angle)));
+        if(blocks.some(b=>!convexSection(b)||minEdge(b)<minBlockEdge*(1-1e-9)||transverseQuality(b)<minQuality))throw Error('Rotated block fails quality');
+        certifyPartition(dst.loops,blocks,tol);
+        const area=blocks.reduce((a,b)=>a+polygonArea(b),0);
+        if(Math.abs(area-dst.polygonArea)>Math.max(1e-7,dst.polygonArea*1e-9))throw Error('Rotated area mismatch');
+        copies.push({dst,blocks,min:blocks.reduce((a,b)=>Math.min(a,minEdge(b)),Infinity)});
+      }
+      for(const {dst,blocks,min} of copies){dst.blocks=blocks;dst.minEdge=min;covered.add(dst.id);}
+      acceptedGroups.push(g);
+    }catch(e){rejectedGroups.push({representative:g.representative,reason:e.message});}
+  }
+  let total=0;
+  for(const r of regions){if(!r.blocks)decompose(r);total+=r.blocks.length;if(total>maxBlocks)throw Error('Large-block budget exceeded; change geometric tolerance or decomposition');}
+  return {regions,totalBlocks:total,maxBoundaryError:poly.maxError,sourceFaces:source.faces.length,acceptedGroups,rejectedGroups};
 }
