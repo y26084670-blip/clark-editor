@@ -57,14 +57,15 @@ export function preparePlanarGeometry(input,{tolerance,selectedFaces,minEdge=1}=
   // Unassigned CAD bodies must remain separately editable; only explicit FEMM
   // physical regions with identical material/target kind are compressed.
   const partition=partitionModel(input.model,{tolerance,selectedFaces:selected,minBlockEdge:minEdge,minQuality:MIN_SECTION_QUALITY,
-    regionGroups:input.model.format==='FEMM'?symmetry.groups:[]});
+    regionGroups:input.model.format==='FEMM'?symmetry.groups:[],
+    sectorGroups:input.model.format==='FEMM'?symmetry.self.filter(s=>s.order>=3&&input.faces.find(f=>f.id===s.region)?.kind==='magnetic'):[]});
   const byId=new Map(input.faces.map(f=>[f.id,f])),byRegion=new Map(),skip=new Set();
   for(const g of partition.acceptedGroups){byRegion.set(g.representative,g);for(const i of g.images)if(i.region!==g.representative)skip.add(i.region);}
   const blocks=[],physicalBlocks=[];
   for(const r of partition.regions){
     if(skip.has(r.id))continue;
-    const g=byRegion.get(r.id),sym=g?.sym??{ls:1,yl:0,as:1,ya:0,kya:0};
-    for(const [index,raw] of r.blocks.entries()){
+    const g=r.sectorOrbit??byRegion.get(r.id),sym=g?.sym??{ls:1,yl:0,as:1,ya:0,kya:0};
+    for(const [index,raw] of (r.sectorOrbit?.representativeBlocks??r.blocks).entries()){
       const points=orderSection(raw),images=(g?.images??[{region:r.id,local:1,azimuth:1,angle:0,angleDeg:0}]).map(i=>({...i,
         points:i.angle?points.map(p=>rotateSection(p,i.angle)):points,type:byId.get(i.region)}));
       blocks.push({points,region:r.id,index,quality:sectionQuality(points),type:byId.get(r.id),images,sym});
@@ -156,7 +157,7 @@ export async function buildPlanarTask(geom,{lengthX,targetEdge,ramGiB,reserveGiB
   }
   if(mapping.length!==geom.physicalBlocks.length||currents.length!==report.NJ)throw Error('Native image/source layout mismatch');
   const sha=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(geom.input.source))),v=>v.toString(16).padStart(2,'0')).join('');
-  const audit={source:geom.input.filename,sha256TextUTF8:sha,sourceFormat:geom.input.ext,referenceAvailable:!!geom.input.model.solution,geometry:{KV:kvs.length,images:geom.physicalBlocks.length,regions:geom.partition.regions.map(r=>({id:r.id+1,area:r.area,polygonArea:r.polygonArea,blocks:r.blocks.length})),maxBoundaryError:geom.partition.maxBoundaryError,minQuality:geom.minQuality},symmetry:{...geom.symmetry,appliedGroups:geom.partition.acceptedGroups,rejectedGroups:geom.partition.rejectedGroups},ram:report,lengthX,openBoundaryAccepted:allowOpenBoundary,limitations:['Рабочие сечения и зазоры требуют отдельного контроля','ANS сохранён отдельно; Viewer-импорт эталона не реализован','Внутренние секторные симметрии пока не реализованы; полная знаковая симметрия не активируется автоматически','Нативная проверка каждой KV; полный Editor preflight и расчёт отдельно'],mapping};
+  const audit={source:geom.input.filename,sha256TextUTF8:sha,sourceFormat:geom.input.ext,referenceAvailable:!!geom.input.model.solution,geometry:{KV:kvs.length,images:geom.physicalBlocks.length,regions:geom.partition.regions.map(r=>({id:r.id+1,area:r.area,polygonArea:r.polygonArea,blocks:r.blocks.length})),maxBoundaryError:geom.partition.maxBoundaryError,minQuality:geom.minQuality},symmetry:{...geom.symmetry,appliedGroups:geom.partition.acceptedGroups,rejectedGroups:geom.partition.rejectedGroups,appliedSectors:geom.partition.acceptedSectors,rejectedSectors:geom.partition.rejectedSectors,alignedCircleArcs:geom.partition.alignedCircleArcs},ram:report,lengthX,openBoundaryAccepted:allowOpenBoundary,limitations:['Рабочие сечения и зазоры требуют отдельного контроля','ANS сохранён отдельно; Viewer-импорт эталона не реализован','Внутреннее секторное построение ограничено узкими кольцевыми секторами Cn, n≥3; C2 и локальные мотивы связных областей не декомпозируются; полная знаковая симметрия не активируется автоматически','Нативная проверка каждой KV; полный Editor preflight и расчёт отдельно'],mapping};
   const entries=geometryTaskEntries({general:{...defaults.general,useMED:false},conrab:defaults.conrab,kvs,materials,mhj:[{v:[...currents,...Array(2*currents.length).fill(0)]}],notes:'Экспериментальный процедурный импорт 2D-A. Проверить и сохранить в Editor. DXF: материалы и возбуждение не назначены. FEMM: открытая область вместо конечной внешней границы. ANS — независимый эталон, не output3XX. См. DOCS/planar-import.json.',extra:[{name:`DOCS/reference/source.${geom.input.ext}`,data:geom.input.source},{name:'DOCS/planar-import.json',data:JSON.stringify(audit,null,2)}]});
   return {entries,audit,summary:`${kvs.length} KV / ${geom.physicalBlocks.length} образов · ${report.physicalEO} ЭО · ${(report.totalBytes/GIB).toFixed(3)} GiB (с резервом)${report.targetReached?"":` · целевой шаг не достигнут в ${report.unmetBlocks} образах ШГ, max ${report.maxEdge.toFixed(2)} мм`}`};
 }

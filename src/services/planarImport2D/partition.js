@@ -4,6 +4,7 @@ import earcut from 'three/src/extras/lib/earcut.js';
 import {arcData, polygonArea, reconstructFaces, convexSection} from './geometry.js';
 import {refinedContourTriangles, transverseQuality} from './qualityPartition.js';
 import {rotateSection} from './symmetry.js';
+import {sectorArcCounts,sectorPhases,clipAnnularSector,splitSectorBands} from './sectorPartition.js';
 const TAU=2*Math.PI;
 const sub=(a,b)=>[a[0]-b[0],a[1]-b[1]], dot=(a,b)=>a[0]*b[0]+a[1]*b[1], cross=(a,b)=>a[0]*b[1]-a[1]*b[0];
 const dist=(a,b)=>Math.hypot(...sub(a,b)), mix=(a,b,t)=>[a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1])];
@@ -53,12 +54,12 @@ export function certifyGraph(model,tol=1e-8){
 // Split each circular arc into small arcs. Retain their endpoints; insert a point
 // outside the chord so that the signed area of the two straight edges equals the arc.
 // Shared edges are polygonized once, then traversed in either direction by incident faces.
-export function polygonize(model,tolerance,{tol=1e-8,maxSegments=30000}={}){
+export function polygonize(model,tolerance,{tol=1e-8,maxSegments=30000,arcCounts=new Map()}={}){
   if(!(tolerance>0&&Number.isFinite(tolerance)))throw Error('Positive geometry tolerance required');
   const points=model.points.map(p=>[...p]),edges=[],chains=[],maxErrors=[];
   for(const [id,e] of model.edges.entries()){
     const a=points[e.a],b=points[e.b];let ids=[e.a],error=0;
-    if(e.sweep){const g=arcData(a,b,e.sweep);let n=Math.max(1,Math.ceil(Math.abs(e.sweep)/(Math.PI/2)));
+    if(e.sweep){const g=arcData(a,b,e.sweep);let n=arcCounts.get(id)??Math.max(1,Math.ceil(Math.abs(e.sweep)/(Math.PI/2)));
       function arcPart(angle){const s=Math.abs(angle),chord=2*g.r*Math.sin(s/2),ds=s<.01?s**3*(1/6-s*s/120+s**4/5040):s-Math.sin(s),offset=g.r*g.r*ds/chord;
         // Conservative bound: both the original arc and replacement are at most
         // offset+original sagitta from the same chord (and stay in the same angular sector).
@@ -163,8 +164,9 @@ export function certifyPartition(loops,blocks,tol=1e-8){
     if(residual>tol*8)throw Error('Partition boundary coverage mismatch');}
   return true;
 }
-export function partitionModel(model,{tolerance=0.1,tol=1e-8,selectedFaces,regionGroups=[],maxBlocks=12000,minBlockEdge=1,minQuality=.05}={}){
-  certifyGraph(model,tol);const source=reconstructFaces(model,{tol}),poly=polygonize(model,tolerance,{tol});
+function partitionCore(model,{tolerance=0.1,tol=1e-8,selectedFaces,regionGroups=[],sectorGroups=[],maxBlocks=12000,minBlockEdge=1,minQuality=.05}={}){
+  certifyGraph(model,tol);const source=reconstructFaces(model,{tol}),arcCounts=sectorArcCounts(model,source,sectorGroups,tolerance,tol);
+  const poly=polygonize(model,tolerance,{tol,arcCounts});
   const mapping=new Map();for(const l of [...model.labels,...(model.holes??[]).map(h=>({...h,hole:true}))]){const face=source.faceAt(l.point);if(mapping.has(face.id))throw Error('Multiple region labels in one face');mapping.set(face.id,l);}
   if(model.format==='FEMM'&&mapping.size!==source.faces.length)throw Error('Every bounded FEMM face needs an explicit material or hole label');
   // Reconstruct from the shared polygonal graph and verify its topology against analytic faces.
@@ -177,7 +179,7 @@ export function partitionModel(model,{tolerance=0.1,tol=1e-8,selectedFaces,regio
     if(selectedFaces&&!selectedFaces.includes(f.id))continue;
     regions.push({id:f.id,label,area:f.area,polygonArea:area,error,loops});
   }
-  function decompose(r){
+  function decompose(r,{maxRounds=20,maxTriangles=Math.min(6000,2*maxBlocks)}={}){
     const {loops,polygonArea:area}=r,candidates=[];
     function candidate(build){try{const blocks=build(),a=blocks.reduce((s,p)=>s+polygonArea(p),0);
       if(blocks.length&&blocks.every(p=>convexSection(p))&&Math.abs(a-area)<=Math.max(1e-7,area*1e-9)){
@@ -189,7 +191,7 @@ export function partitionModel(model,{tolerance=0.1,tol=1e-8,selectedFaces,regio
     candidate(()=>radialSlabs(loops,tol));
     candidate(()=>contourTriangles(loops,tol));
     for(const rot of [false,true])candidate(()=>mergeBlocks(slabs(loops,tol,rot),tol));
-    if(!candidates.some(c=>!c.bad))candidate(()=>mergeBlocks(refinedContourTriangles(loops,{minEdge:minBlockEdge,quality:minQuality*1.1,maxTriangles:Math.min(6000,2*maxBlocks),maxRounds:20,tol}),tol,minQuality));
+    if(!candidates.some(c=>!c.bad))candidate(()=>mergeBlocks(refinedContourTriangles(loops,{minEdge:minBlockEdge,quality:minQuality*1.1,maxTriangles,maxRounds,tol}),tol,minQuality));
     if(!candidates.length)throw Error('Cannot decompose region '+(r.id+1)+' without invalid sections');
     // Never prefer a smaller but invalid geometry over an admissible one.
     candidates.sort((a,b)=>a.bad-b.bad||a.blocks.length-b.blocks.length||b.q-a.q||b.min-a.min);
@@ -221,7 +223,66 @@ export function partitionModel(model,{tolerance=0.1,tol=1e-8,selectedFaces,regio
       acceptedGroups.push(g);
     }catch(e){rejectedGroups.push({representative:g.representative,reason:e.message});}
   }
+  const acceptedSectors=[],rejectedSectors=[];
+  for(const spec of sectorGroups){
+    const r=byId.get(spec.region),order=spec.order;
+    if(!r||r.blocks||!Number.isSafeInteger(order)||order<3)continue;
+    const pitch=TAU/order,candidates=[],reasons=[];
+    for(const phase of sectorPhases(r.loops,order,tol)){
+      let wedge;
+      try{
+        wedge=clipAnnularSector(r.loops,phase,order,tol);
+        if(Math.abs(order*polygonArea(wedge)-r.polygonArea)>Math.max(1e-7,r.polygonArea*1e-9))throw Error('Representative sector area mismatch');
+      }catch(e){reasons.push(e.message);continue;}
+      // These bounded trials are internal geometric cuts only; source contours
+      // and the user-selected approximation tolerance are unchanged.
+      for(const fractions of [[.06,.08],[.1,.12],[.15,.2],[.03,.04],[.2,.25],[.05,.25],[.25,.05]])try{
+        const bands=splitSectorBands(r.loops,wedge,phase,order,fractions,tol);
+        const parts=bands.parts.map(loop=>{const q={id:r.id,loops:[loop],polygonArea:polygonArea(loop)};
+          decompose(q,{maxRounds:30,maxTriangles:Math.min(3000,2*maxBlocks)});return q.blocks;});
+        const local=parts.flat();
+        if(local.some(b=>minEdge(b)<minBlockEdge*(1-1e-9)||transverseQuality(b)<minQuality))throw Error('Sector band block quality');
+        if(local.length*order>maxBlocks)throw Error('Sector exceeds physical block budget');
+        certifyPartition([bands.local],local,tol);
+        const blocks=local.map(b=>b.map(v=>rotateSection(v,bands.mid)));
+        candidates.push({phase,blocks,bandBlocks:parts.map(p=>p.length),cutOffsets:bands.cutOffsets,
+          min:local.reduce((v,b)=>Math.min(v,minEdge(b)),Infinity),quality:local.reduce((v,b)=>Math.min(v,transverseQuality(b)),Infinity)});
+      }catch(e){reasons.push(e.message);}
+    }
+    candidates.sort((a,b)=>a.blocks.length-b.blocks.length||b.quality-a.quality||b.min-a.min||a.phase-b.phase);
+    for(const c of candidates)try{
+      const sym={ls:order,yl:360/order,as:1,ya:0,kya:0};
+      const images=Array.from({length:order},(_,i)=>({region:r.id,local:i+1,azimuth:1,angle:i*pitch,angleDeg:i*360/order}));
+      const blocks=c.blocks.flatMap(b=>images.map(i=>i.angle?b.map(v=>rotateSection(v,i.angle)):b));
+      if(blocks.some(b=>!convexSection(b)||minEdge(b)<minBlockEdge*(1-1e-9)||transverseQuality(b)<minQuality))throw Error('Expanded sector block quality');
+      certifyPartition(r.loops,blocks,tol);
+      const area=blocks.reduce((a,b)=>a+polygonArea(b),0);
+      if(Math.abs(area-r.polygonArea)>Math.max(1e-7,r.polygonArea*1e-9))throw Error('Expanded sector area mismatch');
+      r.blocks=blocks;r.minEdge=blocks.reduce((a,b)=>Math.min(a,minEdge(b)),Infinity);
+      r.sectorOrbit={representative:r.id,representativeBlocks:c.blocks,images,sym,phaseDeg:c.phase*180/Math.PI,order};
+      acceptedSectors.push({region:r.id,order,phaseDeg:r.sectorOrbit.phaseDeg,KV:c.blocks.length,images:blocks.length,sym,bandBlocks:c.bandBlocks,cutOffsets:c.cutOffsets});break;
+    }catch(e){reasons.push(e.message);}
+    if(!r.sectorOrbit)rejectedSectors.push({region:r.id,order,reasons:[...new Set(reasons)]});
+  }
   let total=0;
   for(const r of regions){if(!r.blocks)decompose(r);total+=r.blocks.length;if(total>maxBlocks)throw Error('Large-block budget exceeded; change geometric tolerance or decomposition');}
-  return {regions,totalBlocks:total,maxBoundaryError:poly.maxError,sourceFaces:source.faces.length,acceptedGroups,rejectedGroups};
+  return {regions,totalBlocks:total,maxBoundaryError:poly.maxError,sourceFaces:source.faces.length,acceptedGroups,rejectedGroups,acceptedSectors,rejectedSectors,alignedCircleArcs:arcCounts.size};
+}
+
+// Rebuild with the old faceting if an aligned sector cannot be certified.
+// A failed trial must not silently change the non-sector model.
+export function partitionModel(model,options={}){
+  let active=(options.sectorGroups??[]).filter(s=>Number.isSafeInteger(s.order)&&s.order>=3),rejected=[];
+  while(active.length){
+    let result;
+    try{result=partitionCore(model,{...options,sectorGroups:active});}
+    catch(e){rejected.push(...active.map(s=>({region:s.region,order:s.order,reasons:[e.message]})));break;}
+    const accepted=new Set(result.acceptedSectors.map(s=>s.region));
+    const failed=active.filter(s=>!accepted.has(s.region));
+    if(!failed.length)return {...result,rejectedSectors:rejected};
+    rejected.push(...failed.map(s=>result.rejectedSectors.find(r=>r.region===s.region)??{region:s.region,order:s.order,reasons:['No applicable annular sector']}));
+    active=active.filter(s=>accepted.has(s.region));
+  }
+  const result=partitionCore(model,{...options,sectorGroups:[]});
+  return {...result,rejectedSectors:rejected};
 }
