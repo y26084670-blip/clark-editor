@@ -63,6 +63,7 @@ export function SidePanel(props) {
                 ["sketch", "Запрос к ИИ по эскизу…", "Подготовить исходный чертёж и условие для внешнего ИИ"],
                 ["mesh", "Запрос к ИИ по сетке…", "Подготовить сетку и задание на построение крупных ШГ"],
                 ["direct", "Прямой импорт геометрии…", "Построить задание CLARK из поддерживаемой модели FEMM или STEP"],
+                ["planar2da", "Прямой импорт 2D-A модели… (экспериментальный)", "FEMM FEM/ANS и ASCII DXF: проверка сечений и процедурное построение ШГ"],
               ].map(([kind, label, title]) => <button class="side-panel-option" disabled={!props.open || !props.taskActions.sketchEnabled}
                 title={title} onClick={() => props.onTaskAction?.(kind)}>{label}</button>)}
             </div>

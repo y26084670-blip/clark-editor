@@ -1,0 +1,160 @@
+// Area-conservative shared boundary polygonization and 2D slab partition.
+// This is an initial geometry-only implementation, not a proof of physical equivalence.
+import earcut from 'three/src/extras/lib/earcut.js';
+import {arcData, polygonArea, reconstructFaces, convexSection} from './geometry.js';
+const TAU=2*Math.PI;
+const sub=(a,b)=>[a[0]-b[0],a[1]-b[1]], dot=(a,b)=>a[0]*b[0]+a[1]*b[1], cross=(a,b)=>a[0]*b[1]-a[1]*b[0];
+const dist=(a,b)=>Math.hypot(...sub(a,b)), mix=(a,b,t)=>[a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1])];
+const mod=(a,b)=>((a%b)+b)%b;
+function onArc(p,g,tol){return Math.abs(dist(p,g.c)-g.r)<=tol && (mod((Math.atan2(p[1]-g.c[1],p[0]-g.c[0])-g.start)*Math.sign(g.sweep),TAU)<=Math.abs(g.sweep)+tol/g.r || mod((g.start-Math.atan2(p[1]-g.c[1],p[0]-g.c[0]))*Math.sign(g.sweep),TAU)<=tol/g.r);}
+function onLine(p,a,b,tol){const v=sub(b,a),w=sub(p,a),l=dist(a,b);return Math.abs(cross(v,w))/l<=tol&&dot(w,v)>=-tol*l&&dot(w,v)<=l*l+tol*l;}
+function arcMid(g){return [g.c[0]+g.r*Math.cos(g.start+g.sweep/2),g.c[1]+g.r*Math.sin(g.start+g.sweep/2)];}
+function bbox(a,b,g){if(!g)return [Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[0],b[0]),Math.max(a[1],b[1])]; const pts=[a,b];for(let k=0;k<4;k++){const p=[g.c[0]+g.r*Math.cos(k*Math.PI/2),g.c[1]+g.r*Math.sin(k*Math.PI/2)];if(onArc(p,g,1e-8))pts.push(p);}return [Math.min(...pts.map(p=>p[0])),Math.min(...pts.map(p=>p[1])),Math.max(...pts.map(p=>p[0])),Math.max(...pts.map(p=>p[1]))];}
+function intersections(e,f,tol){
+  const {a,b,g}=e,{a:c,b:d,g:h}=f;
+  if(!g&&!h){const u=sub(b,a),v=sub(d,c),w=sub(c,a),det=cross(u,v),lu=dist(a,b),lv=dist(c,d);
+    if(Math.abs(det)<=tol*Math.max(lu,lv)){
+      if(Math.abs(cross(u,w))/lu>tol||Math.abs(cross(u,sub(d,a)))/lu>tol)return [];
+      const p=dot(w,u)/lu**2,q=dot(sub(d,a),u)/lu**2,lo=Math.max(0,Math.min(p,q)),hi=Math.min(1,Math.max(p,q));
+      if((hi-lo)*lu>tol)throw Error('Overlapping line boundaries');
+      return hi>=lo-tol/lu?[mix(a,b,(hi+lo)/2)]:[];
+    }
+    const t=cross(w,v)/det,s=cross(w,u)/det;
+    return t>=-tol/lu&&t<=1+tol/lu&&s>=-tol/lv&&s<=1+tol/lv?[mix(a,b,t)]:[];
+  }
+  if(!g&&h){const v=sub(b,a),w=sub(a,h.c),len=dist(a,b),u=v.map(x=>x/len),s=-dot(w,u),base=mix(a,b,s/len),rr=h.r**2-dist(base,h.c)**2;
+    if(rr< -tol*(2*h.r+tol))return [];
+    return [s-Math.sqrt(Math.max(0,rr)),s+Math.sqrt(Math.max(0,rr))].filter(t=>t>=-tol&&t<=len+tol).map(t=>mix(a,b,t/len)).filter(p=>onArc(p,h,tol*4));}
+  if(g&&!h)return intersections(f,e,tol);
+  const D=dist(g.c,h.c);
+  if(D<=tol&&Math.abs(g.r-h.r)<=tol){
+    const interior=(p,k,l,m)=>onArc(p,k,tol)&&dist(p,l)>tol&&dist(p,m)>tol;
+    if(interior(a,h,c,d)||interior(b,h,c,d)||interior(c,g,a,b)||interior(d,g,a,b)||interior(arcMid(g),h,c,d)||interior(arcMid(h),g,a,b))throw Error('Overlapping arc boundaries');
+    return [a,b].filter(p=>onArc(p,h,tol));
+  }
+  if(D<=tol||D>g.r+h.r+tol||D<Math.abs(g.r-h.r)-tol)return [];
+  const x=(g.r*g.r-h.r*h.r+D*D)/(2*D),r2=g.r*g.r-x*x;
+  if(r2< -tol*(2*g.r+tol))return [];
+  const u=sub(h.c,g.c).map(x=>x/D),p=[g.c[0]+x*u[0],g.c[1]+x*u[1]],s=Math.sqrt(Math.max(0,r2));
+  return [[p[0]-s*u[1],p[1]+s*u[0]],[p[0]+s*u[1],p[1]-s*u[0]]].filter(p=>onArc(p,g,tol*4)&&onArc(p,h,tol*4));
+}
+// Graph must be noded: contacts are permitted only at shared endpoint indices.
+export function certifyGraph(model,tol=1e-8){
+  const es=model.edges.map((e,id)=>{const a=model.points[e.a],b=model.points[e.b];if(!a||!b||dist(a,b)<=tol)throw Error('Collapsed boundary '+id);const g=e.sweep?arcData(a,b,e.sweep):null;return {...e,id,a,b,g,box:bbox(a,b,g)};});
+  es.sort((a,b)=>a.box[0]-b.box[0]);
+  for(let i=0;i<es.length;i++){const a=es[i];for(let j=i+1;j<es.length;j++){const b=es[j];if(b.box[0]>a.box[2]+tol)break;if(b.box[1]>a.box[3]+tol||b.box[3]<a.box[1]-tol)continue;
+    const ea=model.edges[a.id],eb=model.edges[b.id],shared=[ea.a,ea.b].filter(k=>k===eb.a||k===eb.b).map(k=>model.points[k]);
+    try{for(const p of intersections(a,b,tol))if(!shared.some(q=>dist(p,q)<=tol*8))throw Error('Non-noded intersection');}catch(e){throw Error(`Boundaries ${a.id+1}, ${b.id+1}: ${e.message}`);}
+  }}
+  return true;
+}
+// Split each circular arc into small arcs. Retain their endpoints; insert a point
+// outside the chord so that the signed area of the two straight edges equals the arc.
+// Shared edges are polygonized once, then traversed in either direction by incident faces.
+export function polygonize(model,tolerance,{tol=1e-8,maxSegments=30000}={}){
+  if(!(tolerance>0&&Number.isFinite(tolerance)))throw Error('Positive geometry tolerance required');
+  const points=model.points.map(p=>[...p]),edges=[],chains=[],maxErrors=[];
+  for(const [id,e] of model.edges.entries()){
+    const a=points[e.a],b=points[e.b];let ids=[e.a],error=0;
+    if(e.sweep){const g=arcData(a,b,e.sweep);let n=Math.max(1,Math.ceil(Math.abs(e.sweep)/(Math.PI/2)));
+      function arcPart(angle){const s=Math.abs(angle),chord=2*g.r*Math.sin(s/2),ds=s<.01?s**3*(1/6-s*s/120+s**4/5040):s-Math.sin(s),offset=g.r*g.r*ds/chord;
+        // Conservative bound: both the original arc and replacement are at most
+        // offset+original sagitta from the same chord (and stay in the same angular sector).
+        return {offset,bound:offset+2*g.r*Math.sin(s/4)**2};}
+      while(arcPart(e.sweep/n).bound>tolerance){n*=2;if(n>maxSegments)throw Error('Geometry tolerance requires too many facets');}
+      if(edges.length+2*n>maxSegments)throw Error('Boundary facet budget exceeded');
+      const part=arcPart(e.sweep/n);error=part.bound;
+      for(let j=0;j<n;j++){const t=(j+.5)/n,th=g.start+e.sweep*t,midRadius=g.r*Math.cos(e.sweep/(2*n))+part.offset;
+        ids.push(points.length);points.push([g.c[0]+midRadius*Math.cos(th),g.c[1]+midRadius*Math.sin(th)]);
+        if(j+1<n){const angle=g.start+e.sweep*(j+1)/n;ids.push(points.length);points.push([g.c[0]+g.r*Math.cos(angle),g.c[1]+g.r*Math.sin(angle)]);}
+      }
+    }
+    ids.push(e.b);chains.push(ids);maxErrors.push(error);
+    for(let i=1;i<ids.length;i++)edges.push({a:ids[i-1],b:ids[i],sweep:0,source:id});
+  }
+  const poly={points,edges};certifyGraph(poly,tol);
+  return {...poly,chains,maxError:Math.max(0,...maxErrors)};
+}
+const lineY=(e,x)=>x===e.a[0]?e.a[1]:x===e.b[0]?e.b[1]:e.a[1]+(x-e.a[0])/(e.b[0]-e.a[0])*(e.b[1]-e.a[1]);
+function cleanPolygon(ps,tol){const q=[];for(const p of ps)if(!q.length||dist(p,q.at(-1))>tol)q.push(p);if(q.length>1&&dist(q[0],q.at(-1))<=tol)q.pop();return q;}
+function slabs(loops,tol,rotate){const tx=p=>rotate?[p[1],-p[0]]:p,back=p=>rotate?[-p[1],p[0]]:p;const rs=loops.map(l=>l.map(tx));
+  if(rs.length===1){const p=rs[0].map(back);if(convexSection(p))return [p];}
+  const values=rs.flat().map(p=>p[0]).sort((a,b)=>a-b),xs=[];
+  for(const x of values)if(!xs.length||x-xs.at(-1)>tol)xs.push(x);
+  const snap=x=>{let lo=0,hi=xs.length;while(lo<hi){const m=(lo+hi)>>1;if(xs[m]<x-tol)lo=m+1;else hi=m;}return xs[lo]??x;};
+  const edges=rs.flatMap(l=>l.map((p,i)=>{const q=l[(i+1)%l.length];return {a:[snap(p[0]),p[1]],b:[snap(q[0]),q[1]]};})).filter(e=>e.a[0]!==e.b[0]);
+  const out=[];for(let i=1;i<xs.length;i++){
+    const x0=xs[i-1],x1=xs[i],xm=(x0+x1)/2;
+    const active=edges.filter(e=>xm>Math.min(e.a[0],e.b[0])&&xm<Math.max(e.a[0],e.b[0])).sort((a,b)=>lineY(a,xm)-lineY(b,xm));
+    if(active.length%2)throw Error('Odd scanline crossing count');
+    for(let k=0;k<active.length;k+=2){const a=active[k],b=active[k+1],y0=lineY(a,x0),y1=lineY(a,x1),z0=lineY(b,x0),z1=lineY(b,x1);
+      if(z0<y0-tol||z1<y1-tol||lineY(b,xm)-lineY(a,xm)<=tol)throw Error('Folded or thin scanline strip');
+      const p=cleanPolygon([[x0,y0],[x1,y1],[x1,z1],[x0,z0]],tol).map(back);
+      if(!convexSection(p))throw Error('Invalid trapezoid section');out.push(p);
+    }
+  }
+  return out;
+}
+const minEdge=p=>Math.min(...p.map((q,i)=>dist(q,p[(i+1)%p.length])));
+function hull(ps,tol){const p=[...ps].sort((a,b)=>a[0]-b[0]||a[1]-b[1]),lower=[],upper=[];for(const [list,arr] of [[lower,p],[upper,[...p].reverse()]])for(const x of arr){while(list.length>=2&&cross(sub(list.at(-1),list.at(-2)),sub(x,list.at(-1)))<=tol*dist(list.at(-1),list.at(-2)))list.pop();if(!list.length||dist(x,list.at(-1))>tol)list.push(x);}return lower.slice(0,-1).concat(upper.slice(0,-1));}
+function mergeBlocks(blocks,tol){let arr=blocks.slice();const key=p=>`${Math.round(p[0]/tol)},${Math.round(p[1]/tol)}`;for(let pass=0;pass<32;pass++){
+  const map=new Map(),used=new Set(),merged=[];
+  for(let i=0;i<arr.length;i++)for(let j=0;j<arr[i].length;j++){const a=arr[i][j],b=arr[i][(j+1)%arr[i].length],k=key(a)+'|'+key(b),r=key(b)+'|'+key(a),other=map.get(r);if(other!==undefined&&other!==i&&!used.has(i)&&!used.has(other)){
+    const h=hull([...arr[i],...arr[other]],tol);const area=polygonArea(arr[i])+polygonArea(arr[other]);
+    if(convexSection(h)&&Math.abs(polygonArea(h)-area)<=Math.max(tol*tol,area*1e-11)){used.add(i);used.add(other);merged.push(h);}
+  }map.set(k,i);}
+  if(!used.size)break;arr=arr.filter((_,i)=>!used.has(i)).concat(merged);
+}return arr;}
+// Triangulate only the approximated analytic contours, not the input FEM mesh.
+// A polar sweep is a second candidate for annular/rotational regions.
+function radialSlabs(loops,tol) {
+  const points=loops.flat();const angle=p=>mod(Math.atan2(p[1],p[0]),TAU);
+  if(points.some(p=>Math.hypot(...p)<=tol))throw Error('Origin on radial boundary');
+  const es=loops.flatMap(l=>l.map((p,i)=>({a:p,b:l[(i+1)%l.length]})));
+  const values=[0,TAU,...points.map(angle)].sort((a,b)=>a-b),angles=[];
+  for(const a of values)if(!angles.length||a-angles.at(-1)>1e-12)angles.push(a);
+  if(TAU-angles.at(-1)>1e-12)angles.push(TAU);else angles[angles.length-1]=TAU;
+  const ray=a=>[Math.cos(a),Math.sin(a)];
+  function hit(e,d){const v=sub(e.b,e.a),den=cross(d,v);if(Math.abs(den)<=tol*1e-4)return null;
+    const r=cross(e.a,v)/den,t=cross(e.a,d)/den;
+    return {r,t};}
+  const on=(e,a)=>{const d=ray(a),pa=e.a,pb=e.b;for(const p of [pa,pb])if(Math.abs(cross(d,p))<tol&&dot(d,p)>0)return p;const h=hit(e,d);if(!h||h.r<=0||h.t< -1e-7||h.t>1+1e-7)throw Error('Ambiguous radial endpoint');return d.map(x=>x*h.r);};
+  const out=[];for(let i=1;i<angles.length;i++){
+    const a=angles[i-1],b=angles[i],d=ray((a+b)/2),active=[];
+    for(const e of es){const h=hit(e,d);if(h&&h.r>tol&&h.t>0&&h.t<1)active.push({e,r:h.r});}
+    active.sort((x,y)=>x.r-y.r);if(active.length%2)throw Error('Origin inside radial face or odd crossing');
+    for(let k=0;k<active.length;k+=2){const u=active[k].e,v=active[k+1].e;const p=cleanPolygon([on(u,a),on(v,a),on(v,b),on(u,b)],tol);if(!convexSection(p))throw Error('Invalid radial block');out.push(p);}
+  }
+  return mergeBlocks(out,tol);
+}
+function contourTriangles(loops,tol) {
+  const points=loops.flat(),holes=[];let offset=loops[0].length;
+  for(const h of loops.slice(1)){holes.push(offset);offset+=h.length;}
+  const ix=earcut(points.flat(),holes,2),tri=[];
+  for(let i=0;i<ix.length;i+=3){let p=ix.slice(i,i+3).map(k=>points[k]);if(polygonArea(p)<0)p=p.reverse();if(!convexSection(p))throw Error('Invalid contour triangle');tri.push(p);}
+  return mergeBlocks(tri,tol);
+}
+function loopPoints(loop,poly,model){return loop.edges.flatMap(e=>{const ids=poly.chains[e.id];return (model.edges[e.id].a===e.a?ids:[...ids].reverse()).slice(0,-1).map(i=>poly.points[i]);});}
+export function partitionModel(model,{tolerance=0.1,tol=1e-8,selectedFaces,maxBlocks=12000}={}){
+  certifyGraph(model,tol);const source=reconstructFaces(model,{tol}),poly=polygonize(model,tolerance,{tol});
+  const mapping=new Map();for(const l of [...model.labels,...(model.holes??[]).map(h=>({...h,hole:true}))]){const face=source.faceAt(l.point);if(mapping.has(face.id))throw Error('Multiple region labels in one face');mapping.set(face.id,l);}
+  if(model.format==='FEMM'&&mapping.size!==source.faces.length)throw Error('Every bounded FEMM face needs an explicit material or hole label');
+  // Reconstruct from the shared polygonal graph and verify its topology against analytic faces.
+  const after=reconstructFaces(poly,{tol});if(after.faces.length!==source.faces.length)throw Error('Boundary approximation changed number of faces');
+  const regions=[];let total=0;
+  for(const f of source.faces){const label=mapping.get(f.id);if(label?.hole)continue;
+    const loops=[loopPoints(f.outer,poly,model),...f.holes.map(h=>loopPoints(h,poly,model))],area=loops.reduce((s,p)=>s+polygonArea(p),0);
+    const error=area-f.area;if(Math.abs(error)>Math.max(1e-7,f.area*1e-9))throw Error('Area not conserved in region '+(f.id+1));
+    if(label){const p=after.faceAt(label.point);if(Math.abs(p.area-area)>Math.max(1e-7,area*1e-9))throw Error('Material label changed face during approximation');}
+    if(selectedFaces&&!selectedFaces.includes(f.id))continue;
+    let candidates=[];try{const blocks=radialSlabs(loops,tol);const a=blocks.reduce((s,p)=>s+polygonArea(p),0);if(Math.abs(a-area)<=Math.max(1e-7,area*1e-9))candidates.push({blocks,min:Math.min(...blocks.map(minEdge))});}catch{}
+    try{const blocks=contourTriangles(loops,tol);const a=blocks.reduce((s,p)=>s+polygonArea(p),0);if(Math.abs(a-area)<=Math.max(1e-7,area*1e-9))candidates.push({blocks,min:Math.min(...blocks.map(minEdge))});}catch{}
+    for(const rot of [false,true])try{const blocks=mergeBlocks(slabs(loops,tol,rot),tol);const a=blocks.reduce((s,p)=>s+polygonArea(p),0);if(Math.abs(a-area)<=Math.max(1e-7,area*1e-9))candidates.push({blocks,min:Math.min(...blocks.map(minEdge))});}catch{}
+    if(!candidates.length)throw Error('Cannot decompose region '+(f.id+1)+' without invalid sections');
+    // Prefer larger minimum edges, then a smaller number of blocks.
+    candidates.sort((a,b)=>{if(Math.min(a.min,b.min)<1)return b.min-a.min;return a.blocks.length-b.blocks.length||b.min-a.min;});
+    const {blocks,min}=candidates[0];total+=blocks.length;if(total>maxBlocks)throw Error('Large-block budget exceeded; change geometric tolerance or decomposition');
+    regions.push({id:f.id,label,area:f.area,polygonArea:area,error,loops,blocks,minEdge:min});
+  }
+  return {regions,totalBlocks:total,maxBoundaryError:poly.maxError,sourceFaces:source.faces.length};
+}
