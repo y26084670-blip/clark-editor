@@ -2,6 +2,7 @@
 // This is an initial geometry-only implementation, not a proof of physical equivalence.
 import earcut from 'three/src/extras/lib/earcut.js';
 import {arcData, polygonArea, reconstructFaces, convexSection} from './geometry.js';
+import {refinedContourTriangles, transverseQuality} from './qualityPartition.js';
 const TAU=2*Math.PI;
 const sub=(a,b)=>[a[0]-b[0],a[1]-b[1]], dot=(a,b)=>a[0]*b[0]+a[1]*b[1], cross=(a,b)=>a[0]*b[1]-a[1]*b[0];
 const dist=(a,b)=>Math.hypot(...sub(a,b)), mix=(a,b,t)=>[a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1])];
@@ -97,11 +98,11 @@ function slabs(loops,tol,rotate){const tx=p=>rotate?[p[1],-p[0]]:p,back=p=>rotat
 }
 const minEdge=p=>Math.min(...p.map((q,i)=>dist(q,p[(i+1)%p.length])));
 function hull(ps,tol){const p=[...ps].sort((a,b)=>a[0]-b[0]||a[1]-b[1]),lower=[],upper=[];for(const [list,arr] of [[lower,p],[upper,[...p].reverse()]])for(const x of arr){while(list.length>=2&&cross(sub(list.at(-1),list.at(-2)),sub(x,list.at(-1)))<=tol*dist(list.at(-1),list.at(-2)))list.pop();if(!list.length||dist(x,list.at(-1))>tol)list.push(x);}return lower.slice(0,-1).concat(upper.slice(0,-1));}
-function mergeBlocks(blocks,tol){let arr=blocks.slice();const key=p=>`${Math.round(p[0]/tol)},${Math.round(p[1]/tol)}`;for(let pass=0;pass<32;pass++){
+function mergeBlocks(blocks,tol,quality=0){let arr=blocks.slice();const key=p=>`${Math.round(p[0]/tol)},${Math.round(p[1]/tol)}`;for(let pass=0;pass<32;pass++){
   const map=new Map(),used=new Set(),merged=[];
   for(let i=0;i<arr.length;i++)for(let j=0;j<arr[i].length;j++){const a=arr[i][j],b=arr[i][(j+1)%arr[i].length],k=key(a)+'|'+key(b),r=key(b)+'|'+key(a),other=map.get(r);if(other!==undefined&&other!==i&&!used.has(i)&&!used.has(other)){
     const h=hull([...arr[i],...arr[other]],tol);const area=polygonArea(arr[i])+polygonArea(arr[other]);
-    if(convexSection(h)&&Math.abs(polygonArea(h)-area)<=Math.max(tol*tol,area*1e-11)){used.add(i);used.add(other);merged.push(h);}
+    if(convexSection(h)&&transverseQuality(h)>=quality&&Math.abs(polygonArea(h)-area)<=Math.max(tol*tol,area*1e-11)){used.add(i);used.add(other);merged.push(h);}
   }map.set(k,i);}
   if(!used.size)break;arr=arr.filter((_,i)=>!used.has(i)).concat(merged);
 }return arr;}
@@ -135,7 +136,33 @@ function contourTriangles(loops,tol) {
   return mergeBlocks(tri,tol);
 }
 function loopPoints(loop,poly,model){return loop.edges.flatMap(e=>{const ids=poly.chains[e.id];return (model.edges[e.id].a===e.a?ids:[...ids].reverse()).slice(0,-1).map(i=>poly.points[i]);});}
-export function partitionModel(model,{tolerance=0.1,tol=1e-8,selectedFaces,maxBlocks=12000}={}){
+// Verify equality of directed boundary chains, including T junctions. For
+// positive CCW convex blocks this tests coverage, not just total area:
+// the sum of winding numbers must agree with the source polygonal region.
+// This is a tolerance-based certificate for the polygonal approximation,
+// not a certificate for the original analytic CAD curves.
+export function certifyPartition(loops,blocks,tol=1e-8){
+  const edges=[];
+  for(const [polys,reverse] of [[blocks,false],[loops,true]])for(const p of polys)for(let i=0;i<p.length;i++){
+    const [a,b]=reverse?[p[(i+1)%p.length],p[i]]:[p[i],p[(i+1)%p.length]],v=sub(b,a),len=dist(a,b);
+    if(!(len>tol))throw Error('Collapsed partition boundary');
+    edges.push({a,b,len,u:v.map(x=>x/len),box:bbox(a,b,null),events:[[0,1],[len,-1]]});
+  }
+  edges.sort((a,b)=>a.box[0]-b.box[0]);
+  const add=(a,b,sign)=>{const u=dot(sub(b.a,a.a),a.u),v=dot(sub(b.b,a.a),a.u),lo=Math.max(0,Math.min(u,v)),hi=Math.min(a.len,Math.max(u,v));
+    if(hi>lo){a.events.push([lo,sign],[hi,-sign]);}};
+  for(let i=0;i<edges.length;i++){
+    const a=edges[i];for(let j=i+1;j<edges.length;j++){
+      const b=edges[j];if(b.box[0]>a.box[2]+tol)break;if(b.box[1]>a.box[3]+tol||b.box[3]<a.box[1]-tol)continue;
+      if(Math.abs(cross(a.u,sub(b.a,a.a)))>tol||Math.abs(cross(a.u,sub(b.b,a.a)))>tol||Math.abs(cross(b.u,sub(a.a,b.a)))>tol||Math.abs(cross(b.u,sub(a.b,b.a)))>tol)continue;
+      const sign=dot(a.u,b.u)>0?1:-1;add(a,b,sign);add(b,a,sign);
+    }
+  }
+  for(const e of edges){e.events.sort((a,b)=>a[0]-b[0]);let mult=0,pos=0,residual=0;for(const [x,delta] of e.events){residual+=Math.abs(mult)*(x-pos);pos=x;mult+=delta;}
+    if(residual>tol*8)throw Error('Partition boundary coverage mismatch');}
+  return true;
+}
+export function partitionModel(model,{tolerance=0.1,tol=1e-8,selectedFaces,maxBlocks=12000,minBlockEdge=1,minQuality=.05}={}){
   certifyGraph(model,tol);const source=reconstructFaces(model,{tol}),poly=polygonize(model,tolerance,{tol});
   const mapping=new Map();for(const l of [...model.labels,...(model.holes??[]).map(h=>({...h,hole:true}))]){const face=source.faceAt(l.point);if(mapping.has(face.id))throw Error('Multiple region labels in one face');mapping.set(face.id,l);}
   if(model.format==='FEMM'&&mapping.size!==source.faces.length)throw Error('Every bounded FEMM face needs an explicit material or hole label');
@@ -147,13 +174,25 @@ export function partitionModel(model,{tolerance=0.1,tol=1e-8,selectedFaces,maxBl
     const error=area-f.area;if(Math.abs(error)>Math.max(1e-7,f.area*1e-9))throw Error('Area not conserved in region '+(f.id+1));
     if(label){const p=after.faceAt(label.point);if(Math.abs(p.area-area)>Math.max(1e-7,area*1e-9))throw Error('Material label changed face during approximation');}
     if(selectedFaces&&!selectedFaces.includes(f.id))continue;
-    let candidates=[];try{const blocks=radialSlabs(loops,tol);const a=blocks.reduce((s,p)=>s+polygonArea(p),0);if(Math.abs(a-area)<=Math.max(1e-7,area*1e-9))candidates.push({blocks,min:Math.min(...blocks.map(minEdge))});}catch{}
-    try{const blocks=contourTriangles(loops,tol);const a=blocks.reduce((s,p)=>s+polygonArea(p),0);if(Math.abs(a-area)<=Math.max(1e-7,area*1e-9))candidates.push({blocks,min:Math.min(...blocks.map(minEdge))});}catch{}
-    for(const rot of [false,true])try{const blocks=mergeBlocks(slabs(loops,tol,rot),tol);const a=blocks.reduce((s,p)=>s+polygonArea(p),0);if(Math.abs(a-area)<=Math.max(1e-7,area*1e-9))candidates.push({blocks,min:Math.min(...blocks.map(minEdge))});}catch{}
+    const candidates=[];
+    function candidate(build){try{const blocks=build(),a=blocks.reduce((s,p)=>s+polygonArea(p),0);
+      if(blocks.length&&blocks.every(p=>convexSection(p))&&Math.abs(a-area)<=Math.max(1e-7,area*1e-9)){
+        const min=Math.min(...blocks.map(minEdge)),q=Math.min(...blocks.map(transverseQuality));
+        const bad=blocks.filter(p=>minEdge(p)<minBlockEdge*(1-1e-9)||transverseQuality(p)<minQuality).length;
+        candidates.push({blocks,min,q,bad});
+      }
+    }catch{}}
+    candidate(()=>radialSlabs(loops,tol));
+    candidate(()=>contourTriangles(loops,tol));
+    for(const rot of [false,true])candidate(()=>mergeBlocks(slabs(loops,tol,rot),tol));
+    if(!candidates.some(c=>!c.bad))candidate(()=>mergeBlocks(refinedContourTriangles(loops,{minEdge:minBlockEdge,quality:minQuality*1.1,maxTriangles:Math.min(6000,2*maxBlocks),maxRounds:20,tol}),tol,minQuality));
     if(!candidates.length)throw Error('Cannot decompose region '+(f.id+1)+' without invalid sections');
-    // Prefer larger minimum edges, then a smaller number of blocks.
-    candidates.sort((a,b)=>{if(Math.min(a.min,b.min)<1)return b.min-a.min;return a.blocks.length-b.blocks.length||b.min-a.min;});
-    const {blocks,min}=candidates[0];total+=blocks.length;if(total>maxBlocks)throw Error('Large-block budget exceeded; change geometric tolerance or decomposition');
+    // Never prefer a smaller but invalid geometry over an admissible one.
+    candidates.sort((a,b)=>a.bad-b.bad||a.blocks.length-b.blocks.length||b.q-a.q||b.min-a.min);
+    let accepted;
+    for(const c of candidates)try{certifyPartition(loops,c.blocks,tol);accepted=c;break;}catch{}
+    if(!accepted)throw Error('Cannot certify partition coverage in region '+(f.id+1));
+    const {blocks,min}=accepted;total+=blocks.length;if(total>maxBlocks)throw Error('Large-block budget exceeded; change geometric tolerance or decomposition');
     regions.push({id:f.id,label,area:f.area,polygonArea:area,error,loops,blocks,minEdge:min});
   }
   return {regions,totalBlocks:total,maxBoundaryError:poly.maxError,sourceFaces:source.faces.length};

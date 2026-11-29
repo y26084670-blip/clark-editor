@@ -1,7 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readPlanarSource,preparePlanarGeometry,buildPlanarTask} from '../src/services/planarImport2D/task.js';
-import {certifyGraph,partitionModel} from '../src/services/planarImport2D/partition.js';
+import {readPlanarSource,preparePlanarGeometry,buildPlanarTask,orderSection,sectionQuality} from '../src/services/planarImport2D/task.js';
+import {certifyGraph,partitionModel,certifyPartition} from '../src/services/planarImport2D/partition.js';
+import {polygonArea,subdivideSection} from '../src/services/planarImport2D/geometry.js';
 import {parseDxf} from '../src/services/planarImport2D/dxf.js';
 const dxf=entities=>['0','SECTION','2','HEADER','9','$INSUNITS','70','4','0','ENDSEC','0','SECTION','2','ENTITIES',...entities.map(String),'0','ENDSEC','0','EOF',''].join('\n');
 const poly=pts=>[0,'LWPOLYLINE',90,pts.length,70,1,...pts.flatMap(p=>[10,p[0],20,p[1]])];
@@ -71,5 +72,28 @@ test('reject unsplit intersection and unsupported physics',()=>{
  assert.throws(()=>readPlanarSource(fem.replace('<Mu_y> = 1','<Mu_y> = 2'),'bad.fem'),/физика/);
 });
 test('poor transverse geometry must block export',async()=>{
- const m=readPlanarSource(dxf(poly([[0,0],[40,0],[40,.2],[0,.2]])),'thin.dxf'),g=preparePlanarGeometry(m,{tolerance:.1,minEdge:.1,selectedFaces:[m.faces[0].id]});assert.ok(g.issues.length);await assert.rejects(buildPlanarTask(g,{...opt,lengthX:100}),/качества/);
+ const m=readPlanarSource(dxf(poly([[0,0],[40,0],[40,.2],[0,.2]])),'thin.dxf'),g=preparePlanarGeometry(m,{tolerance:.1,minEdge:1,selectedFaces:[m.faces[0].id]});assert.ok(g.issues.length);await assert.rejects(buildPlanarTask(g,{...opt,lengthX:100}),/качества|ребро/);
+});
+
+test('oriented edge certificate detects a gap with an equal-area overlap and accepts T junctions',()=>{
+ const p=[[0,0],[4,0],[4,4],[0,4]],l=[[0,0],[2,0],[2,4],[0,4]],r0=[[2,0],[4,0],[4,2],[2,2]],r1=[[2,2],[4,2],[4,4],[2,4]];
+ assert.equal(certifyPartition([p],[l,r0,r1]),true);
+ assert.throws(()=>certifyPartition([p],[l,l]),/coverage/);
+});
+test('short-base ordering of a wedge preserves geometry and allows longitudinal refinement',()=>{
+ const p=[[0,0],[100,0],[100,8]],q=orderSection(p);assert.equal(polygonArea(p),polygonArea(q));
+ assert.ok(subdivideSection(q,1,5).every(c=>c.valid&&c.minEdge>=1&&sectionQuality(c.points)>=.05));
+});
+test('area-conserving local quality refinement of a narrow but feasible strip',async()=>{
+ const m=readPlanarSource(dxf(poly([[0,0],[40,0],[40,.2],[0,.2]])),'strip.dxf');
+ const g=preparePlanarGeometry(m,{tolerance:.1,minEdge:.1,selectedFaces:[m.faces[0].id]});
+ assert.deepEqual(g.issues,[]);assert.ok(Math.abs(g.blocks.reduce((a,b)=>a+polygonArea(b.points),0)-8)<1e-8);
+ assert.equal(certifyPartition(g.partition.regions[0].loops,g.partition.regions[0].blocks),true);
+ const r=await buildPlanarTask(g,{...opt,lengthX:100});assert.ok(r.audit.ram.minEdge>=.1*(1-1e-9));
+});
+test('RAM budget checked on actual subdivisions; unattained target is reported',async()=>{
+ const m=readPlanarSource(fem.replace('<Mu_x> = 1','<Mu_x> = 100').replace('<Mu_y> = 1','<Mu_y> = 100').replace('5 5 1 0 1 0 0 4 0','5 5 1 0 0 0 0 0 0'),'mag.fem');
+ const g=preparePlanarGeometry(m,{tolerance:.1,minEdge:.1});
+ const r=await buildPlanarTask(g,{lengthX:60,targetEdge:1,ramGiB:400/2**30,reserveGiB:0});
+ assert.equal(r.audit.ram.targetReached,false);assert.ok(r.audit.ram.totalBytes<=400);assert.ok(r.audit.ram.blockedByRam>0);assert.ok(r.audit.ram.maxEdge>1);
 });

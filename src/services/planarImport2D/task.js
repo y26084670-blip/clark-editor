@@ -2,6 +2,7 @@ import { parseFemm } from './femm.js';
 import { parseDxf } from './dxf.js';
 import { reconstructFaces, polygonArea, extrudeSection, subdivideSection } from './geometry.js';
 import { certifyGraph, partitionModel } from './partition.js';
+import { transverseQuality } from './qualityPartition.js';
 import { validateKvVerticesDetailed } from '../solver/geometryKv.js';
 import { geometryTaskEntries } from '../geometryPreparation.js';
 import defaults from '../geometryTaskDefaults.json' with {type:'json'};
@@ -9,7 +10,14 @@ const MU0=4*Math.PI*1e-7, GIB=2**30, MAX_EO=200000;
 // A provisional transverse quality threshold, deliberately not the 3D slenderness.
 export const MIN_SECTION_QUALITY=0.05;
 const length=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
-export const sectionQuality=p=>4*Math.sqrt(3)*Math.abs(polygonArea(p))/p.reduce((s,v,i)=>s+length(v,p[(i+1)%p.length]),0)**2;
+export const sectionQuality=transverseQuality;
+// In a collapsed quadrilateral, put the shortest side on the base opposite
+// the collapsed edge. This changes only vertex numbering, never geometry.
+export function orderSection(points){if(points.length!==3)return points;
+  const sides=points.map((p,i)=>length(p,points[(i+1)%3]));
+  const i=sides.reduce((best,x,k)=>x<sides[best]?k:best,0);
+  return points.slice(i).concat(points.slice(0,i));
+}
 function property(m,k,def=0){const v=Number(m.properties[k]??def);if(!Number.isFinite(v))throw Error(`Материал ${m.name}: некорректный ${k}`);return v;}
 function classify(m,l){const material=m.materials[l.material-1],px=property(material,'Mu_x',1),py=property(material,'Mu_y',1);
   if(px!==py||px<1||['H_c','J_im','Sigma','Phi_h','Phi_hx','Phi_hy','LamType','d_lam','NStrands','WireD'].some(k=>property(material,k)!==0)||property(material,'LamFill',1)!==1)throw Error(`Материал ${material.name}: неподдерживаемая физика 2D-A`);
@@ -43,8 +51,8 @@ export function preparePlanarGeometry(input,{tolerance,selectedFaces,minEdge=1}=
   if(!(minEdge>0&&Number.isFinite(minEdge)))throw Error('Минимальное ребро должно быть положительным');
   const selected=input.model.format==='DXF'?selectedFaces:input.faces.filter(f=>!['air','hole'].includes(f.kind)).map(f=>f.id);
   if(!Array.isArray(selected)||!selected.length||selected.some(id=>!input.faces.some(f=>f.id===id)))throw Error('Выберите физические области');
-  const partition=partitionModel(input.model,{tolerance,selectedFaces:selected});
-  const blocks=partition.regions.flatMap(r=>r.blocks.map((points,index)=>({points,region:r.id,index,quality:sectionQuality(points),type:input.faces.find(f=>f.id===r.id)})));
+  const partition=partitionModel(input.model,{tolerance,selectedFaces:selected,minBlockEdge:minEdge,minQuality:MIN_SECTION_QUALITY});
+  const blocks=partition.regions.flatMap(r=>r.blocks.map((points,index)=>({points:orderSection(points),region:r.id,index,quality:sectionQuality(points),type:input.faces.find(f=>f.id===r.id)})));
   const vertices=blocks.flatMap(b=>b.points),lo=[0,1].map(k=>vertices.reduce((v,p)=>Math.min(v,p[k]),Infinity)),hi=[0,1].map(k=>vertices.reduce((v,p)=>Math.max(v,p[k]),-Infinity));
   const lowQuality=blocks.filter(b=>b.quality<MIN_SECTION_QUALITY).length;
   const small=blocks.filter(b=>b.points.some((p,i)=>length(p,b.points[(i+1)%b.points.length])<minEdge*(1-1e-9))).length;
@@ -56,19 +64,44 @@ export function preparePlanarGeometry(input,{tolerance,selectedFaces,minEdge=1}=
 function counts(geom,ds){let nj=0,nm=0,all=0;for(let i=0;i<ds.length;i++){const n=ds[i][0]*ds[i][1];all+=n;if(geom.blocks[i].type.kind==='magnetic')nm+=n;else if(geom.blocks[i].type.kind==='current')nj+=n;}
   const draft=geom.input.model.format==='DXF',rows=draft?3*all:2*nm,cols=draft?3*all:2*nm+nj;
   return {physicalEO:all,independentEO:all,nM:nm,nJ:0,NM:nm,NJ:nj,scenario:draft,rows,cols,matrixBytes:4*rows*cols};}
+// Allocate subdivisions preferentially to the largest actual transverse
+// edges. Do not spend RAM on subdivisions that will later be discarded.
 function discretize(geom,target,ram,reserve){
-  const pair=(p,h)=>{const [a,b,c,d=c]=p;return [Math.max(1,Math.ceil(Math.max(length(a,b),length(d,c))/h)),Math.max(1,Math.ceil(Math.max(length(a,d),length(b,c))/h))];};
-  const fits=c=>c.physicalEO<=MAX_EO&&c.matrixBytes+reserve<=ram;
-  const base=geom.blocks.map(()=>[1,1]);if(!fits(counts(geom,base)))throw Error('RAM недостаточно даже при dp=1×1×1');
-  let ds,report,h=target;
-  for(let n=0;n<80;n++){ds=geom.blocks.map(b=>pair(b.points,h));report=counts(geom,ds);if(fits(report))break;h*=1.25;}
-  if(!fits(report))throw Error('Не удалось подобрать разбиение по RAM');
-  let min=Infinity,largest=0,quality=1;
-  ds=ds.map((d,i)=>{const b=geom.blocks[i];let cells;
-    for(;;){cells=subdivideSection(b.points,...d);if(cells.every(c=>c.valid&&c.minEdge>=geom.minEdge*(1-1e-9)&&sectionQuality(c.points)>=MIN_SECTION_QUALITY))break;
-      if(d[0]===1&&d[1]===1)throw Error('Недопустимый ЭО в области '+(b.region+1));const k=d[0]>=d[1]&&d[0]>1?0:1;d[k]=Math.max(1,Math.floor(d[k]*.8));}
-    for(const c of cells){min=Math.min(min,c.minEdge);quality=Math.min(quality,sectionQuality(c.points));for(let j=0;j<c.points.length;j++)largest=Math.max(largest,length(c.points[j],c.points[(j+1)%c.points.length]));}return d;});
-  return {ds,report:{...counts(geom,ds),minEdge:min,maxEdge:largest,minQuality:quality,reserveBytes:reserve,totalBytes:counts(geom,ds).matrixBytes+reserve,ramBytes:ram,targetEdge:target,adaptedTarget:h}};
+  const ds=geom.blocks.map(()=>[1,1]),draft=geom.input.model.format==='DXF';
+  let {physicalEO:all,nM:nm,NJ:nj}=counts(geom,ds);
+  const bytes=(a,m,j)=>draft?36*a*a:4*(2*m)*(2*m+j);
+  const fits=(a,m,j)=>a<=MAX_EO&&bytes(a,m,j)+reserve<=ram;
+  if(!fits(all,nm,nj))throw Error('RAM недостаточно даже при dp=1×1×1');
+  function evaluate(p,d){if(d[0]*d[1]>MAX_EO)return null;
+    const cells=subdivideSection(p,...d);let min=Infinity,max=0,q=1;
+    for(const c of cells){const quality=sectionQuality(c.points);if(!c.valid||c.minEdge<geom.minEdge*(1-1e-9)||quality<MIN_SECTION_QUALITY)return null;
+      min=Math.min(min,c.minEdge);q=Math.min(q,quality);for(let j=0;j<c.points.length;j++)max=Math.max(max,length(c.points[j],c.points[(j+1)%c.points.length]));}
+    return {d,min,max,q,n:cells.length};
+  }
+  const states=geom.blocks.map(b=>{const s=evaluate(b.points,[1,1]);if(!s)throw Error('Недопустимый ЭО в области '+(b.region+1));return s;});
+  // Binary max heap keyed by the largest physical edge, then block index.
+  const heap=[],larger=(a,b)=>a.max>b.max||a.max===b.max&&a.i<b.i;
+  function push(v){let i=heap.length;heap.push(v);while(i){const p=(i-1)>>1;if(!larger(heap[i],heap[p]))break;[heap[i],heap[p]]=[heap[p],heap[i]];i=p;}}
+  function pop(){const a=heap[0],z=heap.pop();if(heap.length){heap[0]=z;let i=0;for(;;){let j=2*i+1;if(j>=heap.length)break;if(j+1<heap.length&&larger(heap[j+1],heap[j]))j++;if(!larger(heap[j],heap[i]))break;[heap[i],heap[j]]=[heap[j],heap[i]];i=j;}}return a;}
+  states.forEach((s,i)=>{if(s.max>target*(1+1e-9))push({i,max:s.max});});
+  let blockedByQuality=0,blockedByRam=0;
+  while(heap.length){const {i}=pop(),s=states[i],b=geom.blocks[i],p=b.points,[u,v]=s.d;
+    const candidates=[];for(const d of [[u+1,v],[u,v+1],[u+1,v+1],[u+2,v],[u,v+2]]){
+      const add=d[0]*d[1]-s.n;if(all+add>MAX_EO)continue;
+      const r=evaluate(p,d);if(!r||r.max>=s.max*(1-1e-10))continue;
+      candidates.push({...r,add});
+    }
+    if(!candidates.length){blockedByQuality++;continue;}
+    const available=candidates.filter(r=>fits(all+r.add,nm+(b.type.kind==='magnetic'?r.add:0),nj+(b.type.kind==='current'?r.add:0)));
+    if(!available.length){blockedByRam++;continue;}
+    // Prefer the best decrease per additional EO, with a deterministic tie.
+    available.sort((a,b)=>(s.max-b.max)/b.add-(s.max-a.max)/a.add||a.max-b.max||a.add-b.add||a.d[0]-b.d[0]);
+    const r=available[0];all+=r.add;if(b.type.kind==='magnetic')nm+=r.add;if(b.type.kind==='current')nj+=r.add;states[i]=r;ds[i]=r.d;
+    if(r.max>target*(1+1e-9))push({i,max:r.max});
+  }
+  const report=counts(geom,ds),min=states.reduce((x,s)=>Math.min(x,s.min),Infinity),max=states.reduce((x,s)=>Math.max(x,s.max),0),q=states.reduce((x,s)=>Math.min(x,s.q),1);
+  const unmetBlocks=states.filter(s=>s.max>target*(1+1e-9)).length;
+  return {ds,report:{...report,minEdge:min,maxEdge:max,minQuality:q,reserveBytes:reserve,totalBytes:report.matrixBytes+reserve,ramBytes:ram,targetEdge:target,adaptedTarget:Math.max(target,max),targetReached:unmetBlocks===0,unmetBlocks,blockedByQuality,blockedByRam}};
 }
 function materialRecord(m){let h,b;if(m.bh.length){h=m.bh.map(p=>p[1]);b=m.bh.map(p=>p[0]);if(h.length<2||h[0]!==0||b[0]!==0||h.some((v,i)=>i>0&&v<=h[i-1]))throw Error('Некорректная B(H): '+m.name);}
   else{h=[0,1000];b=h.map(v=>MU0*property(m,'Mu_x',1)*v);}
@@ -91,5 +124,5 @@ export async function buildPlanarTask(geom,{lengthX,targetEdge,ramGiB,reserveGiB
   const sha=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(geom.input.source))),v=>v.toString(16).padStart(2,'0')).join('');
   const audit={source:geom.input.filename,sha256TextUTF8:sha,sourceFormat:geom.input.ext,referenceAvailable:!!geom.input.model.solution,geometry:{KV:kvs.length,images:kvs.length,regions:geom.partition.regions.map(r=>({id:r.id+1,area:r.area,polygonArea:r.polygonArea,blocks:r.blocks.length})),maxBoundaryError:geom.partition.maxBoundaryError,minQuality:geom.minQuality},ram:report,lengthX,openBoundaryAccepted:allowOpenBoundary,limitations:['Рабочие сечения и зазоры требуют отдельного контроля','ANS сохранён отдельно; Viewer-импорт эталона не реализован','Симметрии не сжимаются','Нативная проверка каждой KV; полный Editor preflight и расчёт отдельно'],mapping};
   const entries=geometryTaskEntries({general:{...defaults.general,useMED:false},conrab:defaults.conrab,kvs,materials,mhj:[{v:[...currents,...Array(2*currents.length).fill(0)]}],notes:'Экспериментальный процедурный импорт 2D-A. Проверить и сохранить в Editor. DXF: материалы и возбуждение не назначены. FEMM: открытая область вместо конечной внешней границы. ANS — независимый эталон, не output3XX. См. DOCS/planar-import.json.',extra:[{name:`DOCS/reference/source.${geom.input.ext}`,data:geom.input.source},{name:'DOCS/planar-import.json',data:JSON.stringify(audit,null,2)}]});
-  return {entries,audit,summary:`${kvs.length} ШГ · ${report.physicalEO} ЭО · ${(report.totalBytes/GIB).toFixed(3)} GiB (с резервом)`};
+  return {entries,audit,summary:`${kvs.length} ШГ · ${report.physicalEO} ЭО · ${(report.totalBytes/GIB).toFixed(3)} GiB (с резервом)${report.targetReached?"":` · целевой шаг не достигнут в ${report.unmetBlocks} ШГ, max ${report.maxEdge.toFixed(2)} мм`}`};
 }
