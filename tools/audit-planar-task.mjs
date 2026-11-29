@@ -7,13 +7,14 @@ import {createHash} from 'node:crypto';
 import {readPlanarSource,preparePlanarGeometry,buildPlanarTask} from '../src/services/planarImport2D/task.js';
 import {polygonArea,subdivideSection} from '../src/services/planarImport2D/geometry.js';
 import {rotateSection} from '../src/services/planarImport2D/symmetry.js';
-const dir=process.argv[2],out=process.argv[3];
-if(!dir)throw Error('Usage: node tools/audit-planar-task.mjs DIRECTORY_WITH_PAIRS [OUTPUT_DIRECTORY]');
+const repoFem=process.argv[2]==='--repository-fem';
+const dir=repoFem?'public/geometry':process.argv[2],out=process.argv[3];
+if(!dir)throw Error('Usage: node tools/audit-planar-task.mjs DIRECTORY_WITH_PAIRS|--repository-fem [OUTPUT_DIRECTORY]');
 const opts={tolerance:1,minEdge:1,lengthX:6000,targetEdge:25,ramGiB:1,reserveGiB:.125,allowOpenBoundary:true};
 const hash=x=>createHash('sha256').update(x).digest('hex');
 const results=[];let reference;
-for(let mode=1;mode<=4;mode++){
-  const file=`TVV320_control_point${mode}.ans`,src=fs.readFileSync(path.join(dir,file),'utf8');
+for(let mode=1;mode<=(repoFem?2:4);mode++){
+  const file=repoFem?`TVV320_${mode}.fem`:`TVV320_control_point${mode}.ans`,src=fs.readFileSync(path.join(dir,file),'utf8');
   const t=performance.now(),input=readPlanarSource(src,file),geom=preparePlanarGeometry(input,opts);
   assert.equal(input.faces.length,151);assert.deepEqual(geom.issues,[]);const t1=performance.now();
   const r=await buildPlanarTask(geom,opts),t2=performance.now();
@@ -43,8 +44,10 @@ for(let mode=1;mode<=4;mode++){
     maxCurrentError=Math.max(maxCurrentError,Math.abs(currents.get(f.id+1)-target));
   }
   assert.ok(maxCurrentError<1e-6);assert.ok(Math.abs(net)<1e-6);
+  assert.equal(geom.partition.acceptedGroups.length,3);
+  assert.ok(geom.partition.acceptedSectors.some(s=>s.order===54&&s.KV<=30));
   const maxAreaError=Math.max(...geom.partition.regions.map(f=>Math.abs(f.error)/f.area));
-  const info={mode,geometryHash,regions:input.faces.length,physicalRegions:geom.partition.regions.length,KV:records.length,images:r.audit.geometry.images,appliedSectors:geom.partition.acceptedSectors,rejectedSectors:geom.partition.rejectedSectors,appliedGroups:geom.partition.acceptedGroups.map(g=>({ls:g.sym.ls,as:g.sym.as,yl:g.sym.yl,ya:g.sym.ya,signedCandidate:g.signedCandidate})),triangularKV:geom.blocks.filter(b=>b.points.length===3).length,minParentQuality:geom.minQuality,maxBoundaryError:geom.partition.maxBoundaryError,maxAreaError,minArea,maxCurrentError,netCurrent:net,ram,geometrySeconds:(t1-t)/1000,exportSeconds:(t2-t1)/1000};
+  const info={mode,file,geometryHash,regions:input.faces.length,physicalRegions:geom.partition.regions.length,KV:records.length,images:r.audit.geometry.images,appliedSectors:geom.partition.acceptedSectors,rejectedSectors:geom.partition.rejectedSectors,appliedGroups:geom.partition.acceptedGroups.map(g=>({ls:g.sym.ls,as:g.sym.as,yl:g.sym.yl,ya:g.sym.ya,signedCandidate:g.signedCandidate})),triangularKV:geom.blocks.filter(b=>b.points.length===3).length,minParentQuality:geom.minQuality,maxBoundaryError:geom.partition.maxBoundaryError,maxAreaError,minArea,maxCurrentError,netCurrent:net,ram,geometrySeconds:(t1-t)/1000,exportSeconds:(t2-t1)/1000};
   results.push(info);console.error(`Mode ${mode}: ${r.summary}; I error ${maxCurrentError}`);
   if(out){const root=path.join(out,String(mode).padStart(2,'0'));fs.mkdirSync(root,{recursive:true});for(const e of r.entries){const dest=path.join(root,e.name);fs.mkdirSync(path.dirname(dest),{recursive:true});fs.writeFileSync(dest,e.data);}
     if(mode===1)fs.writeFileSync(path.join(out,'coverage.json'),JSON.stringify(geom.partition.regions));}
