@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readPlanarSource,preparePlanarGeometry,buildPlanarTask} from '../src/services/planarImport2D/task.js';
 import {polygonArea,subdivideSection} from '../src/services/planarImport2D/geometry.js';
+import {rotateSection} from '../src/services/planarImport2D/symmetry.js';
 const dir=process.argv[2],out=process.argv[3];
 if(!dir)throw Error('Usage: node tools/audit-planar-task.mjs DIRECTORY_WITH_PAIRS [OUTPUT_DIRECTORY]');
 const opts={tolerance:1,minEdge:1,lengthX:6000,targetEdge:25,ramGiB:1,reserveGiB:.125,allowOpenBoundary:true};
@@ -21,25 +22,29 @@ for(let mode=1;mode<=4;mode++){
   const geometryHash=hash(kv),ram=r.audit.ram;
   if(reference)assert.equal(geometryHash,reference);else reference=geometryHash;
   assert.ok(ram.totalBytes<=ram.ramBytes);assert.equal(ram.matrixBytes,4*ram.rows*ram.cols);
-  let currentIndex=0,net=0,maxCurrentError=0,maxDensityError=0,actualEO=0,minArea=Infinity;
+  let net=0,maxCurrentError=0,maxDensityError=0,actualEO=0,minArea=Infinity;
+  const visitedJ=new Set();
   const currents=new Map();
   for(const a of r.audit.mapping){
     const k=records[a.kv-1],p=[0,2,6,4].map(i=>k.geo.slice(i*3+1,i*3+3));
     if(p[3].every((x,j)=>x===p[2][j]))p.pop();
-    const cells=subdivideSection(p,k.dp[1],k.dp[2]);actualEO+=cells.length;
+    assert.equal(k.sym.kya,0);assert.ok(a.local<=k.sym.ls&&a.azimuth<=k.sym.as);
+    assert.ok(Math.abs(a.angleDeg-(a.local-1)*k.sym.yl-(a.azimuth-1)*k.sym.ya)<1e-10);
+    const cells=subdivideSection(p.map(v=>rotateSection(v,a.angle)),k.dp[1],k.dp[2]);actualEO+=cells.length;
     for(const c of cells){assert.ok(c.valid);assert.ok(c.minEdge>=opts.minEdge*(1-1e-9));minArea=Math.min(minArea,c.area);}
     if(k.targ!==2)continue;
-    let I=0;for(const c of cells){const j=mhj[currentIndex++];assert.ok(Number.isFinite(j));maxDensityError=Math.max(maxDensityError,Math.abs(j-a.density));I+=j*c.area;}
+    let I=0;for(const [i,c] of cells.entries()){const slot=a.firstJ-1+i*a.jStride;assert.ok(slot>=0&&slot<ram.NJ&&!visitedJ.has(slot));visitedJ.add(slot);const j=mhj[slot];assert.ok(Number.isFinite(j));maxDensityError=Math.max(maxDensityError,Math.abs(j-a.density));I+=j*c.area;}
     currents.set(a.region,(currents.get(a.region)??0)+I);net+=I;
   }
-  assert.equal(actualEO,ram.physicalEO);assert.equal(mhj.length,3*currentIndex);assert.equal(maxDensityError,0);
+  assert.equal(actualEO,ram.physicalEO);assert.equal(ram.independentEO,ram.physicalEO);assert.equal(visitedJ.size,ram.NJ);assert.equal(mhj.length,3*visitedJ.size);assert.equal(maxDensityError,0);
+  assert.equal(r.audit.mapping.length,r.audit.geometry.images);assert.equal(records.reduce((n,k)=>n+k.sym.ls*k.sym.as*k.sym.ps,0),r.audit.geometry.images);
   for(const f of input.faces.filter(f=>f.kind==='current')){
     const target=f.current===null?f.density*f.area:f.current;
     maxCurrentError=Math.max(maxCurrentError,Math.abs(currents.get(f.id+1)-target));
   }
   assert.ok(maxCurrentError<1e-6);assert.ok(Math.abs(net)<1e-6);
   const maxAreaError=Math.max(...geom.partition.regions.map(f=>Math.abs(f.error)/f.area));
-  const info={mode,geometryHash,regions:input.faces.length,physicalRegions:geom.partition.regions.length,KV:records.length,images:records.length,triangularKV:geom.blocks.filter(b=>b.points.length===3).length,minParentQuality:geom.minQuality,maxBoundaryError:geom.partition.maxBoundaryError,maxAreaError,minArea,maxCurrentError,netCurrent:net,ram,geometrySeconds:(t1-t)/1000,exportSeconds:(t2-t1)/1000};
+  const info={mode,geometryHash,regions:input.faces.length,physicalRegions:geom.partition.regions.length,KV:records.length,images:r.audit.geometry.images,appliedGroups:geom.partition.acceptedGroups.map(g=>({ls:g.sym.ls,as:g.sym.as,yl:g.sym.yl,ya:g.sym.ya,signedCandidate:g.signedCandidate})),triangularKV:geom.blocks.filter(b=>b.points.length===3).length,minParentQuality:geom.minQuality,maxBoundaryError:geom.partition.maxBoundaryError,maxAreaError,minArea,maxCurrentError,netCurrent:net,ram,geometrySeconds:(t1-t)/1000,exportSeconds:(t2-t1)/1000};
   results.push(info);console.error(`Mode ${mode}: ${r.summary}; I error ${maxCurrentError}`);
   if(out){const root=path.join(out,String(mode).padStart(2,'0'));fs.mkdirSync(root,{recursive:true});for(const e of r.entries){const dest=path.join(root,e.name);fs.mkdirSync(path.dirname(dest),{recursive:true});fs.writeFileSync(dest,e.data);}
     if(mode===1)fs.writeFileSync(path.join(out,'coverage.json'),JSON.stringify(geom.partition.regions));}
