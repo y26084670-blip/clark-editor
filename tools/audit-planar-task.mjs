@@ -44,10 +44,14 @@ for(let mode=1;mode<=(repoFem?2:4);mode++){
     maxCurrentError=Math.max(maxCurrentError,Math.abs(currents.get(f.id+1)-target));
   }
   assert.ok(maxCurrentError<1e-6);assert.ok(Math.abs(net)<1e-6);
-  assert.equal(geom.partition.acceptedGroups.length,3);
-  assert.ok(geom.partition.acceptedSectors.some(s=>s.order===54&&s.KV<=30));
+  assert.equal(geom.symmetry.stage,'after-partition');
+  assert.equal(geom.symmetry.physicalBlocks,geom.partition.totalBlocks);
+  assert.ok(geom.symmetry.repeatingGroups>3&&records.length<r.audit.geometry.images);
+  assert.ok(r.audit.geometry.images<=1530,'Physical-block regression');
+  assert.equal(new Set(r.audit.mapping.map(a=>a.originalBlock)).size,r.audit.geometry.images);
+  assert.ok(geom.symmetry.maxCoordinateResidual<=geom.symmetry.coverageToleranceMm/4);
   const maxAreaError=Math.max(...geom.partition.regions.map(f=>Math.abs(f.error)/f.area));
-  const info={mode,file,geometryHash,regions:input.faces.length,physicalRegions:geom.partition.regions.length,KV:records.length,images:r.audit.geometry.images,appliedSectors:geom.partition.acceptedSectors,rejectedSectors:geom.partition.rejectedSectors,appliedGroups:geom.partition.acceptedGroups.map(g=>({ls:g.sym.ls,as:g.sym.as,yl:g.sym.yl,ya:g.sym.ya,signedCandidate:g.signedCandidate})),triangularKV:geom.blocks.filter(b=>b.points.length===3).length,minParentQuality:geom.minQuality,maxBoundaryError:geom.partition.maxBoundaryError,maxAreaError,minArea,maxCurrentError,netCurrent:net,ram,geometrySeconds:(t1-t)/1000,exportSeconds:(t2-t1)/1000};
+  const info={mode,file,geometryHash,regions:input.faces.length,physicalRegions:geom.partition.regions.length,KV:records.length,images:r.audit.geometry.images,appliedSectors:geom.partition.acceptedSectors,rejectedSectors:geom.partition.rejectedSectors,symmetry:{stage:geom.symmetry.stage,groups:geom.symmetry.repeatingGroups,rejected:geom.symmetry.rejectedGroups,maxCoordinateResidual:geom.symmetry.maxCoordinateResidual},decomposition:geom.partition.regions.filter(f=>f.blocks.length>1).map(f=>({region:f.id+1,blocks:f.blocks.length,method:f.method,detail:f.methodDetail})),triangularKV:geom.blocks.filter(b=>b.points.length===3).length,minParentQuality:geom.minQuality,maxBoundaryError:geom.partition.maxBoundaryError,maxAreaError,minArea,maxCurrentError,netCurrent:net,ram,geometrySeconds:(t1-t)/1000,exportSeconds:(t2-t1)/1000};
   results.push(info);console.error(`Mode ${mode}: ${r.summary}; I error ${maxCurrentError}`);
   if(out){const root=path.join(out,String(mode).padStart(2,'0'));fs.mkdirSync(root,{recursive:true});for(const e of r.entries){const dest=path.join(root,e.name);fs.mkdirSync(path.dirname(dest),{recursive:true});fs.writeFileSync(dest,e.data);}
     if(mode===1)fs.writeFileSync(path.join(out,'coverage.json'),JSON.stringify(geom.partition.regions));}

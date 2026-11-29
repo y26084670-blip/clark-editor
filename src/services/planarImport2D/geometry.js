@@ -26,6 +26,24 @@ export function edgeArea(a,b,sweep=0,origin=[0,0]) {
   }
   return s;
 }
+// Endpoints of a circular subarc are retained. The apex lies on the angular
+// bisector and the two straight segments add exactly the circular-segment area.
+// In normalized coordinates each half is (cos(q), sin(q)) -> (cos(q)+w,0).
+// The maximum radial distance is at an endpoint, the minimum at the clamped
+// perpendicular projection. Every intermediate ray crosses both boundaries,
+// hence the maximum radial error bounds their two-sided geometric distance.
+export function equalAreaArcFacet(radius,sweep) {
+  const s=Math.abs(sweep);
+  if(!(Number.isFinite(radius)&&radius>0&&s>0&&s<Math.PI))throw Error('Invalid arc facet');
+  const q=s/2,sn=Math.sin(q),cs=Math.cos(q);
+  const ds=s<.01?s**3*(1/6-s*s/120+s**4/5040):s-Math.sin(s);
+  const w=ds/(2*sn),h=cs+w,den=w*w+sn*sn;
+  const t=den>0?Math.max(0,Math.min(1,(sn*sn-cs*w)/den)):0;
+  const rmin=Math.hypot(cs+t*w,sn*(1-t)),rmax=Math.max(1,h);
+  const offset=radius*w,bound=radius*Math.max(0,1-rmin,rmax-1)+64*Number.EPSILON*radius;
+  if(!Number.isFinite(offset)||!Number.isFinite(bound))throw Error('Unrepresentable arc facet');
+  return {offset,bound};
+}
 export function equalAreaCircle(radius,angle) {
   if(!(radius>0&&Number.isFinite(radius)&&angle>0&&angle<Math.PI)) throw Error('Invalid circular sector');
   const q=angle/2;

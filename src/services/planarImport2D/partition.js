@@ -1,7 +1,7 @@
 // Area-conservative shared boundary polygonization and 2D slab partition.
 // This is an initial geometry-only implementation, not a proof of physical equivalence.
 import earcut from 'three/src/extras/lib/earcut.js';
-import {arcData, polygonArea, reconstructFaces, convexSection} from './geometry.js';
+import {arcData, equalAreaArcFacet, polygonArea, reconstructFaces, convexSection} from './geometry.js';
 import {refinedContourTriangles, transverseQuality} from './qualityPartition.js';
 import {rotateSection} from './symmetry.js';
 import {sectorArcCounts,sectorPhases,clipAnnularSector,splitSectorBands} from './sectorPartition.js';
@@ -60,11 +60,22 @@ export function polygonize(model,tolerance,{tol=1e-8,maxSegments=30000,arcCounts
   for(const [id,e] of model.edges.entries()){
     const a=points[e.a],b=points[e.b];let ids=[e.a],error=0;
     if(e.sweep){const g=arcData(a,b,e.sweep);let n=arcCounts.get(id)??Math.max(1,Math.ceil(Math.abs(e.sweep)/(Math.PI/2)));
-      function arcPart(angle){const s=Math.abs(angle),chord=2*g.r*Math.sin(s/2),ds=s<.01?s**3*(1/6-s*s/120+s**4/5040):s-Math.sin(s),offset=g.r*g.r*ds/chord;
-        // Conservative bound: both the original arc and replacement are at most
-        // offset+original sagitta from the same chord (and stay in the same angular sector).
-        return {offset,bound:offset+2*g.r*Math.sin(s/4)**2};}
-      while(arcPart(e.sweep/n).bound>tolerance){n*=2;if(n>maxSegments)throw Error('Geometry tolerance requires too many facets');}
+      const arcPart=angle=>equalAreaArcFacet(g.r,angle);
+      // Search an admissible subdivision count rather than rounding every
+      // independent arc to the next power of two. Explicit sector counts
+      // remain aligned and are refined only by integer multiples of two.
+      if(!arcCounts.has(id)){
+        let lo=n-1,hi=n;
+        while(arcPart(e.sweep/hi).bound>tolerance){
+          lo=hi;hi=Math.min(maxSegments,hi*2);
+          if(hi<=lo)throw Error('Geometry tolerance requires too many facets');
+        }
+        while(hi-lo>1){const mid=Math.floor((lo+hi)/2);
+          if(arcPart(e.sweep/mid).bound<=tolerance)hi=mid;else lo=mid;}
+        n=hi;
+      }else while(arcPart(e.sweep/n).bound>tolerance){
+        n*=2;if(n>maxSegments)throw Error('Geometry tolerance requires too many facets');
+      }
       if(edges.length+2*n>maxSegments)throw Error('Boundary facet budget exceeded');
       const part=arcPart(e.sweep/n);error=part.bound;
       for(let j=0;j<n;j++){const t=(j+.5)/n,th=g.start+e.sweep*t,midRadius=g.r*Math.cos(e.sweep/(2*n))+part.offset;
@@ -164,6 +175,39 @@ export function certifyPartition(loops,blocks,tol=1e-8){
     if(residual>tol*8)throw Error('Partition boundary coverage mismatch');}
   return true;
 }
+// A purely geometric internal cut: if the outer and inner contours enclose
+// the origin and have disjoint radial envelopes, a regular polygon between
+// the envelopes is guaranteed to lie within the material. No rotational
+// equivalence of the source regions is assumed. The trial parameters are
+// bounded heuristics, not user tolerances or changes to physical boundaries.
+export function annularBandCandidates(loops,minBlockEdge,tol=1e-8){
+  if(loops.length!==2||loops[0].length+loops[1].length<100)return [];
+  const [outer,inner]=loops;
+  function containsOrigin(p){
+    let inside=false;
+    for(let i=0;i<p.length;i++){
+      const a=p[i],b=p[(i+1)%p.length];
+      if((a[1]>0)!==(b[1]>0)&&a[0]-a[1]*(b[0]-a[0])/(b[1]-a[1])>0)inside=!inside;
+    }return inside;
+  }
+  if(!(polygonArea(outer)>0&&polygonArea(inner)<0&&containsOrigin(outer)&&containsOrigin(inner)))return [];
+  const rlo=inner.reduce((r,p)=>Math.max(r,Math.hypot(...p)),0);
+  const rhi=outer.reduce((r,a,i)=>{
+    const d=sub(outer[(i+1)%outer.length],a),dd=dot(d,d);
+    if(!(dd>tol*tol))return 0;
+    const t=Math.max(0,Math.min(1,-dot(a,d)/dd));
+    return Math.min(r,Math.hypot(a[0]+t*d[0],a[1]+t*d[1]));
+  },Infinity);
+  if(!(rhi-rlo>4*minBlockEdge))return [];
+  const out=[];
+  for(const [n,fraction] of [[16,.25],[24,.65]]){
+    const r=rlo+(rhi-rlo)*fraction;
+    if(r*Math.cos(Math.PI/n)<=rlo+minBlockEdge||r>=rhi-minBlockEdge)continue;
+    const ring=Array.from({length:n},(_,i)=>[r*Math.cos(TAU*i/n),r*Math.sin(TAU*i/n)]);
+    out.push({n,fraction,radius:r,parts:[[ring,inner],[outer,ring.slice().reverse()]]});
+  }
+  return out;
+}
 function partitionCore(model,{tolerance=0.1,tol=1e-8,selectedFaces,regionGroups=[],sectorGroups=[],maxBlocks=12000,minBlockEdge=1,minQuality=.05}={}){
   certifyGraph(model,tol);const source=reconstructFaces(model,{tol}),arcCounts=sectorArcCounts(model,source,sectorGroups,tolerance,tol);
   const poly=polygonize(model,tolerance,{tol,arcCounts});
@@ -179,26 +223,32 @@ function partitionCore(model,{tolerance=0.1,tol=1e-8,selectedFaces,regionGroups=
     if(selectedFaces&&!selectedFaces.includes(f.id))continue;
     regions.push({id:f.id,label,area:f.area,polygonArea:area,error,loops});
   }
-  function decompose(r,{maxRounds=20,maxTriangles=Math.min(6000,2*maxBlocks)}={}){
+  function decompose(r,{maxRounds=20,maxTriangles=Math.min(6000,2*maxBlocks),bandTrial=false}={}){
     const {loops,polygonArea:area}=r,candidates=[];
-    function candidate(build){try{const blocks=build(),a=blocks.reduce((s,p)=>s+polygonArea(p),0);
+    function candidate(method,build,detail){try{const blocks=build(),a=blocks.reduce((s,p)=>s+polygonArea(p),0);
       if(blocks.length&&blocks.every(p=>convexSection(p))&&Math.abs(a-area)<=Math.max(1e-7,area*1e-9)){
         const min=Math.min(...blocks.map(minEdge)),q=Math.min(...blocks.map(transverseQuality));
         const bad=blocks.filter(p=>minEdge(p)<minBlockEdge*(1-1e-9)||transverseQuality(p)<minQuality).length;
-        candidates.push({blocks,min,q,bad});
+        candidates.push({blocks,min,q,bad,method,detail});
       }
     }catch{}}
-    candidate(()=>radialSlabs(loops,tol));
-    candidate(()=>contourTriangles(loops,tol));
-    for(const rot of [false,true])candidate(()=>mergeBlocks(slabs(loops,tol,rot),tol));
-    if(!candidates.some(c=>!c.bad))candidate(()=>mergeBlocks(refinedContourTriangles(loops,{minEdge:minBlockEdge,quality:minQuality*1.1,maxTriangles,maxRounds,tol}),tol,minQuality));
+    candidate('radial',()=>radialSlabs(loops,tol));
+    candidate('contour',()=>contourTriangles(loops,tol));
+    if(!bandTrial)for(const rot of [false,true])candidate(rot?'slabs-z':'slabs-y',()=>mergeBlocks(slabs(loops,tol,rot),tol));
+    if(bandTrial||!candidates.some(c=>!c.bad))candidate('refined',()=>mergeBlocks(refinedContourTriangles(loops,{minEdge:minBlockEdge,quality:minQuality*1.1,maxTriangles,maxRounds,tol}),tol,minQuality));
+    if(!bandTrial)for(const cut of annularBandCandidates(loops,minBlockEdge,tol)){
+      candidate('annular-bands',()=>cut.parts.flatMap(ls=>{
+        const q={id:r.id,loops:ls,polygonArea:ls.reduce((a,p)=>a+polygonArea(p),0)};
+        decompose(q,{maxRounds,maxTriangles,bandTrial:true});return q.blocks;
+      }),{n:cut.n,fraction:cut.fraction,radius:cut.radius});
+    }
     if(!candidates.length)throw Error('Cannot decompose region '+(r.id+1)+' without invalid sections');
     // Never prefer a smaller but invalid geometry over an admissible one.
     candidates.sort((a,b)=>a.bad-b.bad||a.blocks.length-b.blocks.length||b.q-a.q||b.min-a.min);
     let accepted;
     for(const c of candidates)try{certifyPartition(loops,c.blocks,tol);accepted=c;break;}catch{}
     if(!accepted)throw Error('Cannot certify partition coverage in region '+(r.id+1));
-    r.blocks=accepted.blocks;r.minEdge=accepted.min;
+    r.blocks=accepted.blocks;r.minEdge=accepted.min;r.method=accepted.method;if(accepted.detail)r.methodDetail=accepted.detail;
   }
   // Polygonize all shared boundaries once. Only reuse a partition if every
   // rotated copy certifies against its actual polygonal region. An analytic

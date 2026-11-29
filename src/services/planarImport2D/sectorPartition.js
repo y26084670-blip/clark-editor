@@ -1,6 +1,6 @@
 // Regular narrow annular sectors, built only after analytic rotational
 // symmetry has been identified. No equality of unknown fields is implied.
-import {arcData,polygonArea} from './geometry.js';
+import {arcData,equalAreaArcFacet,polygonArea} from './geometry.js';
 import {rotateSection} from './symmetry.js';
 const TAU=2*Math.PI;
 const mod=(a,b)=>((a%b)+b)%b;
@@ -12,8 +12,7 @@ const ray=a=>[Math.cos(a),Math.sin(a)];
 const mix=(a,b,t)=>[a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1])];
 const gcd=(a,b)=>b?gcd(b,a%b):a;
 const lcm=(a,b)=>a/gcd(a,b)*b;
-function arcBound(r,s){const chord=2*r*Math.sin(s/2),ds=s<.01?s**3*(1/6-s*s/120+s**4/5040):s-Math.sin(s);
- return r*r*ds/chord+2*r*Math.sin(s/4)**2;}
+const arcBound=(r,s)=>equalAreaArcFacet(r,s).bound;
 // Keep the endpoints of analytic full-circle arcs; align the new facets with
 // every incident rotational region. If a bounded compatible grid cannot be
 // found, the subsequent whole-region coverage certificate will reject reuse.

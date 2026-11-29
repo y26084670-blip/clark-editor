@@ -90,13 +90,7 @@ export function PlanarImportDialog(props) {
       <button type="button" disabled={!file()||locked()} onClick={read}>Прочитать модель</button>
       <Show when={input()}>
         <p>Областей: {input().faces.length}. {input().model.solution?"ANS содержит решение.":"Без эталонного решения."}</p>
-        <Show when={!dxf()}>
-          <p>До декомпозиции: {input().symmetry.physicalRegions} физических областей, {input().symmetry.representativeRegions} геометрических групп.</p>
-          <details><summary>Распознанные симметрии вокруг X</summary>
-            <For each={input().symmetry.groups.filter(g=>g.images.length>1)}>{g=><p>Область {g.representative+1}: {g.sym.ls} лок. × {g.sym.as} азим.; шаги {g.sym.yl.toFixed(6)}° / {g.sym.ya.toFixed(6)}°. {g.signedCandidate===-1?"Кандидат знакопеременной связи J (пока не активируется).":""}</p>}</For>
-            <For each={input().symmetry.self.filter(s=>s.continuous||s.order>1)}>{s=><p>Область {s.region+1}: {s.continuous?"круговая геометрия":s.order+"-кратная внутренняя симметрия"} — геометрический кандидат (узкие кольцевые сектора Cn, n≥3).</p>}</For>
-          </details>
-        </Show>
+        <Show when={!dxf()}><p>Физические области: {input().faces.filter(f=>!['air','hole'].includes(f.kind)).length}. Поиск геометрических образов выполняется после построения ШГ.</p></Show>
         <Show when={dxf()}><fieldset><legend>Физические области DXF (материалы не назначаются)</legend>
           <For each={input().faces}>{f=><label><input type="checkbox" checked={selected().includes(f.id)} disabled={locked()} onChange={e=>{invalidateGeometry();setSelected(s=>e.currentTarget.checked?[...s,f.id]:s.filter(id=>id!==f.id));}}/>Область {f.id+1}, {f.area.toFixed(3)} мм²</label>}</For>
         </fieldset></Show>
@@ -105,7 +99,8 @@ export function PlanarImportDialog(props) {
         <button type="button" disabled={locked()||(dxf()&&!selected().length)} onClick={buildGeometry}>Построить крупные ШГ</button>
       </Show>
       <Show when={geom()}>
-        <p>Регулярные секторные области: {geom().partition.acceptedSectors.length}; отклонено: {geom().partition.rejectedSectors.length}.</p>
+        <p>После декомпозиции: {geom().partition.totalBlocks} физических ШГ; кольцевые внутренние разрезы приняты в {geom().partition.regions.filter(r=>r.method==='annular-bands').length} областях.</p>
+        <Show when={geom().symmetry.enabled}><p>Групп повторяющихся ШГ: {geom().symmetry.repeatingGroups}; отказов упаковки: {geom().symmetry.rejectedGroups.length}. Все источники образов независимы.</p></Show>
         <p>KV: {geom().blocks.length}; физических образов: {geom().physicalBlocks.length}; min. качество сечения: {geom().minQuality.toPrecision(3)}. Порог 0.05 — пробный. L &gt; {geom().minLength.toFixed(3)} мм.</p>
         <svg viewBox={`${geom().lo[0]} ${-geom().hi[1]} ${geom().hi[0]-geom().lo[0]} ${geom().hi[1]-geom().lo[1]}`} width="100%" height="240" aria-label="Сечения крупных блоков">
           <For each={geom().physicalBlocks}>{b=><polygon points={b.points.map(p=>`${p[0]},${-p[1]}`).join(" ")} fill={b.quality<.05?"#bd826d":"#9bbbd0"} stroke="#37566b" stroke-width="0.7" vector-effect="non-scaling-stroke"/>}</For>

@@ -14,12 +14,12 @@ function source(current=11,{alter=false,differentCircuit=false}={}){
 }
 const opt={tolerance:.1,minEdge:.1,lengthX:160,targetEdge:1.6,ramGiB:1,reserveGiB:.125};
 const records=(r,path)=>r.entries.find(e=>e.name===path).data.trim().split('\n').map(JSON.parse);
-test('recognize partial local pitch and geometric azimuthal copies before partition; preserve every independent J',async()=>{
- const input=readPlanarSource(source(),'case.fem'),s=input.symmetry;
- assert.equal(s.physicalRegions,4);assert.equal(s.representativeRegions,1);
+test('recognize partial local pitch and geometric azimuthal copies after partition; preserve every independent J',async()=>{
+ const input=readPlanarSource(source(),'case.fem'),g=preparePlanarGeometry(input,opt),s=g.symmetry;
+ assert.equal(s.stage,'after-partition');assert.equal(s.physicalBlocks,4);assert.equal(s.representativeBlocks,1);
  const group=s.groups[0];assert.equal(group.sym.ls,2);assert.equal(group.sym.as,2);assert.equal(group.sym.kya,0);
  assert.ok(Math.abs(group.sym.yl-30)<1e-9);assert.equal(group.sym.ya,180);assert.equal(group.signedCandidate,-1);
- const g=preparePlanarGeometry(input,opt);assert.deepEqual(g.issues,[]);assert.equal(g.blocks.length,1);assert.equal(g.physicalBlocks.length,4);
+ assert.deepEqual(g.issues,[]);assert.equal(g.blocks.length,1);assert.equal(g.physicalBlocks.length,4);
  const r=await buildPlanarTask(g,opt),k=records(r,'input3XX/kvs.txt')[0],v=records(r,'input3XX/mhj.txt')[0].v,seen=new Set();
  assert.equal(k.sym.kya,0);assert.equal(k.sym.ls*k.sym.as,4);assert.equal(r.audit.ram.NJ,r.audit.ram.physicalEO);
  for(const a of r.audit.mapping){
@@ -34,13 +34,13 @@ test('recognize partial local pitch and geometric azimuthal copies before partit
  assert.notDeepEqual(v,records(changed,'input3XX/mhj.txt')[0].v);
 });
 test('symbolic signs are not inferred from a zero-current snapshot or different circuits',()=>{
- const a=readPlanarSource(source(0,{differentCircuit:true}),'case.fem').symmetry.groups[0];
+ const a=preparePlanarGeometry(readPlanarSource(source(0,{differentCircuit:true}),'case.fem'),opt).symmetry.groups[0];
  assert.equal(a.images.length,4);assert.equal(a.signedCandidate,null);assert.equal(a.sym.kya,0);
 });
 test('CAD approximation tolerance cannot authorize merging noncongruent analytical regions',()=>{
- const input=readPlanarSource(source(11,{alter:true}),'case.fem'),groups=input.symmetry.groups;
- assert.ok(groups.length>1);assert.equal(groups.flatMap(g=>g.images).length,4);
- assert.equal(new Set(groups.flatMap(g=>g.images.map(i=>i.region))).size,4);
+ const input=readPlanarSource(source(11,{alter:true}),'case.fem'),g=preparePlanarGeometry(input,opt);
+ assert.ok(g.blocks.length>1);assert.equal(g.physicalBlocks.length,4);
+ assert.equal(new Set(g.physicalBlocks.map(i=>i.originalBlock)).size,4);
 });
 test('concentric analytic circle loops are continuously invariant, regardless of arc endpoint positions',()=>{
  const model={points:[],edges:[]};
@@ -56,5 +56,5 @@ test('DXF unassigned rotational copies remain separately editable',()=>{
  const pts=angles.slice(0,2).map(a=>base.map(p=>rotateSection(p,a)));
  const dxf=['0','SECTION','2','HEADER','9','$INSUNITS','70','4','0','ENDSEC','0','SECTION','2','ENTITIES',...pts.flatMap(p=>['0','LWPOLYLINE','90','4','70','1',...p.flatMap(v=>['10',String(v[0]),'20',String(v[1])])]),'0','ENDSEC','0','EOF',''].join('\n');
  const input=readPlanarSource(dxf,'case.dxf'),g=preparePlanarGeometry(input,{...opt,selectedFaces:input.faces.map(f=>f.id)});
- assert.equal(g.symmetry.repeatingGroups,1);assert.equal(g.partition.acceptedGroups.length,0);assert.equal(g.blocks.length,2);
+ assert.equal(g.symmetry.enabled,false);assert.equal(g.symmetry.repeatingGroups,0);assert.equal(g.blocks.length,2);
 });
