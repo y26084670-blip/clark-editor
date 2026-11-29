@@ -7,7 +7,33 @@ const frameReference = {
   file: "frame-reference.zip",
   description: "По сведениям владельца проекта, пример подготовлен в обычном чате ChatGPT Pro с моделью GPT-6.x Sol. Точный номер выпуска не зафиксирован.",
 };
+const planarNoLoad = {
+  file: "TVV320_1.fem",
+  tolerance: 1,
+  minEdge: 1,
+  grid: { targetEdge: 25, ramGiB: 1, reserveGiB: 0.125 },
+  controls: { profile: "balanced", areaPercent: 0.1, localAreaPercent: 0.35, gapTolerance: 0.25 },
+  machine: { type: "round-wound", rotor: "inner", dimensionTolerance: 1 },
+};
 export const examples = {
+  planar2da: [
+    {
+      ...planarNoLoad,
+      label: "ТВВ-320 · холостой ход, симметрия контура",
+      title: "TVV320_1_structured",
+      layout: "structured",
+      tau64: 0.1,
+      description: "Построение из FEMM с зеркальными поперечными сечениями и согласованными рядами ярма. Контрольный результат — 129 KV, 7568 магнитных и 378 токовых ЭО.",
+    },
+    {
+      ...planarNoLoad,
+      label: "ТВВ-320 · холостой ход, минимум KV",
+      title: "TVV320_1_compact",
+      layout: "compact",
+      tau64: 0.3,
+      description: "Те же исходные контуры и допуски. Компактное разбиение даёт 69 KV, 7582 магнитных и 324 токовых ЭО.",
+    },
+  ],
   sketch: [
     { label: "Рамка и магнит — SVG", file: "frame.svg", conditions: "sketch.txt", reference: frameReference },
     { label: "Рамка и магнит — PNG", file: "frame.png", conditions: "sketch.txt", reference: frameReference },

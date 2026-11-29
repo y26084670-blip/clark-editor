@@ -7,6 +7,7 @@ import { readTaskDirectoryLists } from "../services/taskDirectoryRefresh.js";
 import { Show, batch, createEffect, createSignal, on, onCleanup, onMount, untrack } from "solid-js";
 import { writeGeometryTask } from "../services/geometryPreparation.js";
 import { SketchRequestDialog } from "../components/tasks/SketchRequestDialog.jsx";
+import { PlanarImportDialog } from "../components/tasks/PlanarImportDialog.jsx";
 import { TaskOperationDialog } from "../components/tasks/TaskOperationDialog.jsx";
 import { TaskMediaPanel } from "../components/tasks/TaskMediaPanel.jsx";
 import { runProjectDirectoryOperation, runTaskDirectoryOperation, suggestTaskCopyName } from "../services/taskDirectoryService.js";
@@ -164,7 +165,7 @@ export function Tasks(props) {
   }));
 
   function openTaskOperation(kind) {
-    if (["sketch", "mesh", "direct"].includes(kind)) {
+    if (["sketch", "mesh", "direct", "planar2da"].includes(kind)) {
       if (!operationsBlocked() && !omClientState().open) setGeometryMode(kind);
       return;
     }
@@ -1214,7 +1215,9 @@ export function Tasks(props) {
         dirtyParts={["amps", "elements", "regions", "moves", "general"].filter(part => unsavedChangesService.isDirty(part))}
         locked={launchBusy() || bindingBusy() || operationBusy()} />
 
-      <SketchRequestDialog mode={props.active !== false ? geometryMode() : null} project={rootHandle()?.cloud ? "" : selectedProject()}
+      <SketchRequestDialog mode={props.active !== false && geometryMode() !== "planar2da" ? geometryMode() : null} project={rootHandle()?.cloud ? "" : selectedProject()}
+        onSaveTask={saveGeometryTask} onClose={() => setGeometryMode(null)} />
+      <PlanarImportDialog open={props.active !== false && geometryMode() === "planar2da"} project={rootHandle()?.cloud ? "" : selectedProject()}
         onSaveTask={saveGeometryTask} onClose={() => setGeometryMode(null)} />
       <TaskOperationDialog request={operation()} busy={operationBusy()} error={operationError()}
         failed={operationFailed()} onSubmit={submitTaskOperation} onClose={() => setOperation(null)} />
