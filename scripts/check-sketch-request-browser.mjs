@@ -262,7 +262,7 @@ try {
   await button("Быстрый старт").click();
   const help = page.getByRole("dialog", {name:"Общая информация"});
   const lead = help.locator(".general-information-content > p").first();
-  assert.equal(await lead.innerText(), "Для упрощения работы с редактором и решателем при формировании исходных данных и анализе результатов скачайте ИИ-контекст и загрузите его в доступную ИИ модель уровня GPT 5.5 и выше.");
+  assert.equal(await lead.innerText(), "Для упрощения работы с редактором и решателем при формировании исходных данных и анализе результатов скачайте ИИ-контекст (альтернативный архив для чатов, принимающих только набор файлов) и загрузите его в доступную ИИ модель уровня GPT 5.5 и выше.");
   check("Quick start puts the framed context paragraph before section 1 and justifies every paragraph",
     await lead.evaluate(p => p.nextElementSibling.querySelector("h3").textContent.startsWith("1. Установка примеров")
       && parseFloat(getComputedStyle(p).borderTopWidth) > 0
@@ -273,6 +273,13 @@ try {
   const [contextFile] = await Promise.all([page.waitForEvent("download"), contextDownload.click()]);
   assert.deepEqual(await readFile(await contextFile.path()), await readFile(path.join(root, "public/geometry/01_CLARK_Context.zip")));
   check("Quick start downloads the distributed common context ZIP under the Pages base", true);
+  const alternativeLink = lead.getByRole("link", {name: "альтернативный архив", exact: true});
+  assert.equal(await alternativeLink.getAttribute("href"), "/clark-editor/geometry/01_CLARK_Context_alt.zip");
+  assert.equal(await alternativeLink.getAttribute("title"), "Распакуйте ZIP и прикрепите девять файлов к новому чату. Первым сообщением отправьте «Прочитай 01_CLARK_START.txt и выполни раздел „Начало работы“».");
+  const [alternativeFile] = await Promise.all([page.waitForEvent("download"), alternativeLink.click()]);
+  assert.equal(alternativeFile.suggestedFilename(), "01_CLARK_Context_alt.zip");
+  assert.deepEqual(await readFile(await alternativeFile.path()), await readFile(path.join(root, "public/geometry/01_CLARK_Context_alt.zip")));
+  check("Quick start offers the separate-file context and the first chat message", true);
   await help.getByRole("button", {name:"Закрыть", exact:true}).click();
   await button("Открыть дополнительные функции").click();
   check("AI requests section starts collapsed with the sketch command hidden", !(await aiSection.evaluate(section => section.open)) && !(await command.isVisible()));

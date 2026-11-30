@@ -1,6 +1,6 @@
 # Карта файлов и компонентов web-gui
 
-Обновлено: 2026-11-30 13:36 UTC+3.
+Обновлено: 2026-11-30 15:00 UTC+3.
 
 ## Интерактивная сцена «Лошадь», 4.90.0
 
@@ -95,6 +95,7 @@
 | `docs/user-guide/` | `index.html` — вход и старые якоря. `user.html` — работа в Editor, [Практикум использования ИИ](user-guide/user.html#ai-practicum) и учебные комплекты из `examples/`. `developer.html` — развитие с ИИ. `theory.html` — глава 16, приложения А и Б. Общие ресурсы — `guide.css`, `guide.js`, `images/`, `evidence/`. |
 | `context/README.md`, `context/archives/` | Старт пользователя и архив публичных выпусков Контекста решателя. Версия Контекста, версия Editor и редакция профиля указаны раздельно. |
 | `scripts/build-common-context.py`, `scripts/solver-context/text/AI_GEOMETRY_IMPORT.md`, `public/geometry/01_CLARK_Context.zip` | Детерминированная сборка общего пакета, доступного в «Быстром старте» и панелях ИИ. Версия, происхождение и SHA-256 каждого файла записываются в PACKAGE.json. |
+| `public/geometry/01_CLARK_Context_alt.zip` | Альтернативная поставка контекста 1.3 для «Быстрого старта». Девять файлов находятся в корне ZIP. [Порядок загрузки в чат](../context/README.md#context-separate-files). |
 | `scripts/build-solver-context.py`, `scripts/solver-context/` | Сборка учебных выпусков 1.0 и 1.1 из закреплённых коммитов Editor. Опция `--check` сверяет архивы и учебную копию в справке. |
 | `docs/user-guide/context/` | Копия учебного ZIP v1.1 для урока на кубе в локальной справке и на Pages. Справочный тест сверяет её с context/archives/. |
 | `scripts/user-guide-assets.mjs` | Подготовка `.generated/user-guide` и побайтовая SHA-256-проверка `dist/user-guide`. |
