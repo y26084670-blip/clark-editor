@@ -4,7 +4,7 @@ import projectSelectionUrl from "../../assets/help/project-selection.png";
 import taskSelectionUrl from "../../assets/help/task-selection.png";
 import "./GeneralInformationDialog.css";
 
-const alternativeStartMessage = "Под «01_...» я имею в виду 01_CLARK_START.txt. Выполни его раздел «Начало работы» и подтверди готовность. Если текст раздела недоступен, попроси прислать этот TXT или вставить сам раздел. Дождись моего вопроса.";
+const alternativeStartMessage = "Прочитай 01_CLARK_START.txt и выполни раздел „Начало работы“.";
 
 const units = [
   ["Линейные размеры", "мм"],
