@@ -261,41 +261,59 @@ try {
   await page.locator(".task-access-dialog").getByRole("button", { name: "Закрыть", exact: true }).click();
   await button("Быстрый старт").click();
   const help = page.getByRole("dialog", {name:"Общая информация"});
-  const lead = help.locator(".general-information-content > p").first();
-  assert.equal(await lead.innerText(), "Для упрощения работы с редактором и решателем при формировании исходных данных и анализе результатов скачайте ИИ-контекст (альтернативный архив для чатов, принимающих только набор файлов) и загрузите его в доступную ИИ модель уровня GPT 5.5 и выше.");
-  check("Quick start puts the framed context paragraph before section 1 and justifies every paragraph",
-    await lead.evaluate(p => p.nextElementSibling.querySelector("h3").textContent.startsWith("1. Установка примеров")
-      && parseFloat(getComputedStyle(p).borderTopWidth) > 0
-      && [...p.parentElement.querySelectorAll("p, li")].every(el => getComputedStyle(el).textAlign === "justify")));
-  const contextDownload = lead.getByRole("link", {name:"ИИ-контекст", exact:true});
-  const contextHref = await contextDownload.getAttribute("href");
-  assert.equal(contextHref, "/clark-editor/geometry/01_CLARK_Context.zip");
-  const [contextFile] = await Promise.all([page.waitForEvent("download"), contextDownload.click()]);
-  assert.deepEqual(await readFile(await contextFile.path()), await readFile(path.join(root, "public/geometry/01_CLARK_Context.zip")));
-  check("Quick start downloads the distributed common context ZIP under the Pages base", true);
-  const alternativeLink = lead.getByRole("link", {name: "альтернативный архив", exact: true});
-  assert.equal(await alternativeLink.getAttribute("href"), "/clark-editor/geometry/01_CLARK_Context_alt.zip");
-  const firstMessage = lead.getByRole("textbox", {name: "Первое сообщение для чата"});
-  const expectedMessage = "Прочитай 01_CLARK_START.txt и выполни раздел „Начало работы“.";
-  assert.equal(await firstMessage.isVisible(), false);
-  await alternativeLink.hover();
-  assert.equal(await firstMessage.inputValue(), expectedMessage);
-  assert.match(await lead.innerText(), /сначала отправьте 01_CLARK_START\.txt отдельно/);
-  await help.getByRole("heading", {name: "Общая информация"}).hover();
-  assert.equal(await firstMessage.isVisible(), false);
-  await alternativeLink.focus();
-  await page.keyboard.press("Tab");
-  assert(await firstMessage.evaluate(field => field === document.activeElement && field.readOnly &&
-    field.selectionStart === 0 && field.selectionEnd === field.value.length));
+  const lead = help.locator(".general-information-context");
+  assert.deepEqual(await lead.locator(":scope > p").allTextContents(), [
+    "Для упрощения работы с редактором и решателем при формировании исходных данных и анализе результатов скачайте ИИ-контекст в одном из двух вариантов:",
+    "Загрузите архив в доступную ИИ модель уровня GPT 5.5 и выше и отправьте вместе с первым сообщением.",
+  ]);
+  check("Quick start lists both context variants in the frame before the installation section",
+    await lead.evaluate(block => block.nextElementSibling.querySelector("h3").textContent.startsWith("1. Установка примеров")
+      && parseFloat(getComputedStyle(block).borderTopWidth) > 0
+      && [...block.parentElement.querySelectorAll("p, li")].every(el => getComputedStyle(el).textAlign === "justify")));
+  const contextOptions = [
+    ["Основной вариант", "01_CLARK_Context.zip", "Открой START.txt в приложенном архиве CLARK и выполни его инструкцию."],
+    ["Альтернативный вариант", "01_CLARK_Context_alt.zip", "Прочитай 01_CLARK_START.txt и выполни раздел „Начало работы“."],
+  ];
+  const variantRows = lead.locator("ol > li");
+  const copyLabel = "Скопировать первое сообщение для чата";
+  assert.equal(await variantRows.count(), contextOptions.length);
+  assert.match(await variantRows.nth(1).innerText(), /использовать для чатов, принимающих только набор файлов/);
+  assert.match(await variantRows.nth(1).getByRole("link").getAttribute("title"), /Распакуйте ZIP и прикрепите девять файлов/);
   await browser.grantPermissions(["clipboard-read", "clipboard-write"], {origin: base});
-  await page.keyboard.press("Control+c");
-  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), expectedMessage);
+  for (const [index, [label, archive, message]] of contextOptions.entries()) {
+    const row = variantRows.nth(index);
+    const link = row.getByRole("link", {name: label, exact: true});
+    const copy = row.getByRole("button", {name: copyLabel, exact: true});
+    assert.equal(await link.getAttribute("href"), "/clark-editor/geometry/" + archive);
+    const [download] = await Promise.all([page.waitForEvent("download"), link.click()]);
+    assert.equal(download.suggestedFilename(), archive);
+    assert.deepEqual(await readFile(await download.path()), await readFile(path.join(root, "public/geometry", archive)));
+    await link.focus();
+    await page.keyboard.press("Tab");
+    assert(await copy.evaluate(button => button === document.activeElement));
+    if (index === 0) await copy.click();
+    else await copy.press("Enter");
+    await lead.getByRole("status").filter({hasText: "Первое сообщение скопировано."}).waitFor();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), message);
+    check(label + " downloads its ZIP and copies its own exact message", true);
+  }
+  await page.evaluate(() => Object.defineProperty(navigator.clipboard, "writeText", {
+    configurable: true,
+    value: async () => { throw new DOMException("Clipboard access denied", "NotAllowedError"); },
+  }));
+  for (const [index, [, , message]] of contextOptions.entries()) {
+    await variantRows.nth(index).getByRole("button", {name: copyLabel}).click();
+    const manual = lead.getByRole("textbox", {name: "Первое сообщение для ручного копирования"});
+    await manual.waitFor();
+    assert.equal(await manual.inputValue(), message);
+    assert(await manual.evaluate(field => field === document.activeElement && field.readOnly &&
+      field.selectionStart === 0 && field.selectionEnd === field.value.length));
+    await page.keyboard.press("Control+c");
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), message);
+  }
+  await page.evaluate(() => Reflect.deleteProperty(navigator.clipboard, "writeText"));
   await browser.clearPermissions();
-  check("The alternative context hint opens on hover and via keyboard, and the exact first message copies", true);
-  const [alternativeFile] = await Promise.all([page.waitForEvent("download"), alternativeLink.click()]);
-  assert.equal(alternativeFile.suggestedFilename(), "01_CLARK_Context_alt.zip");
-  assert.deepEqual(await readFile(await alternativeFile.path()), await readFile(path.join(root, "public/geometry/01_CLARK_Context_alt.zip")));
-  check("Quick start offers the separate-file context and the first chat message", true);
+  check("Blocked clipboard writes leave the selected message ready for manual copying in either row", true);
   await help.getByRole("button", {name:"Закрыть", exact:true}).click();
   await button("Открыть дополнительные функции").click();
   check("AI requests section starts collapsed with the sketch command hidden", !(await aiSection.evaluate(section => section.open)) && !(await command.isVisible()));

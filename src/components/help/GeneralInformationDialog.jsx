@@ -1,10 +1,27 @@
-import { For, createEffect, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
 import { commonContextUrl, geometryAsset } from "../../services/geometryPreparation.js";
+import { CONTEXT_CHAT_PROMPT } from "../../services/sketchRequestService.js";
 import projectSelectionUrl from "../../assets/help/project-selection.png";
 import taskSelectionUrl from "../../assets/help/task-selection.png";
 import "./GeneralInformationDialog.css";
 
-const alternativeStartMessage = "Прочитай 01_CLARK_START.txt и выполни раздел „Начало работы“.";
+const contextVariants = [
+  {
+    id: "general-information-context-main",
+    label: "Основной вариант",
+    url: commonContextUrl,
+    hint: "Прикрепите ZIP к новому чату вместе с первым сообщением.",
+    message: CONTEXT_CHAT_PROMPT + ".",
+  },
+  {
+    id: "general-information-context-alternative",
+    label: "Альтернативный вариант",
+    url: geometryAsset("01_CLARK_Context_alt.zip"),
+    hint: "Распакуйте ZIP и прикрепите девять файлов к чату. Если чат видит только часть комплекта, сначала отправьте 01_CLARK_START.txt отдельно.",
+    note: "использовать для чатов, принимающих только набор файлов",
+    message: "Прочитай 01_CLARK_START.txt и выполни раздел „Начало работы“.",
+  },
+];
 
 const units = [
   ["Линейные размеры", "мм"],
@@ -21,11 +38,24 @@ const units = [
 ];
 
 export function GeneralInformationDialog(props) {
-  const [hoveredAlternative, setHoveredAlternative] = createSignal(false);
-  const [focusedAlternative, setFocusedAlternative] = createSignal(false);
+  const [copyFeedback, setCopyFeedback] = createSignal(null);
+  let copyAttempt = 0;
   let dialog;
   let closeButton;
   let content;
+
+  async function copyFirstMessage(message) {
+    const attempt = ++copyAttempt;
+    setCopyFeedback(null);
+    let feedback;
+    try {
+      await navigator.clipboard.writeText(message);
+      feedback = { notice: "Первое сообщение скопировано." };
+    } catch {
+      feedback = { notice: "Скопируйте выделенный текст вручную.", message };
+    }
+    if (attempt === copyAttempt && dialog.open) setCopyFeedback(feedback);
+  }
 
   createEffect(() => {
     if (!dialog) return;
@@ -50,8 +80,8 @@ export function GeneralInformationDialog(props) {
       class="general-information-dialog"
       aria-labelledby="general-information-title"
       onClose={() => {
-        setHoveredAlternative(false);
-        setFocusedAlternative(false);
+        copyAttempt++;
+        setCopyFeedback(null);
         props.onClose?.();
       }}
     >
@@ -66,39 +96,39 @@ export function GeneralInformationDialog(props) {
         aria-label="Содержание справки"
         tabindex="0"
       >
-        <p
-          class="general-information-context"
-          classList={{ "show-alternative-hint": hoveredAlternative() || focusedAlternative() }}
-          onPointerLeave={() => setHoveredAlternative(false)}
-          onFocusIn={(event) => setFocusedAlternative(event.target.matches(".general-information-alternative-link, textarea"))}
-          onFocusOut={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget)) setFocusedAlternative(false);
-          }}
-        >
-          Для упрощения работы с редактором и решателем при формировании исходных данных и анализе результатов скачайте{" "}
-          <a href={commonContextUrl} download title="Скачать общий ZIP для нового чата. Внутри находятся инструкции, справка и примеры анализа результатов CLARK.">ИИ-контекст</a>{" ("}
-          <a
-            class="general-information-alternative-link"
-            href={geometryAsset("01_CLARK_Context_alt.zip")}
-            download
-            aria-describedby="general-information-alternative-instructions"
-            onPointerEnter={() => setHoveredAlternative(true)}
-          >альтернативный архив</a>{" для чатов, принимающих только набор файлов) "}
-          и загрузите его в доступную ИИ модель уровня GPT 5.5 и выше.
-          <span class="general-information-alternative-hint">
-            <span id="general-information-alternative-instructions">
-              Распакуйте ZIP и прикрепите девять файлов к чату. Если чат видит только часть комплекта, сначала отправьте 01_CLARK_START.txt отдельно.
-            </span>
-            <label for="general-information-first-message">Первое сообщение для чата</label>
+        <div class="general-information-context">
+          <p>Для упрощения работы с редактором и решателем при формировании исходных данных и анализе результатов скачайте ИИ-контекст в одном из двух вариантов:</p>
+          <ol>
+            <For each={contextVariants}>{variant => (
+              <li>
+                <span class="general-information-variant-actions">
+                  <a id={variant.id} href={variant.url} download title={variant.hint}>{variant.label}</a>
+                  <button
+                    type="button"
+                    class="general-information-copy-button"
+                    aria-describedby={variant.id}
+                    title={variant.message}
+                    onClick={() => copyFirstMessage(variant.message)}
+                  >Скопировать первое сообщение для чата</button>
+                </span>
+                {variant.note && <span class="general-information-variant-note"> — {variant.note}</span>}
+              </li>
+            )}</For>
+          </ol>
+          <p>Загрузите архив в доступную ИИ модель уровня GPT 5.5 и выше и отправьте вместе с первым сообщением.</p>
+          <div class="general-information-copy-status" role="status">{copyFeedback()?.notice}</div>
+          <Show when={copyFeedback()?.message} keyed>{message => (
             <textarea
-              id="general-information-first-message"
+              class="general-information-manual-message"
+              aria-label="Первое сообщение для ручного копирования"
               readOnly
-              rows="4"
-              onFocus={(event) => event.currentTarget.select()}
-              onClick={(event) => event.currentTarget.select()}
-            >{alternativeStartMessage}</textarea>
-          </span>
-        </p>
+              rows="2"
+              ref={field => queueMicrotask(() => { if (field.isConnected && dialog.open) field.focus(); })}
+              onFocus={event => event.currentTarget.select()}
+              onClick={event => event.currentTarget.select()}
+            >{message}</textarea>
+          )}</Show>
+        </div>
         <section aria-labelledby="general-information-installation">
           <h3 id="general-information-installation">1. Установка примеров</h3>
           <p>

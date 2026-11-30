@@ -95,34 +95,65 @@
     text-underline-offset: .15em;
 }
 
-.general-information-context a:focus-visible {
+.general-information-context :is(a, button, textarea):focus-visible {
     outline: 2px solid currentColor;
     outline-offset: 2px;
 }
 
-.general-information-alternative-hint {
-    display: none;
+.general-information-context > p {
+    margin: 0;
+}
+
+.general-information-context ol {
+    margin: 8px 0;
+    padding-left: 1.6em;
+}
+
+.general-information-variant-actions {
+    display: inline-flex;
+    max-width: 100%;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 10px;
+}
+
+.general-information-variant-actions a {
+    width: 12.5em;
+    max-width: 100%;
+}
+
+.general-information-variant-note {
+    display: inline-block;
+    max-width: 100%;
+    margin-inline-start: .25em;
+}
+
+.general-information-copy-button {
+    max-width: 100%;
+    padding: 3px 8px;
+    border: 1px solid #799dc7;
+    border-radius: 4px;
+    background: #344e6e;
+    color: inherit;
+    font: inherit;
+    font-size: 14px;
+    cursor: pointer;
+}
+
+.general-information-copy-button:hover {
+    background: #416086;
+}
+
+.general-information-copy-status:not(:empty) {
     margin-top: 8px;
-    padding-top: 8px;
-    border-top: 1px solid #799dc7;
-    text-align: left;
     font-size: 14px;
 }
 
-.general-information-context.show-alternative-hint .general-information-alternative-hint {
-    display: block;
-}
-
-.general-information-alternative-hint label {
-    display: block;
-    margin: 6px 0 3px;
-    font-weight: 600;
-}
-
-.general-information-alternative-hint textarea {
+.general-information-manual-message {
     display: block;
     box-sizing: border-box;
     width: 100%;
+    margin-top: 4px;
     padding: 5px 8px;
     border: 1px solid #799dc7;
     border-radius: 3px;
