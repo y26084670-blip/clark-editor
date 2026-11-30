@@ -36,7 +36,7 @@ page.on("pageerror", error => errors.push(error.message));
 page.on("request", req => { if (/chatgpt\.com|api\.openai\.com/u.test(req.url())) modelRequests.push(req.url()); });
 const check = (name, condition) => { assert.ok(condition, name); checks.push(name); console.log("PASS", name); };
 const button = name => page.getByRole("button", { name, exact: true });
-const dialog = page.locator(".sketch-request-dialog");
+const dialog = page.locator('dialog[aria-labelledby="geometry-preparation-title"]');
 const examplesButton = dialog.getByRole("button", { name: "примеры", exact: true });
 const examplesDialog = page.getByRole("dialog", { name: "Примеры", exact: true });
 const exampleSelect = examplesDialog.getByRole("combobox", { name: "Пример", exact: true });
@@ -50,9 +50,16 @@ async function checkSmallText(nodes) {
   const sizes = await nodes.evaluateAll(items => items.map(node => getComputedStyle(node).fontSize));
   assert.ok(sizes.length > 0 && sizes.every(size => Math.abs(parseFloat(size) - 8 * 96 / 72) < 0.01));
 }
+async function checkHints(panel, name) {
+  const missing = await panel.locator("button, a[href], input, select, textarea, summary").evaluateAll(nodes =>
+    nodes.filter(el => el.getClientRects().length && !el.title.trim()).map(el => el.id || el.textContent.trim() || el.tagName));
+  assert.deepEqual(missing, [], name);
+  check(name, true);
+}
 async function checkEmptyRequest(label) {
   const picker = dialog.getByLabel(label, { exact: true });
   const sketch = label === "Файлы эскизов";
+  await checkHints(dialog, label + " — visible controls explain their purpose");
   check(label + " — a new request has no title, attachments or prepared ZIP",
     await picker.evaluate(input => input.files.length === 0 && input.value === "")
     && await dialog.getByLabel("Название запроса", { exact: true }).inputValue() === ""
@@ -252,6 +259,21 @@ try {
   await page.goto(base + "/clark-editor/__sketch-fixture");
   await page.waitForFunction(() => window.taskFixture?.ready);
   await page.locator(".task-access-dialog").getByRole("button", { name: "Закрыть", exact: true }).click();
+  await button("Быстрый старт").click();
+  const help = page.getByRole("dialog", {name:"Общая информация"});
+  const lead = help.locator(".general-information-content > p").first();
+  assert.equal(await lead.innerText(), "Для упрощения работы с редактором и решателем при формировании исходных данных и анализе результатов скачайте ИИ-контекст и загрузите его в доступную ИИ модель уровня GPT 5.5 и выше.");
+  check("Quick start puts the framed context paragraph before section 1 and justifies every paragraph",
+    await lead.evaluate(p => p.nextElementSibling.querySelector("h3").textContent.startsWith("1. Установка примеров")
+      && parseFloat(getComputedStyle(p).borderTopWidth) > 0
+      && [...p.parentElement.querySelectorAll("p, li")].every(el => getComputedStyle(el).textAlign === "justify")));
+  const contextDownload = lead.getByRole("link", {name:"ИИ-контекст", exact:true});
+  const contextHref = await contextDownload.getAttribute("href");
+  assert.equal(contextHref, "/clark-editor/geometry/01_CLARK_Context.zip");
+  const [contextFile] = await Promise.all([page.waitForEvent("download"), contextDownload.click()]);
+  assert.deepEqual(await readFile(await contextFile.path()), await readFile(path.join(root, "public/geometry/01_CLARK_Context.zip")));
+  check("Quick start downloads the distributed common context ZIP under the Pages base", true);
+  await help.getByRole("button", {name:"Закрыть", exact:true}).click();
   await button("Открыть дополнительные функции").click();
   check("AI requests section starts collapsed with the sketch command hidden", !(await aiSection.evaluate(section => section.open)) && !(await command.isVisible()));
   await aiSection.locator("summary").press("Enter");
@@ -490,6 +512,7 @@ try {
   for (const [i, [file, zipName, explanation, count]] of directSamples.entries()) {
     await examplesButton.click();
     await exampleSelect.selectOption(String(i));
+    await checkHints(examplesDialog, file + " — the example selector, links and actions have tooltips");
     const sourceLink = examplesDialog.getByRole("link", {name:file, exact:true});
     const reference = examplesDialog.getByRole("link", {name:"Скачать готовое задание CLARK (ZIP)", exact:true});
     const notes = examplesDialog.locator(".geometry-example-attribution");
@@ -537,6 +560,7 @@ try {
     && await examplesDialog.getByRole("link", {name:"magnet.step",exact:true}).isVisible());
   await examplesDialog.getByRole("button", {name:"Закрыть",exact:true}).click();
   assert.equal(await titleField.inputValue(), "STEP edited");
+  await checkHints(dialog, "direct STEP import — discretization, Mz and output actions have tooltips");
   await dialog.getByLabel("Mz, кА/м",{exact:true}).fill("720");
   await dialog.getByLabel("Разбиение каждого ШГ (D1 D2 D3)",{exact:true}).fill("3 4 1");
   check("editing STEP parameters invalidates the former task", await saveTask.isDisabled());
@@ -566,7 +590,33 @@ try {
   await dialog.getByLabel("Название задания",{exact:true}).fill("STEP edited");
   await buildTask.click(); await saveTask.click();
   check("collision preserves the existing task and shows the name", (await dialog.getByRole("alert").innerText()).includes("STEP edited"));
-  await close();
+  await checkHints(dialog, "direct FEMM import — circuit currents, length and output actions have tooltips");
+  await titleField.fill("FEMM checked");
+  await buildTask.click(); await saveTask.click(); await dialog.waitFor({state:"hidden"});
+  await page.locator("#listTask .task-status-label").filter({hasText:"FEMM checked"}).dblclick();
+  await button("Загрузить без сохранения").click(); // The fixture deliberately dirtied Original above.
+  await page.waitForFunction(() => window.taskFixture.snapshot().model?.elements?.length === 24);
+  await button("Проверить модель").click();
+  await page.waitForFunction(() => window.taskFixture.exists("Project/FEMM checked/input3XX/_2d.e3d"), undefined, {timeout:60000});
+  check("the reopened native 24-KV FEMM task is classified as planar by Editor", true);
+  await page.locator(".tabs-header button").filter({hasText:/^Выбор задания$/}).click();
+  await open(aiSection.getByRole("button", {name:"Процедурный импорт 2D-A…", exact:true}));
+  const planar = page.getByRole("dialog", {name:"Процедурный импорт 2D-A", exact:true});
+  await planar.getByRole("button", {name:"примеры", exact:true}).click();
+  await exampleSelect.selectOption("0");
+  await applyExample();
+  await planar.getByRole("button", {name:"Построить крупные ШГ"}).waitFor();
+  await checkHints(planar, "2D-A — machine, discretization, areas and gap controls have tooltips");
+  assert.match(await planar.getByLabel("Допуск ширины рабочего зазора, мм").getAttribute("title"), /абсолютное отклонение/);
+  assert.match(await planar.getByLabel("Допуск площади области, %", {exact:true}).getAttribute("title"), /процент/);
+  await planar.getByRole("button", {name:"Построить крупные ШГ"}).click();
+  const consent = planar.getByRole("checkbox", {name:/Подтверждаю замену/});
+  await consent.waitFor({timeout:180000});
+  await consent.check();
+  await planar.getByRole("button", {name:"Назначить dp и построить задание"}).click();
+  await planar.getByRole("link", {name:"Скачать задание ZIP"}).waitFor({timeout:90000});
+  await checkHints(planar, "2D-A — calculated report and both forms of output have tooltips");
+  await planar.getByRole("button", {name:"Закрыть", exact:true}).last().click();
   check("no request is sent to a model", modelRequests.length === 0);
   check("no uncaught browser errors", errors.length === 0);
   await writeFile(path.join(out, "checks.json"), JSON.stringify({ checks, errors, modelRequests, browser: browser.browser().version() }, null, 2) + "\n");

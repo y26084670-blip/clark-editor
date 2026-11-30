@@ -23,12 +23,12 @@ export function GeometryExamplesDialog(props) {
     >
       <header>
         <h2 id="geometry-examples-title">Примеры</h2>
-        <button type="button" aria-label="Закрыть примеры" onClick={close}>×</button>
+        <button type="button" aria-label="Закрыть примеры" title="Вернуться в исходную панель с её текущими настройками." onClick={close}>×</button>
       </header>
       <div class="sketch-request-content">
         <label>
           Пример
-          <select value={index()} onChange={(event) => setIndex(Number(event.currentTarget.value))}>
+          <select title="Выберите пример для просмотра. Текущий исходник в основной панели изменится после нажатия «Применить»." value={index()} onChange={(event) => setIndex(Number(event.currentTarget.value))}>
             <option value="-1" selected={index() === -1}>Свои файлы</option>
             <For each={examples[props.mode]}>
               {(item, i) => <option value={i()} selected={index() === i()}>{item.label}</option>}
@@ -38,7 +38,7 @@ export function GeometryExamplesDialog(props) {
         <Show when={sample()} fallback={
           <Show when={props.activeIndex < 0}>
             <For each={props.files}>
-              {(item) => <p><a href={item.url} download={item.file.name}>{item.file.name}</a></p>}
+              {(item) => <p><a href={item.url} download={item.file.name} title="Скачать копию исходного файла, выбранного в основной панели.">{item.file.name}</a></p>}
             </For>
           </Show>
         }>
@@ -47,26 +47,26 @@ export function GeometryExamplesDialog(props) {
               <Show when={selected().description}><p>{selected().description}</p></Show>
               <Show when={selected().reference}>{(reference) =>
                 <p class="geometry-example-reference">
-                  <a href={geometryAsset(reference().file)} download>
+                  <a href={geometryAsset(reference().file)} download title="Скачать контрольное задание для сопоставления с результатом построения. Параметры основной панели остаются доступными отдельно.">
                     {props.mode === "direct" ? "Скачать готовое задание CLARK (ZIP)" : "Скачать контрольное задание CLARK для примера"}
                   </a>
                   {" "}
                   <span class="geometry-example-attribution">{reference().description}</span>
                 </p>
               }</Show>
-              <p><a href={geometryAsset(selected().file)} download={selected().file}>{selected().file}</a></p>
+              <p><a href={geometryAsset(selected().file)} download={selected().file} title="Скачать исходник выбранного примера. Для загрузки его в панель нажмите «Применить».">{selected().file}</a></p>
               <Show when={selected().file.endsWith(".fem")}>
-                <p><a href={geometryAsset("03_CLARK_FEMM_2D.zip")} download>Исходные FEM/ANS и проверочные расчёты</a></p>
+                <p><a href={geometryAsset("03_CLARK_FEMM_2D.zip")} download title="Скачать материалы FEMM для сравнения исходной постановки и ранее рассчитанных результатов.">Исходные FEM/ANS и проверочные расчёты</a></p>
               </Show>
             </>
           )}
         </Show>
       </div>
       <footer>
-        <button type="button" class="sketch-request-primary" onClick={() => { props.onApply(index()); close(); }}>
+        <button type="button" class="sketch-request-primary" title={index() < 0 ? "Открыть режим своих файлов для выбора нового исходника." : "Загрузить исходник и параметры выбранного примера в основную панель. Затем можно изменить параметры и запустить построение."} onClick={() => { props.onApply(index()); close(); }}>
           Применить
         </button>
-        <button type="button" class="sketch-request-close" onClick={close}>Закрыть</button>
+        <button type="button" class="sketch-request-close" title="Закрыть просмотр примеров и вернуться к прежним файлам и настройкам." onClick={close}>Закрыть</button>
       </footer>
     </dialog>
   );
