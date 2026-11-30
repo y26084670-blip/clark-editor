@@ -1,5 +1,5 @@
 import { For, createEffect, onCleanup } from "solid-js";
-import { commonContextUrl } from "../../services/geometryPreparation.js";
+import { commonContextUrl, geometryAsset } from "../../services/geometryPreparation.js";
 import projectSelectionUrl from "../../assets/help/project-selection.png";
 import taskSelectionUrl from "../../assets/help/task-selection.png";
 import "./GeneralInformationDialog.css";
@@ -60,7 +60,12 @@ export function GeneralInformationDialog(props) {
       >
         <p class="general-information-context">
           Для упрощения работы с редактором и решателем при формировании исходных данных и анализе результатов скачайте{" "}
-          <a href={commonContextUrl} download title="Скачать общий ZIP для нового чата. Внутри находятся инструкции, справка и примеры анализа результатов CLARK.">ИИ-контекст</a>{" "}
+          <a href={commonContextUrl} download title="Скачать общий ZIP для нового чата. Внутри находятся инструкции, справка и примеры анализа результатов CLARK.">ИИ-контекст</a>{" ("}
+          <a
+            href={geometryAsset("01_CLARK_Context_alt.zip")}
+            download
+            title="Распакуйте ZIP и прикрепите девять файлов к новому чату. Первым сообщением отправьте «Прочитай 01_CLARK_START.txt и выполни раздел „Начало работы“»."
+          >альтернативный архив</a>{" для чатов, принимающих только набор файлов) "}
           и загрузите его в доступную ИИ модель уровня GPT 5.5 и выше.
         </p>
         <section aria-labelledby="general-information-installation">

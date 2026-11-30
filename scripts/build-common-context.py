@@ -13,14 +13,15 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = Path("public/geometry/01_CLARK_Context.zip")
 BASE = "edf3dd44a61afe1517490a28f8b04a31d6ab7140"
+GUIDE_COMMIT = "3af08eb4c77d627c1d2a2092950f4380356f5740"
 BASE_SHA256 = "843efd10ac119ef8872ff3c4fb7cfc2415e9a7982be21fe622abc0a5dd2696f6"
 VERSION = "1.3"
 DATE = "2026-11-30"
 STAMP = "Обновлено: 2026-11-30 13:32 UTC+3."
 
 
-def pinned(path):
-    return subprocess.check_output(["git", "show", f"{BASE}:{path}"], cwd=ROOT)
+def pinned(path, commit=BASE):
+    return subprocess.check_output(["git", "show", f"{commit}:{path}"], cwd=ROOT)
 
 
 def sha(data):
@@ -58,14 +59,14 @@ def build():
         entries = {name: archive.read(name) for name in archive.namelist()}
     meta = json.loads(entries.pop("PACKAGE.json"))
     runtime_version = json.loads(pinned("package.json"))["version"]
-    gui_version = json.loads((ROOT / "package.json").read_bytes())["version"]
+    gui_version = json.loads(pinned("package.json", GUIDE_COMMIT))["version"]
     for name in entries:
         if name.startswith("runtime/editor/"):
             entries[name] = pinned(name.removeprefix("runtime/editor/"))
         elif name.startswith(("reference/user-guide/", "reference/AI_")):
-            entries[name] = (ROOT / "docs" / name.removeprefix("reference/")).read_bytes()
+            entries[name] = pinned("docs/" + name.removeprefix("reference/"), GUIDE_COMMIT)
     refresh_contract(entries)
-    entries["AI_GEOMETRY_IMPORT.md"] = (ROOT / "scripts/solver-context/text/AI_GEOMETRY_IMPORT.md").read_bytes()
+    entries["AI_GEOMETRY_IMPORT.md"] = pinned("scripts/solver-context/text/AI_GEOMETRY_IMPORT.md", GUIDE_COMMIT)
     edit(entries, "START.txt", "Назови редакцию исходного контекста и кратко подтверди, какие материалы тебе удалось открыть.",
          "Назови версию общего контекста из PACKAGE.json и кратко подтверди, какие материалы удалось открыть. "
          "Для вопросов об импорте прочитай AI_GEOMETRY_IMPORT.md.")
