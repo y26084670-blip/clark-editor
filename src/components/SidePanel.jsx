@@ -57,13 +57,13 @@ export function SidePanel(props) {
 
         {props.taskActions && <section class="side-panel-section">
           <details class="side-panel-submenu">
-            <summary class="side-panel-section-title" tabIndex={props.open ? 0 : -1}>Подготовка геометрии</summary>
+            <summary class="side-panel-section-title" title="Выберите способ подготовки исходных данных по рисунку, внешней сетке, профилю FEMM, телам STEP или плоскому контуру." tabIndex={props.open ? 0 : -1}>Подготовка геометрии</summary>
             <div class="side-panel-options">
               {[
-                ["sketch", "Запрос к ИИ по эскизу…", "Подготовить исходный чертёж и условие для внешнего ИИ"],
-                ["mesh", "Запрос к ИИ по сетке…", "Подготовить сетку и задание на построение крупных ШГ"],
-                ["direct", "Прямой импорт геометрии…", "Построить задание CLARK из поддерживаемой модели FEMM или STEP"],
-                ["planar2da", "Процедурный импорт 2D-A…", "Построить крупные ШГ и их разбиение по контурам FEMM или DXF"],
+                ["sketch", "Запрос к ИИ по эскизу…", "Соберите рисунки и условие в ZIP для внешнего ИИ. В новом чате сначала приложите общий контекст CLARK."],
+                ["mesh", "Запрос к ИИ по сетке…", "Соберите сетку Gmsh и указания по материалам, границам и единицам. Внешний ИИ использует их для построения крупных ШГ и назначения dp."],
+                ["direct", "Прямой импорт геометрии…", "Постройте задание для профиля ТВВ-320 из FEMM или для прямоугольных тел STEP с гранями по координатным плоскостям. Результат можно записать в проект или скачать."],
+                ["planar2da", "Процедурный импорт 2D-A…", "Прочитайте плоскую модель FEMM (FEM/ANS) или контуры ASCII DXF. Задайте допуски площадей и зазоров, постройте крупные ШГ, затем назначьте разбиение на ЭО."],
               ].map(([kind, label, title]) => <button class="side-panel-option" disabled={!props.open || !props.taskActions.sketchEnabled}
                 title={title} onClick={() => props.onTaskAction?.(kind)}>{label}</button>)}
             </div>

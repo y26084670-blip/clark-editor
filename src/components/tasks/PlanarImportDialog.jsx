@@ -164,89 +164,92 @@ export function PlanarImportDialog(props) {
   const locked=()=>busy()||saving();
   const invalidPair=()=>control()&&(pairs().some(p=>p.includes(-1)||p[0]===p[1])||
     (machineType()==="rotating"&&!pairs()[mainPair()]));
-  const geometryField=(label,value,update)=><label>{label}<input type="number" step="any" value={value()} disabled={locked()} onInput={e=>{invalidateGeometry();update(e.currentTarget.value);}}/></label>;
-  const taskField=(label,value,update)=><label>{label}<input type="number" step="any" value={value()} disabled={locked()} onInput={e=>{invalidateTask();update(e.currentTarget.value);}}/></label>;
+  const targetHint = "Целевая длина ребра ЭО в плоскости YZ, в мм. Фактический шаг учитывает форму, совпадение узлов и доступную память. Сравните его с наибольшим ребром в отчёте.";
+  const ramHint = "Общий бюджет в ГиБ на матрицу и резерв. Матрица оценивается в Float32 для обоих режимов расчёта. Больший бюджет допускает более мелкую сетку.";
+  const reserveHint = "Часть общего бюджета в ГиБ для остальных данных и работы решателя. Допустим ноль. Резерв должен быть меньше общего бюджета.";
+  const geometryField=(label,value,update,hint)=><label>{label}<input title={hint} type="number" step="any" value={value()} disabled={locked()} onInput={e=>{invalidateGeometry();update(e.currentTarget.value);}}/></label>;
+  const taskField=(label,value,update,hint)=><label>{label}<input title={hint} type="number" step="any" value={value()} disabled={locked()} onInput={e=>{invalidateTask();update(e.currentTarget.value);}}/></label>;
   return <dialog ref={dialog} class="sketch-request-dialog" aria-labelledby="planar-import-title" onCancel={e=>{e.preventDefault();if(!locked())props.onClose();}}>
-    <header><h2 id="planar-import-title">Процедурный импорт 2D-A</h2><button type="button" disabled={locked()} onClick={props.onClose} aria-label="Закрыть">×</button></header>
+    <header><h2 id="planar-import-title">Процедурный импорт 2D-A</h2><button type="button" disabled={locked()} onClick={props.onClose} aria-label="Закрыть" title="Закрыть панель импорта. Перед закрытием скачайте задание или сохраните его в проект.">×</button></header>
     <div class="sketch-request-content">
       <p>Выберите плоскую модель FEMM или контуры DXF. Редактор построит крупные ШГ по границам областей и подберёт разбиение на ЭО. Исходный ANS сохраняется для сравнения с FEMM.</p>
       <div class="geometry-request-fields">
         <div class="geometry-title-heading">
           <label for="planar-task-name">Название задания</label>
-          <button type="button" class="geometry-examples-trigger" aria-haspopup="dialog" disabled={locked()} onClick={()=>setExamplesOpen(true)}>примеры</button>
+          <button type="button" class="geometry-examples-trigger" aria-haspopup="dialog" title="Выбрать исходный FEMM и параметры для воспроизводимого построения. Оба примера ТВВ-320 строятся из одного сечения." disabled={locked()} onClick={()=>setExamplesOpen(true)}>примеры</button>
         </div>
-        <input id="planar-task-name" value={title()} maxLength={120} disabled={locked()} onInput={e=>{invalidateTask();setTitle(e.currentTarget.value);}}/>
+        <input id="planar-task-name" title="Имя каталога задания в проекте и в ZIP. Задайте другое имя, чтобы сохранить несколько вариантов одной модели." value={title()} maxLength={120} disabled={locked()} onInput={e=>{invalidateTask();setTitle(e.currentTarget.value);}}/>
         <label for="planar-source-file">Файл модели</label>
-        <input id="planar-source-file" ref={fileInput} type="file" accept=".fem,.ans,.dxf" disabled={locked()} onChange={replaceFile}/>
+        <input id="planar-source-file" title="Один файл до 24 МиБ. В FEM и ANS читается модель FEMM. В ASCII DXF поддерживаются LINE, ARC, CIRCLE и LWPOLYLINE." ref={fileInput} type="file" accept=".fem,.ans,.dxf" disabled={locked()} onChange={replaceFile}/>
       </div>
-      <Show when={dxf()}><label>DXF: мм на единицу (пусто — по INSUNITS)<input type="number" step="any" value={unit()} disabled={locked()} onInput={e=>{invalidateGeometry();setInput(null);setSelected([]);setUnit(e.currentTarget.value);}}/></label></Show>
-      <button type="button" disabled={!file()||locked()} onClick={read}>Прочитать модель</button>
+      <Show when={dxf()}><label>DXF: мм на единицу (пусто — по INSUNITS)<input title="Введите число миллиметров в одной единице DXF. Пустое поле использует единицы из заголовка. Если единицы отсутствуют, укажите масштаб вручную." type="number" step="any" value={unit()} disabled={locked()} onInput={e=>{invalidateGeometry();setInput(null);setSelected([]);setUnit(e.currentTarget.value);}}/></label></Show>
+      <button type="button" disabled={!file()||locked()} onClick={read} title="Прочитать модель, восстановить замкнутые контуры и проверить исходные области. После чтения станут доступны параметры построения.">Прочитать модель</button>
       <Show when={input()}>
         <p>Областей: {input().faces.length}. {input().model.solution?"ANS содержит решение.":"Без эталонного решения."}</p>
         <Show when={!dxf()}><p>Физических областей {physicalFaces().length}.</p></Show>
         <Show when={dxf()}><fieldset><legend>Физические области DXF (материалы не назначаются)</legend>
-          <For each={input().faces}>{f=><label><input type="checkbox" checked={selected().includes(f.id)} disabled={locked()} onChange={e=>selectDxfFace(f.id,e.currentTarget.checked)}/>Область {f.id+1}, {f.area.toFixed(3)} мм²</label>}</For>
+          <For each={input().faces}>{f=><label><input type="checkbox" checked={selected().includes(f.id)} title="Включить область DXF в задание как физическое тело. Назначьте материал и возбуждение при редактировании подготовленной модели." disabled={locked()} onChange={e=>selectDxfFace(f.id,e.currentTarget.checked)}/>Область {f.id+1}, {f.area.toFixed(3)} мм²</label>}</For>
         </fieldset></Show>
-        {geometryField("Геометрический допуск, мм",tolerance,setTolerance)}
-        {geometryField("Минимальное ненулевое ребро, мм",minEdge,setMinEdge)}
-        <label>Тип конструкции<select value={machineType()} disabled={locked()} onChange={e=>{
+        {geometryField("Геометрический допуск, мм",tolerance,setTolerance,"Предельное геометрическое отклонение при замене дуг отрезками, в мм. Меньшее значение обычно требует больше сторон. Для ширины рабочего зазора есть отдельный допуск.")}
+        {geometryField("Минимальное ненулевое ребро, мм",minEdge,setMinEdge,"Минимальная допустимая длина ненулевого ребра крупного блока, в мм. Слишком большое значение может исключить варианты в узких деталях.")}
+        <label>Тип конструкции<select value={machineType()} title="Общая геометрия обрабатывает заданные контуры. Для машины с радиальным зазором добавляются роли ротора и статора, распознавание пазов и проверка зазора при повороте." disabled={locked()} onChange={e=>{
           invalidateGeometry();setMachineType(e.currentTarget.value);setLayout(machineType()==="rotating"?"structured":"compact");if(machineType()==="rotating")setControl(true);
         }}><option value="general">Общая геометрия</option><option value="rotating">Электрическая машина общего типа</option></select></label>
-        <label>Построение сетки<select value={layout()} disabled={locked()} onChange={e=>{invalidateGeometry();setLayout(e.currentTarget.value);}}>
+        <label>Построение сетки<select value={layout()} title="Структурированный вариант согласует деления общих и зеркальных сторон. Компактный отдаёт приоритет меньшему числу записей KV. Сравните форму и количество ЭО." disabled={locked()} onChange={e=>{invalidateGeometry();setLayout(e.currentTarget.value);}}>
           <option value="structured">С сохранением симметрии контура</option><option value="compact">Минимум KV (исходный вариант)</option>
         </select></label>
         <Show when={layout()==="structured"}>
-          {geometryField("Целевой шаг ЭО, мм",target,setTarget)}
-          {geometryField("Рекомендуемая RAM, GiB",ram,setRam)}{geometryField("Резерв RAM, GiB",reserve,setReserve)}
+          {geometryField("Целевой шаг ЭО, мм",target,setTarget,targetHint)}
+          {geometryField("Рекомендуемая RAM, GiB",ram,setRam,ramHint)}{geometryField("Резерв RAM, GiB",reserve,setReserve,reserveHint)}
         </Show>
         <Show when={machineType()==="rotating"}><fieldset>
           <legend>Машина с радиальным зазором</legend>
-          <label>Исполнение<select value={execution()} disabled={locked()} onChange={e=>{invalidateGeometry();setExecution(e.currentTarget.value);}}>
+          <label>Исполнение<select value={execution()} title="Выберите исполнение машины для анализа зубцов, пазов и беспазовых участков. Отдельный профиль предусмотрен для неявнополюсного ротора с обмоткой возбуждения." disabled={locked()} onChange={e=>{invalidateGeometry();setExecution(e.currentTarget.value);}}>
             <option value="rotating">Без уточнения</option><option value="round-wound">Синхронная с неявнополюсным ротором и обмоткой возбуждения</option>
           </select></label>
-          <label>Положение ротора<select value={rotor()} disabled={locked()} onChange={e=>{invalidateGeometry();setRotor(e.currentTarget.value);}}>
+          <label>Положение ротора<select value={rotor()} title="Укажите сторону основного рабочего зазора, с которой находится ротор. От выбора зависят роли областей и проверка поворота." disabled={locked()} onChange={e=>{invalidateGeometry();setRotor(e.currentTarget.value);}}>
             <option value="inner">Внутренний ротор</option><option value="outer">Наружный ротор</option>
           </select></label>
-          <Show when={pairs().length>1}><label>Основной рабочий зазор<select value={mainPair()} disabled={locked()} onChange={e=>{invalidateGeometry();setMainPair(Number(e.currentTarget.value));}}>
+          <Show when={pairs().length>1}><label>Основной рабочий зазор<select value={mainPair()} title="Выберите пару областей, разделяющих ротор и статор. По ней определяются геометрия машины и линия наблюдения в зазоре." disabled={locked()} onChange={e=>{invalidateGeometry();setMainPair(Number(e.currentTarget.value));}}>
             <For each={pairs()}>{(p,i)=><option value={i()}>№ {i()+1} · {p.map(k=>k<0?"?":k+1).join(" / ")}</option>}</For>
           </select></label></Show>
-          {geometryField("Допуск размеров зубца, устья и ярма, мм",dimension,setDimension)}
-          <label>Механические углы, ° <input value={angles()} disabled={locked()} onInput={e=>{invalidateGeometry();setAngles(e.currentTarget.value);}}/></label>
+          {geometryField("Допуск размеров зубца, устья и ярма, мм",dimension,setDimension,"Допустимое отклонение линейных размеров зубцов, устьев пазов и ярма от исходного контура, в мм.")}
+          <label>Механические углы, ° <input value={angles()} title="Механические положения ротора в градусах для проверки зазора. Введите углы через пробел. Положение 0° включается всегда." disabled={locked()} onInput={e=>{invalidateGeometry();setAngles(e.currentTarget.value);}}/></label>
           <small>Введите углы через пробел. Угол 0° включается всегда.</small>
         </fieldset></Show>
         <fieldset>
-          <legend><label><input type="checkbox" checked={control()} disabled={locked()||machineType()==="rotating"} onChange={e=>{invalidateGeometry();setControl(e.currentTarget.checked);}}/>Контроль зазоров и площадей</label></legend>
+          <legend><label><input type="checkbox" checked={control()} title="Проверять площади и абсолютную ширину выбранных зазоров при подборе аппроксимации. Для режима машины этот контроль обязателен." disabled={locked()||machineType()==="rotating"} onChange={e=>{invalidateGeometry();setControl(e.currentTarget.checked);}}/>Контроль зазоров и площадей</label></legend>
           <Show when={control()}>
-            <label>Вариант аппроксимации<select value={profile()} disabled={locked()} onChange={e=>{invalidateGeometry();setProfile(e.currentTarget.value);}}>
+            <label>Вариант аппроксимации<select value={profile()} title="Автоподбор сравнивает допустимые схемы аппроксимации дуг. Можно явно выбрать уточнение внешней поверхности, согласованные границы, хорды или равноплощадные свободные дуги." disabled={locked()} onChange={e=>{invalidateGeometry();setProfile(e.currentTarget.value);}}>
               <option value="auto">{layout()==="structured"?"Автоподбор по форме ЭО":"Автоподбор по числу KV"}</option>
               <option value="gap">Уточнённая внешняя поверхность</option>
               <option value="balanced">Согласованные границы</option>
               <option value="chords">Хорды на свободных границах</option>
               <option value="area">Равноплощадные свободные дуги</option>
             </select></label>
-            {geometryField("Допуск площади области, %",areaPercent,setAreaPercent)}
-            {geometryField("Допуск площади паза или локальной области, %",localArea,setLocalArea)}
-            {geometryField("Допуск ширины рабочего зазора, мм",gapTolerance,setGapTolerance)}
-            <details><summary>Дополнительные области для контроля площади</summary>
-              <label>Области исходной модели<select multiple size="5" disabled={locked()} onChange={e=>{
+            {geometryField("Допуск площади области, %",areaPercent,setAreaPercent,"Максимальная абсолютная величина относительной ошибки площади физической области. Вводите проценты от площади исходного контура. Значение 0,1 означает одну десятую процента.")}
+            {geometryField("Допуск площади паза или локальной области, %",localArea,setLocalArea,"Отдельный допуск площади паза или выбранной локальной области, в процентах. Локальные ошибки могут компенсироваться в суммарной площади материала.")}
+            {geometryField("Допуск ширины рабочего зазора, мм",gapTolerance,setGapTolerance,"Предельное абсолютное отклонение ширины рабочего зазора, в мм. Сравните в отчёте минимальное расстояние и оценку изменения ширины между выбранными областями.")}
+            <details><summary title="Раскрыть список контуров для индивидуальной проверки относительной ошибки площади.">Дополнительные области для контроля площади</summary>
+              <label>Области исходной модели<select multiple size="5" title="Выберите области, для которых нужно соблюдать локальный допуск площади. Ошибка каждой появится в отчёте отдельно." disabled={locked()} onChange={e=>{
                 invalidateGeometry();setLocalFaces(Array.from(e.currentTarget.selectedOptions,o=>Number(o.value)));
               }}><For each={input().faces}>{f=><option value={f.id} selected={localFaces().includes(f.id)}>№ {f.id+1} {f.material?.name??""} · {f.area.toFixed(3)} мм²</option>}</For></select></label>
             </details>
             <small>Выберите пары физических областей. Для каждой пары сохраняется минимальное расстояние. При пустом списке проверяются площади областей.</small>
             <For each={pairs().map((_,i)=>i)}>{i=><div>
               <For each={[0,1]}>{k=><label>{k===0?"Первая область":"Вторая область"}
-                <select disabled={locked()} value={pairs()[i]?.[k]??-1} onChange={e=>changePair(i,k,Number(e.currentTarget.value))}>
+                <select disabled={locked()} value={pairs()[i]?.[k]??-1} title="Укажите физическую область по одну сторону зазора. Для второй стороны выберите другую область, с которой нужно сравнить расстояние." onChange={e=>changePair(i,k,Number(e.currentTarget.value))}>
                   <option value="-1">Выбрать область</option>
                   <For each={physicalFaces()}>{f=><option value={f.id} selected={pairs()[i]?.[k]===f.id}>№ {f.id+1} {f.material?.name??""}</option>}</For>
                 </select></label>}</For>
-              <button type="button" disabled={locked()} onClick={()=>{invalidateGeometry();setMainPair(0);setPairs(rows=>rows.filter((_,j)=>j!==i));}}>Убрать пару</button>
+              <button type="button" disabled={locked()} onClick={()=>{invalidateGeometry();setMainPair(0);setPairs(rows=>rows.filter((_,j)=>j!==i));}} title="Снять контроль этого зазора. Обе области остаются в исходной геометрии.">Убрать пару</button>
             </div>}</For>
-            <button type="button" disabled={locked()||physicalFaces().length<2} onClick={()=>{invalidateGeometry();setPairs(rows=>[...rows,[-1,-1]]);}}>Добавить зазор</button>
+            <button type="button" disabled={locked()||physicalFaces().length<2} onClick={()=>{invalidateGeometry();setPairs(rows=>[...rows,[-1,-1]]);}} title="Добавить пару физических областей. Выберите обе стороны, чтобы сравнить зазор в исходном и аппроксимированном контурах.">Добавить зазор</button>
           </Show>
         </fieldset>
-        <Show when={machineType()==="rotating"}><button type="button" disabled={locked()||invalidPair()} onClick={()=>buildGeometry(true)}>Распознать конструкцию</button></Show>
+        <Show when={machineType()==="rotating"}><button type="button" disabled={locked()||invalidPair()} onClick={()=>buildGeometry(true)} title="Определить стороны зазора, семейства пазов, группы ротора и статора. Результат можно проверить перед построением крупных ШГ.">Распознать конструкцию</button></Show>
         <Show when={preview()??geom()?.machine}>{m=><MachineDetails model={m()}/>}</Show>
-        <button type="button" disabled={locked()||(dxf()&&!selected().length)||invalidPair()} onClick={()=>buildGeometry(false)}>Построить крупные ШГ</button>
+        <button type="button" disabled={locked()||(dxf()&&!selected().length)||invalidPair()} onClick={()=>buildGeometry(false)} title="Построить крупные ШГ по границам физических областей. Отчёт покажет сечение, симметрии и соблюдение выбранных допусков.">Построить крупные ШГ</button>
       </Show>
       <Show when={geom()}>
         <p>После декомпозиции: {geom().partition.totalBlocks} физических ШГ; кольцевые внутренние разрезы приняты в {geom().partition.regions.filter(r=>r.method==='annular-bands').length} областях.</p>
@@ -257,7 +260,7 @@ export function PlanarImportDialog(props) {
           <p>Выбран вариант «{item().chosen.profile}». Максимальная ошибка площади области {item().chosen.maxAreaPercent.toPrecision(4)}%.</p>
           <For each={item().localRegions}>{r=><small>Область № {r.region}, ошибка площади {r.errorPercent.toPrecision(4)}%.</small>}</For>
           <Show when={item().pockets.length}><p>Проверено пазов {item().pockets.length}. Максимальная ошибка площади паза {item().chosen.maxPocketPercent?.toPrecision(4)}%.</p></Show>
-          <Show when={item().trials.length>1}><details><summary>Сравнить допустимые варианты</summary>
+          <Show when={item().trials.length>1}><details><summary title="Сопоставить число записей KV, число физических ШГ с учётом симметрии и оценку ошибки зазора в мм.">Сравнить допустимые варианты</summary>
             <table><thead><tr><th>Вариант</th><th>KV</th><th>Физические ШГ</th><th>Оценка ошибки зазора, мм</th></tr></thead>
               <tbody><For each={item().trials}>{t=><tr><td>{t.profile}</td><td>{t.KV}</td><td>{t.images}</td><td>{item().gaps.length?t.widthBound.toPrecision(4):"—"}</td></tr>}</For></tbody>
             </table></details></Show>
@@ -269,11 +272,12 @@ export function PlanarImportDialog(props) {
           </div>}</For>
         </fieldset>}</Show>
         <svg viewBox={`${geom().lo[0]} ${-geom().hi[1]} ${geom().hi[0]-geom().lo[0]} ${geom().hi[1]-geom().lo[1]}`} width="100%" height="240" aria-label="Сечения крупных блоков">
+          <title>Сечения физических ШГ после развёртки симметрий. Отрезки показывают места минимального расстояния для выбранных пар.</title>
           <For each={geom().physicalBlocks}>{b=><polygon points={b.points.map(p=>`${p[0]},${-p[1]}`).join(" ")} fill={b.quality<.05?"#bd826d":"#9bbbd0"} stroke="#37566b" stroke-width="0.7" vector-effect="non-scaling-stroke"/>}</For>
           <For each={geom().constraints?.gaps??[]}>{g=><line x1={g.witness[0][0]} y1={-g.witness[0][1]} x2={g.witness[1][0]} y2={-g.witness[1][1]} stroke="#c54418" stroke-width="2.5" vector-effect="non-scaling-stroke"><title>Минимальный зазор {g.minimum.toFixed(5)} мм</title></line>}</For>
         </svg>
         <For each={geom().issues}>{message=><p class="sketch-request-error" role="alert">{message}</p>}</For>
-        <Show when={geom().discretization}>{item=><fieldset><legend>Сетка элементарных объёмов</legend>
+        <Show when={geom().discretization}>{item=><fieldset><legend title="Оценка формы физических ЭО в сечении. Указаны треугольные ячейки, отклонение углов от 90°, вытянутость и согласование узлов общих сторон.">Сетка элементарных объёмов</legend>
           <p>{item().report.physicalEO} ЭО. Треугольных сечений {item().report.grid.all.triangles}.
             Несовпадений узлов общих сторон {item().report.grid.contactMismatches}.</p>
           <p>Максимальное отклонение от 90° {item().report.grid.all.maxSkew.toFixed(2)}°.
@@ -287,21 +291,21 @@ export function PlanarImportDialog(props) {
             <p>Область № {r.id+1}. С зеркальной сеткой {r.methodDetail.mirroredSectors} из {r.methodDetail.sectors.length} секторов.</p>
           }</For>
         </fieldset>}</Show>
-        {taskField("Длина X, мм",length,setLength)}
-        {taskField("TAU для Float64",tau64,setTau64)}
-        <Show when={layout()==="compact"}>{taskField("Целевой шаг ЭО, мм",target,setTarget)}
-          {taskField("Рекомендуемая RAM, GiB",ram,setRam)}{taskField("Резерв RAM, GiB",reserve,setReserve)}</Show>
-        <Show when={input().requiresOpenBoundary}><label><input type="checkbox" checked={allowOpen()} disabled={locked()} onChange={e=>{invalidateTask();setAllowOpen(e.currentTarget.checked);}}/>Подтверждаю замену внешнего A=0 на открытую область CLARK.</label></Show>
-        <button type="button" disabled={locked()||!!geom().issues.length||(input().requiresOpenBoundary&&!allowOpen())} onClick={buildTask}>Назначить dp и построить задание</button>
+        {taskField("Длина X, мм",length,setLength,"Продольный размер экструзии в мм. Для чистой 2D-постановки импортёр проверяет минимальную допустимую длину по габаритам сечения. По X задаётся одно деление.")}
+        {taskField("TAU для Float64",tau64,setTau64,"Параметр итераций для профиля Float64, больше нуля и не больше единицы. Записывается во вторую строку conrab.txt.")}
+        <Show when={layout()==="compact"}>{taskField("Целевой шаг ЭО, мм",target,setTarget,targetHint)}
+          {taskField("Рекомендуемая RAM, GiB",ram,setRam,ramHint)}{taskField("Резерв RAM, GiB",reserve,setReserve,reserveHint)}</Show>
+        <Show when={input().requiresOpenBoundary}><label><input type="checkbox" checked={allowOpen()} title="На внешней границе FEMM задано A=0. CLARK рассматривает открытое пространство. Подтвердите применимость этой замены для вашей задачи." disabled={locked()} onChange={e=>{invalidateTask();setAllowOpen(e.currentTarget.checked);}}/>Подтверждаю замену внешнего A=0 на открытую область CLARK.</label></Show>
+        <button type="button" disabled={locked()||!!geom().issues.length||(input().requiresOpenBoundary&&!allowOpen())} onClick={buildTask} title="Назначить внутренние деления с учётом шага и памяти, перенести источники и собрать input3XX и DOCS. Готовое задание можно записать в проект или скачать.">Назначить dp и построить задание</button>
       </Show>
       <Show when={prepared()}><p role="status">{prepared().summary}</p><small>Геометрический черновик. Проверить и сохранить в Editor. ANS не подключён к Viewer.</small></Show>
       <Show when={busy()}><p role="status">Обработка…</p></Show>
-      <Show when={computing()}><button type="button" onClick={()=>cancelGeometry?.()}>Прервать построение</button></Show>
+      <Show when={computing()}><button type="button" onClick={()=>cancelGeometry?.()} title="Остановить текущее построение. Можно изменить параметры и запустить его заново.">Прервать построение</button></Show>
       <Show when={error()}><p class="sketch-request-error" role="alert">{error()}</p></Show>
     </div>
-    <footer><Show when={prepared()}><a href={prepared().url} download={prepared().filename} title="Скачать исходные данные для переноса в другой проект или на другой компьютер">Скачать задание ZIP</a></Show>
-      <button type="button" disabled={locked()||!prepared()||!props.project} onClick={save} title="Создать каталог задания с исходными данными в выбранном проекте">Сохранить в проект</button>
-      <button type="button" disabled={locked()} onClick={props.onClose}>Закрыть</button></footer>
+    <footer><Show when={prepared()}><a href={prepared().url} download={prepared().filename} title="Скачать ZIP с папкой задания, input3XX и отчётом в DOCS. Для переноса распакуйте архив в каталог проекта.">Скачать задание ZIP</a></Show>
+      <button type="button" disabled={locked()||!prepared()||!props.project} onClick={save} title="Записать те же файлы в новую папку выбранного локального проекта. Для расчёта откройте, проверьте и сохраните модель в редакторе.">Сохранить в проект</button>
+      <button type="button" disabled={locked()} onClick={props.onClose} title="Закрыть панель. Перед выходом скачайте или запишите подготовленное задание.">Закрыть</button></footer>
     <Show when={examplesOpen()}><GeometryExamplesDialog mode="planar2da" activeIndex={sampleIndex()}
       onApply={applyExample} onClose={()=>setExamplesOpen(false)}/></Show>
   </dialog>;
@@ -325,6 +329,7 @@ function MachineDetails(props) {
   const kindName={mouth:"Устье паза",tooth:"Перемычка между пазами",toothRoot:"Зубец у корня",yoke:"От паза до противоположного контура"};
   return <fieldset><legend>Распознанная конструкция</legend>
     <svg width="100%" height="210" viewBox={`${center()[0]-bound()} ${-center()[1]-bound()} ${2*bound()} ${2*bound()}`} aria-label="Положение и семейства пазов">
+      <title>Распознанные пазы ротора и статора. Семейство для подсветки выбирается под схемой.</title>
       <For each={props.model.sides}>{s=><g>
         <circle cx={s.center[0]} cy={-s.center[1]} r={s.radius} fill="none" stroke="#89939b" stroke-width="1" vector-effect="non-scaling-stroke"/>
         <For each={s.slots}>{slot=><polyline points={slot.trace.map(p=>p[0]+","+(-p[1])).join(" ")} fill="none" vector-effect="non-scaling-stroke"
@@ -332,14 +337,14 @@ function MachineDetails(props) {
           <title>{s.role==="rotor"?"Ротор":"Статор"} · паз {slot.index} · семейство {slot.family}</title>
         </polyline>}</For></g>}</For>
     </svg>
-    <label>Выделить семейство<select value={highlight()} onChange={e=>setHighlight(e.currentTarget.value)}>
+    <label>Выделить семейство<select value={highlight()} title="Подсветить на схеме пазы одного семейства. Выбор влияет только на отображение." onChange={e=>setHighlight(e.currentTarget.value)}>
       <option value="">Все пазы</option><For each={props.model.sides}>{s=><For each={Array.from({length:s.familyCount},(_,i)=>i+1)}>{f=>
         <option value={s.role+f}>{s.role==="rotor"?"Ротор":"Статор"} · {f} ({s.slots.filter(p=>p.family===f).length} пазов)</option>
       }</For>}</For></select></label>
     <For each={props.model.sides}>{s=><p><strong>{s.role==="rotor"?"Ротор":"Статор"}</strong> · область № {s.region}, радиус {s.radius.toFixed(3)} мм, пазов {s.slots.length}.
       {s.pitchDeg!==null?" Обычный шаг "+s.pitchDeg.toFixed(5)+"°, пазы в группах "+s.groups.map(g=>g.length).join(" + ")+".":""}
       {s.exceptionalIntervals.length?" Особые интервалы "+s.exceptionalIntervals.map(x=>x.degrees.toFixed(4)+"°").join(", ")+".":""}</p>}</For>
-    <details><summary>Состав групп элементов</summary><p>Группа 1 · ротор · области {props.model.regions.rotor.join(", ")}</p>
+    <details><summary title="Посмотреть номера исходных областей и назначение токовых областей ротору и статору.">Состав групп элементов</summary><p>Группа 1 · ротор · области {props.model.regions.rotor.join(", ")}</p>
       <p>Группа 2 · статор · области {props.model.regions.stator.join(", ")}</p>
       <Show when={props.model.regions.unassigned.length}><p>Без группы · области {props.model.regions.unassigned.join(", ")}</p></Show>
       <Show when={props.model.windings.length}><table><thead><tr><th>Часть</th><th>Источник FEMM</th><th>Токовых областей</th><th>Из них в пазах</th></tr></thead>
@@ -347,17 +352,17 @@ function MachineDetails(props) {
       </table></Show></details>
     <Show when={props.model.comparison}>{c=><>
       <p>При тех же контурах обычная декомпозиция дала {c().baseKV} KV и {c().baseImages} физических ШГ.</p>
-      <details><summary>Разбиение ротора и статора</summary><For each={c().regions}>{r=>
+      <details><summary title="Показать принятые секторы, число различных форм и дополнительные разрезы широких беспазовых участков.">Разбиение ротора и статора</summary><For each={c().regions}>{r=>
         <p>{roleName(props.model.sides.find(s=>s.region===r.region)?.role)} · область № {r.region}. {r.accepted
           ?"Секторов "+r.accepted.sectors+", различных форм "+r.accepted.families+"."
           :"Выбрана обычная декомпозиция."} {r.accepted?.splitPoles?"Широкие беспазовые интервалы разделены дополнительными лучами.":""}</p>
       }</For></details></>}</Show>
-    <Show when={props.model.dimensions}>{rows=><details><summary>Проверка линейных размеров</summary>
+    <Show when={props.model.dimensions}>{rows=><details><summary title="Посмотреть наибольшие отклонения размеров зубцов, устьев пазов и ярма от исходной геометрии, в мм.">Проверка линейных размеров</summary>
       <For each={Object.entries(kindName)}>{([kind,name])=>{
         const items=()=>rows().filter(r=>r.kind===kind);
         return <Show when={items().length}><p>{name} · проверено {items().length}, максимальная ошибка {worst(items(),"error").toPrecision(4)} мм.</p></Show>;
       }}</For></details>}</Show>
-    <Show when={props.model.motion}>{m=><details><summary>Зазор при повороте ротора</summary>
+    <Show when={props.model.motion}>{m=><details><summary title="Сопоставить расстояния при заданных углах, отдельно на рабочих дугах и через раскрытия пазов.">Зазор при повороте ротора</summary>
       <p>По {m().rays} лучей на положение. Гарантированное расстояние между круговыми оболочками за полный оборот {m().freeClearance.toFixed(5)} мм.</p>
       <table><thead><tr><th>Угол, °</th><th>Исходный минимум, мм</th><th>Минимум ШГ, мм</th><th>Ошибка на рабочих дугах, мм</th><th>Через пазы, мм</th></tr></thead>
         <tbody><For each={m().rows}>{r=><tr><td>{r.angleDeg}</td><td>{r.sourceMinimum.toFixed(5)}</td><td>{r.minimum.toFixed(5)}</td><td>{r.workingMax?.toFixed(4)??"—"}</td><td>{r.openingMax?.toFixed(4)??"—"}</td></tr>}</For></tbody>

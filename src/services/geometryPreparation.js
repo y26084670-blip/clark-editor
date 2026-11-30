@@ -3,6 +3,7 @@ import { REQUEST_CHAT_PROMPT, RESULT_ZIP_LAYOUT, sha256 } from "./sketchRequestS
 
 export const geometryAsset = (name) =>
   `${typeof import.meta.env === "object" ? import.meta.env.BASE_URL : "/"}geometry/${name}`;
+export const commonContextUrl = geometryAsset("01_CLARK_Context.zip");
 const frameReference = {
   file: "frame-reference.zip",
   description: "По сведениям владельца проекта, пример подготовлен в обычном чате ChatGPT Pro с моделью GPT-6.x Sol. Точный номер выпуска не зафиксирован.",

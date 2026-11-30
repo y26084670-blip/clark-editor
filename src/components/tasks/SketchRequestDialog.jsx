@@ -11,7 +11,7 @@ import {
   buildMeshRequest,
   examples,
   fetchGeometryAsset,
-  geometryAsset,
+  commonContextUrl,
   meshPrompt,
 } from "../../services/geometryPreparation.js";
 import { femmCurrents, importFemm } from "../../services/femmGeometryImport.js";
@@ -27,6 +27,11 @@ const headings = {
 };
 const accept = { sketch: ".svg,.png,.jpg,.jpeg,.webp", mesh: ".msh", direct: ".fem,.step,.stp" };
 const sourceLabels = { sketch: "Файлы эскизов", mesh: "Файлы сетки", direct: "Файлы геометрии для импорта" };
+const sourceHints = {
+  sketch: "Выберите до трёх изображений SVG, PNG, JPEG или WebP. Предел одного файла — 8 МиБ, суммарный — 16 МиБ. Размер и единицы удобно указать в условии.",
+  mesh: "Выберите один файл сетки Gmsh (.msh) до 24 МиБ. Внесите в условие единицы, назначение физических групп и условия для плоского сечения.",
+  direct: "Выберите один файл до 24 МиБ. Для FEM нужен профиль ТВВ-320. Для STEP/STP поддерживаются прямоугольные тела с гранями вдоль глобальных координатных плоскостей.",
+};
 const saveTaskHint = "Записывает файлы задания прямо в новую папку выбранного проекта, без скачивания и распаковки ZIP.";
 const downloadTaskHint = "Скачивает те же исходные данные в ZIP для переноса. В архив уже входит папка с названием задания. Для ручного добавления распакуйте ZIP в каталог проекта.";
 const ownCondition = {
@@ -300,6 +305,7 @@ export function SketchRequestDialog(props) {
         <button
           type="button"
           aria-label="Закрыть подготовку геометрии"
+          title="Закрыть панель. Скачанные пакеты и записанные в проект задания сохраняются."
           disabled={saving()}
           onClick={props.onClose}
         >
@@ -317,7 +323,7 @@ export function SketchRequestDialog(props) {
               <tbody>
                 <tr>
                   <td>
-                    <a href={geometryAsset("01_CLARK_Context.zip")} download>Общий контекст CLARK</a>
+                    <a href={commonContextUrl} download title="Скачайте этот ZIP один раз для нового чата. В нём собраны инструкции CLARK, описания форматов и справка по результатам.">Общий контекст CLARK</a>
                     <small>Один раз для нового чата</small>
                   </td>
                   <td>{CONTEXT_CHAT_PROMPT}.</td>
@@ -341,12 +347,13 @@ export function SketchRequestDialog(props) {
         <div class="geometry-request-fields">
           <div class="geometry-title-heading">
             <label for="geometry-request-title">{direct() ? "Название задания" : "Название запроса"}</label>
-            <button type="button" class="geometry-examples-trigger" aria-haspopup="dialog" disabled={saving()} onClick={() => setExamplesOpen(true)}>
+            <button type="button" class="geometry-examples-trigger" aria-haspopup="dialog" title="Посмотрите исходник и контрольное задание. Кнопка «Применить» загружает выбранный пример в панель." disabled={saving()} onClick={() => setExamplesOpen(true)}>
               примеры
             </button>
           </div>
           <input
             id="geometry-request-title"
+            title={direct() ? "Имя новой папки задания в выбранном проекте и в скачанном ZIP. При совпадении с существующим заданием выберите другое имя." : "Название запроса для внешнего ИИ. Оно попадёт в пакет вместе с файлами и вашими инструкциями."}
             value={title()}
             disabled={loading() || saving()}
             maxLength={120}
@@ -359,6 +366,7 @@ export function SketchRequestDialog(props) {
           <label for="geometry-source-files">{sourceLabels[props.mode]}</label>
           <input
             id="geometry-source-files"
+            title={sourceHints[props.mode]}
             type="file"
             ref={fileInput}
             accept={accept[props.mode]}
@@ -392,6 +400,7 @@ export function SketchRequestDialog(props) {
           </div>
           <textarea
             id="geometry-user-instructions"
+            title="Опишите физическую постановку, единицы, материалы, возбуждение и ожидаемый результат. Этот текст сохраняется в REQUEST.md и передаётся вместе с исходником."
             aria-describedby="geometry-instruction-file"
             rows={3}
             maxLength={SKETCH_LIMITS.description}
@@ -417,6 +426,7 @@ export function SketchRequestDialog(props) {
                   Разбиение каждого ШГ (D1 D2 D3)
                   <input
                     value={dp()}
+                    title="Введите три положительных целых числа через пробел в порядке D1 D2 D3. Для осевого прямоугольного тела это количества ЭО вдоль X, Y и Z. Разбиение применяется к каждому телу."
                     disabled={saving()}
                     onInput={(e) => {
                       invalidate();
@@ -430,6 +440,7 @@ export function SketchRequestDialog(props) {
                     type="number"
                     step="any"
                     value={mz()}
+                    title="Заданная однородная намагниченность вдоль глобальной Z в кА/м. Знак определяет направление. Компоненты Mx и My равны нулю для всех ЭО."
                     disabled={saving()}
                     onInput={(e) => {
                       invalidate();
@@ -449,6 +460,7 @@ export function SketchRequestDialog(props) {
                 type="number"
                 step="any"
                 value={length()}
+                title="Продольная длина экструзии в мм. Для данного сечения ТВВ-320 требуется значение больше 5180 мм. В обоих примерах установлено 6000 мм."
                 disabled={saving()}
                 onInput={(e) => {
                   invalidate();
@@ -466,6 +478,7 @@ export function SketchRequestDialog(props) {
                       type="number"
                       step="any"
                       value={currents()[name]}
+                      title={`Действительный постоянный ток цепи «${name}» в амперах. Начальное значение прочитано из FEMM. Знак и число витков учитываются при формировании плотности тока вдоль X.`}
                       disabled={saving()}
                       onInput={(e) => {
                         invalidate();
@@ -484,11 +497,11 @@ export function SketchRequestDialog(props) {
               when={direct()}
               fallback={
                 <>
-                  <a href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">
+                  <a href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer" title="Открыть чат в новой вкладке. Прикрепите общий контекст, затем скачанный пакет запроса.">
                     ChatGPT
                   </a>
                   <details ref={promptDetails}>
-                    <summary>Инструкция для чата</summary>
+                    <summary title="Показать сообщение для передачи пакета внешнему ИИ. Кнопка внизу копирует этот текст.">Инструкция для чата</summary>
                     <p>{prompt()}</p>
                   </details>
                 </>
@@ -517,6 +530,7 @@ export function SketchRequestDialog(props) {
         <button
           type="button"
           class="sketch-request-primary"
+          title={direct() ? "Проверить совместимость исходника и собрать таблицы CLARK с указанными параметрами. После построения выберите сохранение в проект или ZIP." : "Собрать исходные файлы и REQUEST.md в отдельный ZIP. После подготовки скачайте пакет и приложите его в чат с общим контекстом."}
           disabled={loading() || busy() || saving() || !files().length}
           onClick={prepare}
         >
@@ -525,14 +539,14 @@ export function SketchRequestDialog(props) {
         <button
           type="button"
           disabled={!prepared() || saving()}
-          title={direct() ? downloadTaskHint : undefined}
+          title={direct() ? downloadTaskHint : "Скачать пакет запроса с выбранными файлами и инструкциями. Передайте его в тот же чат, в который загрузили общий контекст CLARK."}
           aria-describedby={direct() ? "geometry-task-output-help" : undefined}
           onClick={download}
         >
           {direct() ? "Скачать задание ZIP" : "Скачать пакет ZIP"}
         </button>
         <Show when={!direct()}>
-          <button type="button" disabled={!prepared()} onClick={copyPrompt}>
+          <button type="button" title="Скопировать сообщение для ИИ в буфер обмена. Вставьте его в чат и приложите подготовленный ZIP." disabled={!prepared()} onClick={copyPrompt}>
             Скопировать инструкцию
           </button>
         </Show>
@@ -547,7 +561,7 @@ export function SketchRequestDialog(props) {
             {saving() ? "Сохранение…" : "Сохранить в проект"}
           </button>
         </Show>
-        <button class="sketch-request-close" type="button" disabled={saving()} onClick={props.onClose}>
+        <button class="sketch-request-close" type="button" title="Закрыть панель подготовки. При следующем открытии можно выбрать другой исходник." disabled={saving()} onClick={props.onClose}>
           Закрыть
         </button>
       </footer>

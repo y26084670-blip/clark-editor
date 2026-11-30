@@ -77,6 +77,29 @@
     margin: 0 0 12px;
 }
 
+.general-information-content p,
+.general-information-content li {
+    text-align: justify;
+}
+
+.general-information-content .general-information-context {
+    margin-bottom: 18px;
+    padding: 10px 14px;
+    border: 1px solid #799dc7;
+    border-radius: 5px;
+    background: #263e5b;
+}
+
+.general-information-context a {
+    color: #c8e4ff;
+    text-underline-offset: .15em;
+}
+
+.general-information-context a:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+}
+
 .general-information-content ul {
     margin: 0 0 12px;
     padding-left: 24px;
