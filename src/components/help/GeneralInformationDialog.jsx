@@ -1,8 +1,10 @@
-import { For, createEffect, onCleanup } from "solid-js";
+import { For, createEffect, createSignal, onCleanup } from "solid-js";
 import { commonContextUrl, geometryAsset } from "../../services/geometryPreparation.js";
 import projectSelectionUrl from "../../assets/help/project-selection.png";
 import taskSelectionUrl from "../../assets/help/task-selection.png";
 import "./GeneralInformationDialog.css";
+
+const alternativeStartMessage = "Под «01_...» я имею в виду 01_CLARK_START.txt. Выполни его раздел «Начало работы» и подтверди готовность. Если текст раздела недоступен, попроси прислать этот TXT или вставить сам раздел. Дождись моего вопроса.";
 
 const units = [
   ["Линейные размеры", "мм"],
@@ -19,6 +21,8 @@ const units = [
 ];
 
 export function GeneralInformationDialog(props) {
+  const [hoveredAlternative, setHoveredAlternative] = createSignal(false);
+  const [focusedAlternative, setFocusedAlternative] = createSignal(false);
   let dialog;
   let closeButton;
   let content;
@@ -45,7 +49,11 @@ export function GeneralInformationDialog(props) {
       ref={(el) => (dialog = el)}
       class="general-information-dialog"
       aria-labelledby="general-information-title"
-      onClose={() => props.onClose?.()}
+      onClose={() => {
+        setHoveredAlternative(false);
+        setFocusedAlternative(false);
+        props.onClose?.();
+      }}
     >
       <header class="general-information-header">
         <h2 id="general-information-title">Общая информация</h2>
@@ -58,15 +66,38 @@ export function GeneralInformationDialog(props) {
         aria-label="Содержание справки"
         tabindex="0"
       >
-        <p class="general-information-context">
+        <p
+          class="general-information-context"
+          classList={{ "show-alternative-hint": hoveredAlternative() || focusedAlternative() }}
+          onPointerLeave={() => setHoveredAlternative(false)}
+          onFocusIn={(event) => setFocusedAlternative(event.target.matches(".general-information-alternative-link, textarea"))}
+          onFocusOut={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setFocusedAlternative(false);
+          }}
+        >
           Для упрощения работы с редактором и решателем при формировании исходных данных и анализе результатов скачайте{" "}
           <a href={commonContextUrl} download title="Скачать общий ZIP для нового чата. Внутри находятся инструкции, справка и примеры анализа результатов CLARK.">ИИ-контекст</a>{" ("}
           <a
+            class="general-information-alternative-link"
             href={geometryAsset("01_CLARK_Context_alt.zip")}
             download
-            title="Распакуйте ZIP и прикрепите девять файлов к новому чату. Первым сообщением отправьте «Прочитай 01_CLARK_START.txt и выполни раздел „Начало работы“»."
+            aria-describedby="general-information-alternative-instructions"
+            onPointerEnter={() => setHoveredAlternative(true)}
           >альтернативный архив</a>{" для чатов, принимающих только набор файлов) "}
           и загрузите его в доступную ИИ модель уровня GPT 5.5 и выше.
+          <span class="general-information-alternative-hint">
+            <span id="general-information-alternative-instructions">
+              Распакуйте ZIP и прикрепите девять файлов к чату. Если чат видит только часть комплекта, сначала отправьте 01_CLARK_START.txt отдельно.
+            </span>
+            <label for="general-information-first-message">Первое сообщение для чата</label>
+            <textarea
+              id="general-information-first-message"
+              readOnly
+              rows="4"
+              onFocus={(event) => event.currentTarget.select()}
+              onClick={(event) => event.currentTarget.select()}
+            >{alternativeStartMessage}</textarea>
+          </span>
         </p>
         <section aria-labelledby="general-information-installation">
           <h3 id="general-information-installation">1. Установка примеров</h3>

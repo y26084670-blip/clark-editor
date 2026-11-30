@@ -100,6 +100,38 @@
     outline-offset: 2px;
 }
 
+.general-information-alternative-hint {
+    display: none;
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid #799dc7;
+    text-align: left;
+    font-size: 14px;
+}
+
+.general-information-context.show-alternative-hint .general-information-alternative-hint {
+    display: block;
+}
+
+.general-information-alternative-hint label {
+    display: block;
+    margin: 6px 0 3px;
+    font-weight: 600;
+}
+
+.general-information-alternative-hint textarea {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    padding: 5px 8px;
+    border: 1px solid #799dc7;
+    border-radius: 3px;
+    background: #1d3048;
+    color: inherit;
+    font: inherit;
+    resize: vertical;
+}
+
 .general-information-content ul {
     margin: 0 0 12px;
     padding-left: 24px;
