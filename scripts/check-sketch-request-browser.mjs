@@ -276,7 +276,7 @@ try {
   const alternativeLink = lead.getByRole("link", {name: "альтернативный архив", exact: true});
   assert.equal(await alternativeLink.getAttribute("href"), "/clark-editor/geometry/01_CLARK_Context_alt.zip");
   const firstMessage = lead.getByRole("textbox", {name: "Первое сообщение для чата"});
-  const expectedMessage = "Под «01_...» я имею в виду 01_CLARK_START.txt. Выполни его раздел «Начало работы» и подтверди готовность. Если текст раздела недоступен, попроси прислать этот TXT или вставить сам раздел. Дождись моего вопроса.";
+  const expectedMessage = "Прочитай 01_CLARK_START.txt и выполни раздел „Начало работы“.";
   assert.equal(await firstMessage.isVisible(), false);
   await alternativeLink.hover();
   assert.equal(await firstMessage.inputValue(), expectedMessage);
