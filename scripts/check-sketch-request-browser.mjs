@@ -275,7 +275,23 @@ try {
   check("Quick start downloads the distributed common context ZIP under the Pages base", true);
   const alternativeLink = lead.getByRole("link", {name: "альтернативный архив", exact: true});
   assert.equal(await alternativeLink.getAttribute("href"), "/clark-editor/geometry/01_CLARK_Context_alt.zip");
-  assert.equal(await alternativeLink.getAttribute("title"), "Распакуйте ZIP и прикрепите девять файлов к новому чату. Первым сообщением отправьте «Прочитай 01_CLARK_START.txt и выполни раздел „Начало работы“».");
+  const firstMessage = lead.getByRole("textbox", {name: "Первое сообщение для чата"});
+  const expectedMessage = "Под «01_...» я имею в виду 01_CLARK_START.txt. Выполни его раздел «Начало работы» и подтверди готовность. Если текст раздела недоступен, попроси прислать этот TXT или вставить сам раздел. Дождись моего вопроса.";
+  assert.equal(await firstMessage.isVisible(), false);
+  await alternativeLink.hover();
+  assert.equal(await firstMessage.inputValue(), expectedMessage);
+  assert.match(await lead.innerText(), /сначала отправьте 01_CLARK_START\.txt отдельно/);
+  await help.getByRole("heading", {name: "Общая информация"}).hover();
+  assert.equal(await firstMessage.isVisible(), false);
+  await alternativeLink.focus();
+  await page.keyboard.press("Tab");
+  assert(await firstMessage.evaluate(field => field === document.activeElement && field.readOnly &&
+    field.selectionStart === 0 && field.selectionEnd === field.value.length));
+  await browser.grantPermissions(["clipboard-read", "clipboard-write"], {origin: base});
+  await page.keyboard.press("Control+c");
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), expectedMessage);
+  await browser.clearPermissions();
+  check("The alternative context hint opens on hover and via keyboard, and the exact first message copies", true);
   const [alternativeFile] = await Promise.all([page.waitForEvent("download"), alternativeLink.click()]);
   assert.equal(alternativeFile.suggestedFilename(), "01_CLARK_Context_alt.zip");
   assert.deepEqual(await readFile(await alternativeFile.path()), await readFile(path.join(root, "public/geometry/01_CLARK_Context_alt.zip")));
