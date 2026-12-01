@@ -27,7 +27,9 @@ export function TaskGeometryPreview(props) {
     const handle = props.taskHandle;
     return handle === previous || props.active !== false ? handle : null;
   });
-  return <Show when={task()} keyed>{handle => <PreviewContents {...props} taskHandle={handle} />}</Show>;
+  return <Show when={task()} keyed fallback={<div class="task-geometry-preview" aria-hidden="true" />}>
+    {handle => <PreviewContents {...props} taskHandle={handle} />}
+  </Show>;
 }
 
 function PreviewContents(props) {

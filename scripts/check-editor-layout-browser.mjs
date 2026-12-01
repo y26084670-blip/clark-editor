@@ -31,6 +31,24 @@ const panels = page.locator('.tasks-layout > .task-browser-panel, .tasks-layout 
 const sizes = () => panels.evaluateAll(elements => elements.map(el => el.getBoundingClientRect().width));
 const closeTo = (a, b) => Math.abs(a - b) < 2;
 const handles = page.locator('.task-panel-splitter');
+async function checkSummaryLayout(empty) {
+  const middle = page.locator('.task-summary-panel');
+  const preview = await middle.locator('.task-geometry-preview').boundingBox();
+  const summary = middle.getByRole('textbox', { name: 'Информация о выбранном задании' });
+  const box = await summary.boundingBox();
+  check('framed summary below the preview', preview && box && preview.height > 0 && box.height > 0
+    && preview.y + preview.height < box.y && await summary.evaluate(el => parseFloat(getComputedStyle(el).borderTopWidth) > 0));
+  if (empty) {
+    check('empty selection keeps an empty summary and no 3D canvas', await summary.inputValue() === ''
+      && await middle.locator('canvas').count() === 0);
+  }
+  const captions = await page.locator('.tasks-layout .task-panel-caption').evaluateAll(elements => elements.map(el => {
+    const text = document.createRange();
+    text.selectNodeContents(el);
+    return text.getBoundingClientRect().bottom;
+  }));
+  check('all three captions have the same baseline', captions.length === 3 && Math.max(...captions) - Math.min(...captions) < 1);
+}
 async function drag(index, delta) {
   const box = await handles.nth(index).boundingBox();
   await page.mouse.move(box.x + box.width / 2, box.y + 80);
@@ -41,7 +59,10 @@ async function drag(index, delta) {
 try {
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__editor-layout`);
   await page.waitForFunction(() => window.editorFixture?.ready);
+  const intro = page.getByRole('dialog', { name: 'Общая информация' });
+  if (await intro.isVisible()) await intro.getByRole('button', { name: 'Закрыть', exact: true }).click();
   await chooseProjectDisk(page);
+  await checkSummaryLayout(true);
   const names = await header.locator('.tab-label').allTextContents();
   check('renamed tabs and Settings last', JSON.stringify(names) === JSON.stringify([
     'Выбор задания', 'Общие параметры', 'Элементы', 'Области', 'Импульсы', 'Траектории',
@@ -96,6 +117,7 @@ try {
   await page.locator('#listProject').selectOption('Project');
   await page.locator('#listTask .listTask-item').filter({ hasText: /^Task$/ }).dblclick();
   await page.waitForFunction(() => editorFixture.model().general && editorFixture.model().elements);
+  await checkSummaryLayout(false);
   await page.locator('button.geometry-button').click();
   const viewer = page.locator('.geometry-viewer-window');
   await viewer.waitFor();

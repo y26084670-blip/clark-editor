@@ -88,20 +88,34 @@ try {
   assert.equal(await editor.evaluate(() => accessFixture.path()), "clark.projects/Project/Задание");
   pass("catalog selection is independent; switching catalogs preserves both loaded tasks");
 
+  // The graph constructor uses a nonmodal <dialog open> for each inline plot.
+  await viewerPage.evaluate(() => {
+    const plot = document.createElement("dialog"); plot.id = "inline-plot";
+    document.body.append(plot); plot.show();
+  });
   await editor.getByRole("button", { name: "Выбрать в Viewer", exact: true }).click();
   await waitCatalog(viewerPage, "clark.projects");
   await viewerPage.waitForFunction(() => document.querySelector('[aria-label="Список проектов"]')?.value === "Project"
     && document.querySelector('.task-list .selected, [role="option"].selected')?.textContent.includes("Задание"));
   assert.equal(await viewerPage.evaluate(() => diskFixture.path()), viewerLoadedPath);
+  await viewerPage.locator("#inline-plot").evaluate(plot => plot.remove());
   pass("Editor selects all three levels in Viewer across catalogs without reloading results");
   await viewerPage.locator("#projectCatalog").selectOption("CLARK.Tests");
   await viewerPage.getByLabel("Список проектов", { exact: true }).selectOption("Другой проект");
   await viewerPage.getByRole("option", { name: /Задание/ }).last().click();
+  await editor.getByRole("button", { name: "Общие параметры", exact: true }).click();
+  await editor.getByRole("button", { name: "О программе", exact: true }).click();
+  await viewerPage.getByRole("button", { name: "Выбрать в Editor", exact: true }).click();
+  const blocked = viewerPage.getByRole("dialog", { name: "Не удалось показать задание в Editor" });
+  await blocked.getByText(/Editor занят/).waitFor();
+  await blocked.getByRole("button").click();
+  await editor.getByRole("dialog", { name: "О программе E3D" }).getByRole("button", { name: "Закрыть", exact: true }).click();
   await viewerPage.getByRole("button", { name: "Выбрать в Editor", exact: true }).click();
   await waitCatalog(editor, "CLARK.Tests");
   await editor.waitForFunction(() => document.querySelector("#listProject")?.value === "Другой проект"
     && document.querySelector("#listTask .selected")?.textContent.includes("Задание"));
   assert.equal(await editor.evaluate(() => accessFixture.path()), "clark.projects/Project/Задание");
+  assert.ok(await editor.locator("#listTask .selected").isVisible());
   pass("Viewer selects all three levels in Editor while preserving the loaded model");
   await editor.locator("#projectCatalog").selectOption("clark.projects");
   await editor.locator("#listProject").selectOption("Project");
