@@ -55,6 +55,13 @@ export function SidePanel(props) {
           </button>
         </div>
 
+        <section class="side-panel-section">
+          <button type="button" class="side-panel-option"
+            disabled={!props.open || (props.recordingPhase !== "idle" && props.recordingPhase !== "recording")}
+            title="Записать работу с Editor, включая переходы между его вкладками и открытие панелей. Esc завершает запись и открывает предпросмотр WebM."
+            onClick={props.onRecordActions}>{props.recordingPhase === "recording" ? "Завершить запись" : "Записать действия"}</button>
+        </section>
+
         {props.taskActions && <section class="side-panel-section">
           <details class="side-panel-submenu">
             <summary class="side-panel-section-title" title="Выберите способ подготовки исходных данных по рисунку, внешней сетке, профилю FEMM, телам STEP или плоскому контуру." tabIndex={props.open ? 0 : -1}>Подготовка геометрии</summary>

@@ -1,5 +1,6 @@
 import { defineConfig } from "vite";
 import solid from "vite-plugin-solid";
+import { libavAssets } from "@clark/action-recording/vite";
 import { examplesAssetsPlugin } from "./scripts/serve-examples-assets.mjs";
 import { readFileSync } from "node:fs";
 
@@ -11,7 +12,7 @@ function publishedUpdates() {
 }
 
 export default defineConfig({
-  plugins: [solid(), examplesAssetsPlugin(), {
+  plugins: [solid(), libavAssets(), examplesAssetsPlugin(), {
     name: "clark-updates",
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
