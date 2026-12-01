@@ -15,6 +15,20 @@ select .task-last-opened-marker-fallback { display: inline; }
   .task-project-select > button { all: unset; display: block; flex: 1; min-width: 0; overflow: hidden; text-align: left; }
   .task-project-select > .task-project-value { display: flex; align-items: center; }
   .task-project-select::picker(select) { font: inherit; color: #f3f3f3; background: #44474b; border: 1px solid #697c8b; max-height: min(360px, 70vh); overflow: auto; }
+  .task-browser-panel { anchor-name: --task-catalog-panel; }
+  #projectCatalog { anchor-name: --task-catalog-field; }
+  #projectCatalog::picker(select) {
+    position-anchor: --task-catalog-field;
+    height: max-content;
+    max-height: calc(0.9 * anchor-size(--task-catalog-panel height, 100dvh));
+    position-try-order: normal;
+    position-try-fallbacks: flip-block, --task-catalog-at-panel-bottom;
+  }
+  /* Keep the list inside the panel when it cannot fit below or above its field. */
+  @position-try --task-catalog-at-panel-bottom {
+    position-area: none;
+    inset: auto auto anchor(--task-catalog-panel bottom) anchor(--task-catalog-field left);
+  }
   .task-project-select option { padding: 4px 6px; white-space: nowrap; }
   .task-project-select option::checkmark { display: none; }
   .task-project-select .task-last-opened-marker svg { display: block; }
