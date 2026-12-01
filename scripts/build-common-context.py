@@ -1,4 +1,4 @@
-"""Build or verify the shared ZIP downloaded from the Editor geometry panels and Quick Start."""
+"""Build or verify both shared CLARK context ZIPs distributed by the Editor."""
 import argparse
 import hashlib
 import io
@@ -11,21 +11,42 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TARGET = Path("public/geometry/01_CLARK_Context.zip")
-BASE = "edf3dd44a61afe1517490a28f8b04a31d6ab7140"
-GUIDE_COMMIT = "3af08eb4c77d627c1d2a2092950f4380356f5740"
-BASE_SHA256 = "843efd10ac119ef8872ff3c4fb7cfc2415e9a7982be21fe622abc0a5dd2696f6"
-VERSION = "1.3"
-DATE = "2026-11-30"
-STAMP = "Обновлено: 2026-11-30 13:32 UTC+3."
+MAIN = Path("public/geometry/01_CLARK_Context.zip")
+FLAT = Path("public/geometry/01_CLARK_Context_alt.zip")
+# Both 1.3 distributions, including the text/PDF conversion and its page references.
+BASE = "84b1f3c125af6b831967fdb75a1fada41850063b"
+MAIN_SHA256 = "b9236ab4b88b529204a2f31d2c8a787ed73da354b10446ef3dd0f0ec31e169ae"
+FLAT_SHA256 = "3d232e8df5de0ff4fc7e192d470051a9d985b820de565504b7a54ba19195d514"
+VERSION = "1.3.1"
+DATE = "2026-12-01"
+STAMP = "Обновлено: 2026-12-01 13:15 UTC+3."
 
-
-def pinned(path, commit=BASE):
-    return subprocess.check_output(["git", "show", f"{commit}:{path}"], cwd=ROOT)
+FACT_RULE = (
+    "Когда вопрос касается поведения CLARK, сверь значение параметра или команды со справкой соответствующей версии. "
+    "Для этого определения укажи файл и раздел. Дальнейшие выводы делай из определения и условий задачи. "
+    "Если вывод требует дополнительного физического предположения, назови его. "
+    "Если определение найти не удалось, укажи, какое свойство осталось непроверенным."
+)
+SYMMETRY_TERMS = "Локальная азимутальная симметрия, образы ШГ, ось поворота, ls/yl, as/ya, kya"
+SYMMETRY_LOOKUP = (
+    "Если в вопросе встречается «локальная азимутальная симметрия» или речь идёт об образах ШГ, "
+    "оси поворота, параметрах ls/yl, as/ya или kya, открой"
+)
+SYMMETRY_ROWS = "Сопоставь строки «Локальная геометрическая» и «Азимутальная». Проверь ось поворота и связь источников образов."
+THEORY = "reference/user-guide/theory.html#model-symmetries"
+FLAT_START = "01_CLARK_START.txt"
 
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def read_release(path, checksum):
+    data = subprocess.check_output(["git", "show", f"{BASE}:{path.as_posix()}"], cwd=ROOT)
+    if sha(data) != checksum:
+        raise ValueError(f"Unexpected checksum for {path} at {BASE}")
+    with ZipFile(io.BytesIO(data)) as archive:
+        return {name: archive.read(name) for name in archive.namelist()}
 
 
 def refresh_contract(entries):
@@ -47,52 +68,60 @@ def refresh_contract(entries):
 def edit(entries, name, old, new):
     text = entries[name].decode()
     if text.count(old) != 1:
-        raise ValueError(f"Unexpected source text in {name}")
+        raise ValueError(f"Expected exactly one occurrence of {old[:80]!r} in {name}")
     entries[name] = text.replace(old, new).encode()
 
 
-def build():
-    seed = pinned(TARGET.as_posix())
-    if sha(seed) != BASE_SHA256:
-        raise ValueError("The pinned common context does not match its checksum.")
-    with ZipFile(io.BytesIO(seed)) as archive:
-        entries = {name: archive.read(name) for name in archive.namelist()}
+def main_entries(seed):
+    entries = seed.copy()
     meta = json.loads(entries.pop("PACKAGE.json"))
-    runtime_version = json.loads(pinned("package.json"))["version"]
-    gui_version = json.loads(pinned("package.json", GUIDE_COMMIT))["version"]
-    for name in entries:
-        if name.startswith("runtime/editor/"):
-            entries[name] = pinned(name.removeprefix("runtime/editor/"))
-        elif name.startswith(("reference/user-guide/", "reference/AI_")):
-            entries[name] = pinned("docs/" + name.removeprefix("reference/"), GUIDE_COMMIT)
     refresh_contract(entries)
-    entries["AI_GEOMETRY_IMPORT.md"] = pinned("scripts/solver-context/text/AI_GEOMETRY_IMPORT.md", GUIDE_COMMIT)
-    edit(entries, "START.txt", "Назови редакцию исходного контекста и кратко подтверди, какие материалы тебе удалось открыть.",
-         "Назови версию общего контекста из PACKAGE.json и кратко подтверди, какие материалы удалось открыть. "
-         "Для вопросов об импорте прочитай AI_GEOMETRY_IMPORT.md.")
-    edit(entries, "README.md", "# Общий контекст CLARK", f"# Общий контекст CLARK {VERSION}\n\n{STAMP}")
-    edit(entries, "README.md", "В основе комплекта лежит публичная редакция контекста 1.2 от 20.11.2026.",
-         "Для выбора способа подготовки геометрии и воспроизведения примеров ТВВ-320 "
-         "прочитайте [Импорт геометрии в Editor](AI_GEOMETRY_IMPORT.md).")
-    edit(entries, "AI_SOLVER_CONTEXT.md", "Публичная редакция 1.2. Снимок Editor 4.120.0,",
-         f"{STAMP}\n\nОбщий контекст {VERSION}. Справка интерфейса Editor {gui_version}, "
-         f"проверочные модули Editor {runtime_version},")
-    edit(entries, "AI_SOLVER_CONTEXT.md",
-         "| Перенести геометрию из FEMM, сеточного формата или STEP | Файл пользователя, AI_FEM_IMPORT.md и REQUEST.md из выбранного пакета импорта |",
-         "| Выбрать команду для FEMM, DXF, STEP или Gmsh | [Область применения, допуски и проверенные примеры](AI_GEOMETRY_IMPORT.md) |\n"
-         "| Подготовить задание во внешнем ИИ | Файл пользователя, AI_FEM_IMPORT.md и REQUEST.md из пакета запроса |")
-    edit(entries, "AI_SOLVER_CONTEXT.md", "Пакет 03 содержит исходные FEMM, процедурный генератор и проверочное поле.",
-         "Пакет 03_CLARK_Mesh_Request содержит сетку Gmsh и условие запроса. "
-         "Отдельный 03_CLARK_FEMM_2D содержит исходные FEMM и контрольные расчёты.")
-    edit(entries, "AI_FEM_IMPORT.md", "# От FEM-геометрии к крупным блокам CLARK",
-         f"# От FEM-геометрии к крупным блокам CLARK\n\n{STAMP}\n\n"
-         "Для построения в редакторе сначала проверьте формат и постановку по "
-         "[таблице маршрутов](AI_GEOMETRY_IMPORT.md). Далее приведён порядок работы с внешним ИИ.")
-    meta.update(version=VERSION, release_date=DATE, editor_version=runtime_version,
-                editor_commit=BASE, editor_guide_version=gui_version, base_package_sha256=BASE_SHA256,
-                build_recipe="scripts/build-common-context.py",
+    edit(entries, "START.txt", "В ответе о программе указывай файл и раздел, на которые опираешься.", FACT_RULE)
+    edit(entries, "START.txt", "Если приложен только этот архив,",
+         f"{SYMMETRY_LOOKUP} раздел «Виды симметрий» ({THEORY}). {SYMMETRY_ROWS}\n\n"
+         "Если приложен только этот архив,")
+    edit(entries, "AI_SOLVER_CONTEXT.md", "Общий контекст 1.3.", f"Общий контекст {VERSION}.")
+    edit(entries, "AI_SOLVER_CONTEXT.md", "| Подготовить геометрию по эскизу |",
+         f"| {SYMMETRY_TERMS} | [Виды симметрий]({THEORY}). {SYMMETRY_ROWS} |\n"
+         "| Подготовить геометрию по эскизу |")
+    edit(entries, "README.md", "# Общий контекст CLARK 1.3\n", f"# Общий контекст CLARK {VERSION}\n")
+    edit(entries, "README.md", "Выполни START.txt из архива 01",
+         "Открой START.txt в приложенном архиве CLARK и выполни его инструкцию.")
+    for name in ("AI_SOLVER_CONTEXT.md", "README.md"):
+        edit(entries, name, "Обновлено: 2026-11-30 13:32 UTC+3.", STAMP)
+    meta.update(version=VERSION, release_date=DATE, base_package_sha256=MAIN_SHA256,
                 files=[{"path": name, "sha256": sha(data)} for name, data in sorted(entries.items())])
     entries["PACKAGE.json"] = (json.dumps(meta, ensure_ascii=False, indent=2) + "\n").encode()
+    return entries
+
+
+def flat_entries(seed, main, main_checksum):
+    entries = read_release(FLAT, FLAT_SHA256)
+    for name in entries:
+        if name.endswith(".txt"):
+            edit(entries, name, "Общий контекст CLARK 1.3  |  2026-11-30",
+                 f"Общий контекст CLARK {VERSION}  |  {DATE}")
+    edit(entries, FLAT_START, "В комплекте отдельных файлов CLARK 1.3 сокращения",
+         f"В комплекте отдельных файлов CLARK {VERSION} сокращения")
+    edit(entries, FLAT_START, "Контекст CLARK 1.3 готов", f"Контекст CLARK {VERSION} готов")
+    edit(entries, FLAT_START, "В ответе указывай файл и раздел, на которые опираешься.", FACT_RULE)
+    edit(entries, FLAT_START, "## Первое сообщение для чата",
+         f"{SYMMETRY_LOOKUP} 04_CLARK_Theory.txt, раздел «Виды симметрий» "
+         f"[#model-symmetries]. {SYMMETRY_ROWS}\n\n## Первое сообщение для чата")
+    edit(entries, FLAT_START, "слабая форма JWeak1, интегральная запись",
+         "виды симметрий и связь источников образов, слабая форма JWeak1, интегральная запись")
+    edit(entries, FLAT_START, "Общий контекст 1.3 от 30.11.2026.", f"Общий контекст {VERSION} от 01.12.2026.")
+    edit(entries, FLAT_START, "09_CLARK_Illustrations.pdf — иллюстрации к справке",
+         "09_CLARK_Illustrations.pdf — иллюстрации к справке из выпуска 1.3")
+    edit(entries, FLAT_START, MAIN_SHA256, main_checksum)
+    # The flat index quotes these four original files verbatim, including the main manifest.
+    for name in ("AI_SOLVER_CONTEXT.md", "START.txt", "README.md", "PACKAGE.json"):
+        marker = f"<<<CLARK FILE {name}>>>\n"
+        edit(entries, FLAT_START, marker + seed[name].decode(), marker + main[name].decode())
+    return entries
+
+
+def pack(entries):
     output = io.BytesIO()
     with ZipFile(output, "w") as archive:
         for name, data in sorted(entries.items()):
@@ -105,20 +134,24 @@ def build():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="rebuild and compare without updating the ZIP")
+    parser.add_argument("--check", action="store_true", help="rebuild and compare both ZIPs without writing")
     args = parser.parse_args()
-    data = build()
-    target = ROOT / TARGET
-    if args.check:
-        if target.read_bytes() != data:
-            raise SystemExit(f"Archive differs: {TARGET}")
-    else:
-        with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as temp:
-            temp.write(data)
-        prepared = Path(temp.name)
-        prepared.chmod(0o644)
-        prepared.replace(target)
-    print(f"{TARGET}  v{VERSION}  {len(data)} bytes  SHA-256 {sha(data)}")
+    seed = read_release(MAIN, MAIN_SHA256)
+    entries = main_entries(seed)
+    primary = pack(entries)
+    flat = pack(flat_entries(seed, entries, sha(primary)))
+    for path, data in ((MAIN, primary), (FLAT, flat)):
+        target = ROOT / path
+        if args.check:
+            if target.read_bytes() != data:
+                raise SystemExit(f"Archive differs: {path}")
+        else:
+            with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as temp:
+                temp.write(data)
+            prepared = Path(temp.name)
+            prepared.chmod(0o644)
+            prepared.replace(target)
+        print(f"{path}  v{VERSION}  {len(data)} bytes  SHA-256 {sha(data)}")
 
 
 if __name__ == "__main__":
