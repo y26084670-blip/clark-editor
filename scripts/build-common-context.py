@@ -17,9 +17,9 @@ FLAT = Path("public/geometry/01_CLARK_Context_alt.zip")
 BASE = "84b1f3c125af6b831967fdb75a1fada41850063b"
 MAIN_SHA256 = "b9236ab4b88b529204a2f31d2c8a787ed73da354b10446ef3dd0f0ec31e169ae"
 FLAT_SHA256 = "3d232e8df5de0ff4fc7e192d470051a9d985b820de565504b7a54ba19195d514"
-VERSION = "1.3.1"
+VERSION = "1.3.2"
 DATE = "2026-12-01"
-STAMP = "Обновлено: 2026-12-01 13:15 UTC+3."
+STAMP = "Обновлено: 2026-12-01 22:50 UTC+3."
 
 FACT_RULE = (
     "Когда вопрос касается поведения CLARK, сверь значение параметра или команды со справкой соответствующей версии. "
@@ -72,10 +72,43 @@ def edit(entries, name, old, new):
     entries[name] = text.replace(old, new).encode()
 
 
-def main_entries(seed):
+def section_text(text, start, end):
+    if text.count(start) != 1:
+        raise ValueError(f"Expected one section starting with {start!r}")
+    tail = text.split(start, 1)[1]
+    result, sep, _ = tail.partition(end)
+    if not sep:
+        raise ValueError(f"Missing section terminator {end!r}")
+    return result
+
+
+def import_help_revisions():
+    # Keep the versioned guide and its flat text / PDF illustration references.
+    # These fragments are plain text or Markdown in both representations.
+    guide = (ROOT / "docs/user-guide/user.html").read_text(encoding="utf-8")
+    ui = (ROOT / "docs/AI_UI_CONTRACTS.md").read_text(encoding="utf-8")
+    html = "reference/user-guide/user.html"
+    flat = "03_CLARK_Editor_Viewer.txt"
+    return [
+        (html, flat, "подготовить запрос к ИИ по эскизу или сетке, импортировать FEMM и STEP.",
+         section_text(guide, '<li><a href="#task-sketch">Подготовка геометрии</a> — ', '</li>')),
+        (html, flat, "Итог — 8972 магнитных ЭО и 378 токовых.",
+         section_text(guide, "<code>[1, 3, 7]</code> и сохраните модель. ", " Штатный профильный импорт")),
+        (html, flat, "Скачайте общий ИИ-контекст 1.3", f"Скачайте общий ИИ-контекст {VERSION}"),
+        (html, flat, "скачайте общий контекст v1.3", f"скачайте общий контекст v{VERSION}"),
+        ("reference/AI_UI_CONTRACTS.md", "05_CLARK_Interface.txt",
+         "На вкладке «Выбор задания» раздел «Подготовка геометрии» предлагает запрос по эскизу, запрос по сетке и прямой импорт.",
+         section_text(ui, "## Подготовка геометрии — 4.127.6\n\n", " Для подготовки и скачивания ZIP")),
+    ]
+
+
+def main_entries(seed, revisions):
     entries = seed.copy()
     meta = json.loads(entries.pop("PACKAGE.json"))
     refresh_contract(entries)
+    entries["AI_GEOMETRY_IMPORT.md"] = (ROOT / "scripts/solver-context/text/AI_GEOMETRY_IMPORT.md").read_bytes()
+    for name, _, old, new in revisions:
+        edit(entries, name, old, new)
     edit(entries, "START.txt", "В ответе о программе указывай файл и раздел, на которые опираешься.", FACT_RULE)
     edit(entries, "START.txt", "Если приложен только этот архив,",
          f"{SYMMETRY_LOOKUP} раздел «Виды симметрий» ({THEORY}). {SYMMETRY_ROWS}\n\n"
@@ -90,12 +123,13 @@ def main_entries(seed):
     for name in ("AI_SOLVER_CONTEXT.md", "README.md"):
         edit(entries, name, "Обновлено: 2026-11-30 13:32 UTC+3.", STAMP)
     meta.update(version=VERSION, release_date=DATE, base_package_sha256=MAIN_SHA256,
+                planar_import_verification_editor_version="4.129.1",
                 files=[{"path": name, "sha256": sha(data)} for name, data in sorted(entries.items())])
     entries["PACKAGE.json"] = (json.dumps(meta, ensure_ascii=False, indent=2) + "\n").encode()
     return entries
 
 
-def flat_entries(seed, main, main_checksum):
+def flat_entries(seed, main, main_checksum, revisions):
     entries = read_release(FLAT, FLAT_SHA256)
     for name in entries:
         if name.endswith(".txt"):
@@ -114,6 +148,10 @@ def flat_entries(seed, main, main_checksum):
     edit(entries, FLAT_START, "09_CLARK_Illustrations.pdf — иллюстрации к справке",
          "09_CLARK_Illustrations.pdf — иллюстрации к справке из выпуска 1.3")
     edit(entries, FLAT_START, MAIN_SHA256, main_checksum)
+    for _, name, old, new in revisions:
+        edit(entries, name, old, new)
+    geometry_file = "AI_GEOMETRY_IMPORT.md"
+    edit(entries, "02_CLARK_Geometry.txt", seed[geometry_file].decode(), main[geometry_file].decode())
     # The flat index quotes these four original files verbatim, including the main manifest.
     for name in ("AI_SOLVER_CONTEXT.md", "START.txt", "README.md", "PACKAGE.json"):
         marker = f"<<<CLARK FILE {name}>>>\n"
@@ -137,9 +175,10 @@ def main():
     parser.add_argument("--check", action="store_true", help="rebuild and compare both ZIPs without writing")
     args = parser.parse_args()
     seed = read_release(MAIN, MAIN_SHA256)
-    entries = main_entries(seed)
+    revisions = import_help_revisions()
+    entries = main_entries(seed, revisions)
     primary = pack(entries)
-    flat = pack(flat_entries(seed, entries, sha(primary)))
+    flat = pack(flat_entries(seed, entries, sha(primary), revisions))
     for path, data in ((MAIN, primary), (FLAT, flat)):
         target = ROOT / path
         if args.check:
