@@ -364,7 +364,8 @@ export function Tasks(props) {
   onCleanup(() => selectionChannel.dispose());
 
   async function receiveTaskSelection(request) {
-    if (navigationBlocked() || pendingTaskLoad() || document.querySelector("dialog[open]")) {
+    const modalOpen = () => document.querySelector("dialog:modal") !== null;
+    if (navigationBlocked() || pendingTaskLoad() || modalOpen()) {
       throw new Error("Editor занят. Завершите текущую операцию и повторите переход.");
     }
     const root = rootHandle();
@@ -376,13 +377,13 @@ export function Tasks(props) {
       const selected = await readTaskSelection(root, request, {
         cloudCatalogs: request.cloudCatalog ? await cloud.getCatalogs() : [],
         catalogs: catalogs(), diskHandle: diskHandle(),
-        isCurrent: () => !disposed && root === rootHandle() && revision === selectionRevision && !props.editorBusy,
+        isCurrent: () => !disposed && root === rootHandle() && revision === selectionRevision && !props.editorBusy && !modalOpen(),
       });
       const switched = selected.root !== root;
       const marker = switched
         ? (selected.root.cloud ? null : await readWorkspaceBinding(selected.root).catch(() => null))
         : workspaceBinding();
-      if (disposed || root !== rootHandle() || revision !== selectionRevision || props.editorBusy) {
+      if (disposed || root !== rootHandle() || revision !== selectionRevision || props.editorBusy || modalOpen()) {
         throw new Error("Выбор задания отменён: состояние страницы изменилось.");
       }
       batch(() => {

@@ -39,6 +39,10 @@ body,
   overflow: hidden;
 }
 .editor-recording-slot:not(:empty) { display: flex; justify-content: flex-end; flex: none; padding: 2px 8px; background: #e1e7ed; }
+/* Keep the dialog's dismiss buttons clickable through the recording canvas. */
+dialog:modal:has(.action-ink-active) :is(.about-close-button, .whats-new-heading > button, .task-access-actions > button) {
+  position: relative; z-index: 2147483646;
+}
 
 .tabs-viewport.horizontal-drag-ready,
 .tabs-viewport.horizontal-drag-ready * {

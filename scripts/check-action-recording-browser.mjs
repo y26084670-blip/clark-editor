@@ -58,8 +58,9 @@ try {
   const live = page.getByRole("group", { name: "Запись действий", exact: true });
   async function checkBar() {
     await live.waitFor();
-    const sizes = await live.locator(":scope > :is(button, label)").evaluateAll(items => items.map(e => e.getBoundingClientRect().width));
-    assert.ok(sizes.length === 5 && Math.min(...sizes) > 0 && Math.max(...sizes) - Math.min(...sizes) < 1, JSON.stringify(sizes));
+    const sizes = await live.getByRole("button").evaluateAll(items => items.map(e => e.getBoundingClientRect().width));
+    assert.ok(sizes.length === 4 && Math.min(...sizes) > 0 && Math.max(...sizes) - Math.min(...sizes) < 1, JSON.stringify(sizes));
+    assert.equal(await live.getByRole("checkbox").count(), 0);
   }
   await checkBar();
   for (const id of ["general", "elements"]) {
@@ -79,6 +80,19 @@ try {
     await page.mouse.down(); await page.mouse.move(box.x + b[0]*box.width, box.y + b[1]*box.height, { steps: 6 }); await page.mouse.up();
   }
   await stroke(about.getByLabel("Рисование поверх Editor"), [.38,.32], [.47,.40]);
+  await about.getByRole("button", { name: "Управление", exact: true }).click();
+  await about.getByRole("button", { name: "Маркер", exact: true }).click();
+  await about.getByRole("button", { name: "Закрыть", exact: true }).click();
+  await about.waitFor({ state: "hidden" });
+  await button("Управление").click();
+  await page.getByRole("button", { name: /^Что нового/ }).click();
+  const news = page.getByRole("dialog", { name: "Что нового в Clark" });
+  await news.getByRole("button", { name: "Ластик", exact: true }).click();
+  await news.getByRole("button", { name: "Закрыть уведомления" }).click();
+  await news.waitFor({ state: "hidden" });
+  assert.equal(await page.evaluate(() => window.testTrack.readyState), "live");
+  await button("Управление").click();
+  await button("О программе").click();
   await page.waitForTimeout(500); await page.keyboard.press("Escape");
   const review = page.getByRole("dialog", { name: "Сохранить запись действий" });
   await review.waitFor(); assert.ok(await about.isVisible());
@@ -117,5 +131,5 @@ try {
   assert.deepEqual(saved.size, dimensions);
   assert.ok(dimensions.every((n,i) => Math.abs(n-source[i]/2)<=3) && saved.duration > .4);
   assert.deepEqual(errors, []);
-  console.log(`OK · ${native ? "browser tab" : "test pattern"} · ${saved.name} · ${source.join("×")} → ${dimensions.join("×")} · five equal controls on tabs and dialog`);
+  console.log(`OK · ${native ? "browser tab" : "test pattern"} · ${saved.name} · ${source.join("×")} → ${dimensions.join("×")} · four equal controls and uninterrupted dialogs`);
 } finally { await browser?.close(); await server.close(); }

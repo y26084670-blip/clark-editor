@@ -10,7 +10,7 @@
   background: #202c38;
   border: 1px solid #637589;
   border-radius: 10px;
-  transform: translateY(calc((var(--task-access-action-height) - var(--access-title-line)) / 2));
+  inset-block-start: calc(var(--task-access-action-height) - var(--access-title-line));
 }
 .task-access-dialog::backdrop { background: rgb(0 0 0 / 55%); }
 .task-access-dialog h2 { margin: 0 0 calc(10px + var(--access-title-line)); font-size: 20px; line-height: var(--access-title-line); }
