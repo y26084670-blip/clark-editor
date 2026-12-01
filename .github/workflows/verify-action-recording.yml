@@ -1,0 +1,35 @@
+name: Verify Editor action recording
+on:
+  pull_request:
+    paths:
+      - 'vendor/clark-action-recording-*.tgz'
+      - 'src/App.jsx'
+      - 'src/App.css'
+      - 'src/TaskInfoBar.jsx'
+      - 'src/components/SidePanel.jsx'
+      - 'src/tabs/Tasks.jsx'
+      - 'src/workers/actionRecordingWebm.worker.js'
+      - 'vite.config.js'
+      - 'scripts/check-action-recording-browser.mjs'
+      - '.github/workflows/verify-action-recording.yml'
+permissions:
+  contents: read
+jobs:
+  recording:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build:pages
+      - run: npm install --no-save --package-lock=false playwright
+      - name: Record actual Editor navigation and inspect the saved file
+        env:
+          CHROMIUM_EXECUTABLE: /usr/bin/google-chrome
+        run: |
+          node scripts/check-action-recording-browser.mjs
+          node scripts/check-action-recording-browser.mjs --native

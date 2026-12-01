@@ -38,6 +38,7 @@ body,
   min-height: 0;
   overflow: hidden;
 }
+.editor-recording-slot:not(:empty) { display: flex; justify-content: flex-end; flex: none; padding: 2px 8px; background: #e1e7ed; }
 
 .tabs-viewport.horizontal-drag-ready,
 .tabs-viewport.horizontal-drag-ready * {

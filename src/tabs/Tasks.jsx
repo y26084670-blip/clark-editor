@@ -156,6 +156,7 @@ export function Tasks(props) {
   const galleryDisabled = () => browsingBlocked() || taskLaunchOpen();
   const operationsBlocked = () => navigationBlocked() || taskLaunchOpen();
   createEffect(() => props.onTaskActionsChange?.({
+    catalogRoot: rootHandle(),
     sketchEnabled: !operationsBlocked() && !omClientState().open,
     createProjectEnabled: !rootHandle()?.cloud && Boolean(rootHandle()) && !operationsBlocked() && !omClientState().open,
     projectEnabled: !rootHandle()?.cloud && Boolean(selectedProject()) && !operationsBlocked() && !omClientState().open,

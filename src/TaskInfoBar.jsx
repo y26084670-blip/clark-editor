@@ -170,6 +170,7 @@ export function TaskInfoBar(props) {
       <div class="task-info-leading">
         <button
           class="menu-button"
+          ref={props.menuButtonRef}
           onClick={props.onMenuToggle}
           title="Дополнительные функции"
           aria-label="Открыть дополнительные функции"

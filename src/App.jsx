@@ -7,6 +7,8 @@ import { tabRegistry } from "./services/tabRegistry";
 import { materialTabRegistry } from "./services/materialTabRegistry";
 import { TaskInfoBar } from "./TaskInfoBar";
 import { SidePanel } from "./components/SidePanel";
+import { ActionRecording } from "@clark/action-recording";
+import { createMovieWebmEncoder } from "@clark/action-recording/encoder";
 import { MaterialSelectionDialog } from "./components/materials/MaterialSelectionDialog.jsx";
 import { GeometryViewerWindow } from "./components/geometry/GeometryViewerWindow.jsx";
 import { MedAutofillDialog } from "./components/elements/MedAutofillDialog.jsx";
@@ -52,6 +54,11 @@ import "./App.css";
 export default function App() {
   const [activeTab, setActiveTab] = createSignal(TABS.TASKS.id);
   const [taskActions, setTaskActions] = createSignal(null);
+  const [recordingPhase, setRecordingPhase] = createSignal("idle");
+  let actionRecording, recordingToolbar, menuButton;
+  const createRecordingEncoder = () => createMovieWebmEncoder({
+    workerFactory: () => new Worker(new URL("./workers/actionRecordingWebm.worker.js", import.meta.url), { type: "module" }),
+  });
   const [generalInformationOpen, setGeneralInformationOpen] = createSignal(true);
   const readOnly = () => Boolean(selectionService.loadedTaskHandle()?.cloud);
   const editorControllers = new Map();
@@ -841,6 +848,7 @@ export default function App() {
     <div class="app-container">
       <TaskInfoBar
         barRef={element => { taskInfoBar = element; }}
+        menuButtonRef={element => { menuButton = element; }}
         onGeneralInformationOpenChange={setGeneralInformationOpen}
         path={selectionService.loadedTaskPath()}
         browseTaskHandle={activeTab() === TABS.TASKS.id ? null : selectionService.loadedTaskHandle()}
@@ -867,7 +875,12 @@ export default function App() {
           setGeometryViewerOpen((open) => !open);
         }}
       />
+      <div class="action-toolbar-slot editor-recording-slot" ref={recordingToolbar} />
+      <ActionRecording application="Editor" createEncoder={createRecordingEncoder}
+        toolbarSlot={() => recordingToolbar} catalogRoot={taskActions()?.catalogRoot}
+        bind={value => { actionRecording = value; }} onPhase={setRecordingPhase} />
       <SidePanel
+        recordingPhase={recordingPhase()} onRecordActions={() => { setSidePanelOpen(false); actionRecording?.start(menuButton); }}
         readOnly={readOnly()}
         clipboardTableActions={clipboardTableActions()}
         clipboardTableEnabled={!readOnly() && Boolean(selectionService.loadedTaskHandle()) && !clipboardBusy()}
