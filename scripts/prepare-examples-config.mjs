@@ -50,6 +50,7 @@ export async function prepareExamplesAssets({
     const source = path.resolve(sourceRoot);
     const output = path.resolve(outputRoot);
     const destination = path.join(output, baseUrl);
+    const isCloudCatalog = manifestName === "cloud-examples.json";
     const sourceLocation = await resolveLocation(source);
     const destinationLocation = await resolveLocation(destination);
     const inPlace = sourceLocation === destinationLocation;
@@ -85,6 +86,8 @@ export async function prepareExamplesAssets({
         const children = await readdir(directory, { withFileTypes: true });
         children.sort((left, right) => compareText(left.name, right.name));
         for (const child of children) {
+            // Блокировку создаёт локальный расчёт цепи.
+            if (isCloudCatalog && child.isFile() && child.name === ".clark-circuit.lock") continue;
             const relativePath = relativeDirectory ? `${relativeDirectory}/${child.name}` : child.name;
             validateName(child.name, relativePath);
             const key = relativePath.normalize("NFC").toUpperCase();
@@ -164,7 +167,7 @@ export async function prepareExamplesAssets({
     await writeFile(path.join(output, "examples-config.json"), configText, "utf8");
     const manifestPath = path.join(output, manifestName);
     const manifest = { version: 1, baseUrl, entries };
-    if (manifestName === "cloud-examples.json") {
+    if (isCloudCatalog) {
         manifest.catalogs = entries.filter(entry => entry.type === "directory" && !entry.path.includes("/"))
             .map(({ path: directory }) => ({ directory, name: directory + "_cloud" }));
     }
