@@ -1,0 +1,87 @@
+{
+    "fieldRunId":  "run-20261116-211053-ab62697c",
+    "residual":  {
+                     "label":  "Норма невязок уравнений цепи",
+                     "column":  "residual_norm",
+                     "variable":  "residualNorm",
+                     "unit":  "V"
+                 },
+    "dataFile":  "currents.tsv",
+    "version":  "2.0.12",
+    "role":  "coupled",
+    "grid":  {
+                 "dt":  0.00050000002374872565,
+                 "steps":  20
+             },
+    "model":  "circuit",
+    "schema":  "clark-result-channels/1",
+    "channels":  [
+                     {
+                         "label":  "Ток ветви 1",
+                         "column":  "I1_A",
+                         "variable":  "current[1]",
+                         "unit":  "A"
+                     },
+                     {
+                         "label":  "Ток ветви 2",
+                         "column":  "I2_A",
+                         "variable":  "current[2]",
+                         "unit":  "A"
+                     },
+                     {
+                         "label":  "Ток ветви 3",
+                         "column":  "I3_A",
+                         "variable":  "current[3]",
+                         "unit":  "A"
+                     },
+                     {
+                         "label":  "Напряжение нейтрали",
+                         "column":  "neutral_V",
+                         "variable":  "neutral",
+                         "unit":  "V"
+                     },
+                     {
+                         "label":  "Потокосцепление ветви 1",
+                         "column":  "Psi1_Wb",
+                         "variable":  "fieldPort.flux[1]",
+                         "unit":  "Wb"
+                     },
+                     {
+                         "label":  "Потокосцепление ветви 2",
+                         "column":  "Psi2_Wb",
+                         "variable":  "fieldPort.flux[2]",
+                         "unit":  "Wb"
+                     },
+                     {
+                         "label":  "Потокосцепление ветви 3",
+                         "column":  "Psi3_Wb",
+                         "variable":  "fieldPort.flux[3]",
+                         "unit":  "Wb"
+                     },
+                     {
+                         "label":  "Полевое сопротивление ветви 1",
+                         "column":  "Rfield1_Ohm",
+                         "variable":  "fieldPort.resistance[1]",
+                         "unit":  "Ohm"
+                     },
+                     {
+                         "label":  "Полевое сопротивление ветви 2",
+                         "column":  "Rfield2_Ohm",
+                         "variable":  "fieldPort.resistance[2]",
+                         "unit":  "Ohm"
+                     },
+                     {
+                         "label":  "Полевое сопротивление ветви 3",
+                         "column":  "Rfield3_Ohm",
+                         "variable":  "fieldPort.resistance[3]",
+                         "unit":  "Ohm"
+                     },
+                     {
+                         "label":  "Норма невязок уравнений цепи",
+                         "column":  "residual_norm",
+                         "variable":  "residualNorm",
+                         "unit":  "V"
+                     }
+                 ],
+    "complete":  true
+}

@@ -1,0 +1,11 @@
+dt=0.00050000002374872565
+emfFile=emf.txt
+nPhase=3
+nParallel=1
+L[1]=0
+L[2]=0
+L[3]=0
+R[1]=0
+R[2]=0
+R[3]=0
+currentIncrement=100

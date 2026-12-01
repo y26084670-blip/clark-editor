@@ -1,0 +1,33 @@
+{
+    "schema":  1,
+    "complete":  true,
+    "task":  "D:\\clark.task.examples\\Open Modelica\\test_circuit_without_neutral_1",
+    "started_utc":  "2026-10-18T19:33:59.6802102Z",
+    "model":  "circuit",
+    "version":  "2.0.4",
+    "model_sha256":  "a71243bad2ec47364c5dd5862d0774f639a4149dd89bd29138c1d40b5cb63ae1",
+    "variant":  "floating",
+    "activeSizes":  {
+                        "branches":  3,
+                        "emf":  3
+                    },
+    "inputs":  {
+                   "om-client.json":  "f93ad1bcd3d893f97730a099e8fecfca0d9fde008be1bd54f4661a1a10f941d5",
+                   "circuit-config.json":  "247e62dc9532bda4b9f6008f2aec010214112494722cba4c606b3b29000ae39c",
+                   "server-config.json":  "cde109fc418b971d69ffa5b5d37965cd832a90fe01cdf83a621d5290630ade3f",
+                   "general.txt":  "f22974d1dce5bae6c03abfda4b41f1ac7a674ae214cffa550a2288048ab560dc",
+                   "amplitudes.txt":  "ce90e13ecd455a08ad5a37eedb53de8415d625fd589206820855b811a326770e"
+               },
+    "grid":  {
+                 "d9":  -1,
+                 "dt":  0.00050000002374872565,
+                 "steps":  20,
+                 "d7":  -1
+             },
+    "transport":  "files",
+    "client_exit":  0,
+    "server_exit":  0,
+    "mpi_ranks":  12,
+    "error":  null,
+    "finished_utc":  "2026-10-18T19:46:41.8745725Z"
+}

@@ -1,0 +1,33 @@
+{
+    "schema":  1,
+    "complete":  false,
+    "task":  "D:\\clark.task.examples\\Open Modelica\\circuit_test_1",
+    "started_utc":  "2026-10-17T23:54:18.0546469Z",
+    "model":  "circuit",
+    "version":  "2.0.0",
+    "model_sha256":  "dfd03ba30529f09b627c19da80bd166d172dd0092dedf7e7b7282fb6581c04b0",
+    "variant":  "grounded",
+    "activeSizes":  {
+                        "branches":  3,
+                        "emf":  3
+                    },
+    "inputs":  {
+                   "om-client.json":  "97402d218783a2b09b66c3e7524b7ad3370663a37f26e501c6b3832816d4081a",
+                   "circuit-config.json":  "66088f6c2a133293a3784778cc0529a376af3c56b575ad805b7b6dce12435128",
+                   "server-config.json":  "cde109fc418b971d69ffa5b5d37965cd832a90fe01cdf83a621d5290630ade3f",
+                   "general.txt":  "f22974d1dce5bae6c03abfda4b41f1ac7a674ae214cffa550a2288048ab560dc",
+                   "amplitudes.txt":  "c005d6f9b713abb22070060e7d43cb15e7758affc4ed070318cdeaf8c22111d3"
+               },
+    "grid":  {
+                 "d9":  -1,
+                 "dt":  0.00050000002374872565,
+                 "steps":  20,
+                 "d7":  -1
+             },
+    "transport":  "files",
+    "client_exit":  -1,
+    "server_exit":  null,
+    "mpi_ranks":  12,
+    "error":  "Клиент завершился с ошибкой; код: -1.",
+    "finished_utc":  "2026-10-17T23:54:22.2638275Z"
+}

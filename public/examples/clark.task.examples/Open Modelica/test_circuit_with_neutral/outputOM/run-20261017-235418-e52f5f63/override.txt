@@ -1,0 +1,14 @@
+startTime=0
+stopTime=0.010000000474974513
+stepSize=0.00050000002374872565
+tolerance=1E-10
+dt=0.00050000002374872565
+emfFile="emf.txt"
+nPhase=3
+nParallel=1
+L[1]=100
+L[2]=100
+L[3]=100
+R[1]=1
+R[2]=1
+R[3]=1
