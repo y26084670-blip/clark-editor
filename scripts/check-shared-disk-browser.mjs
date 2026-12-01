@@ -37,6 +37,15 @@ const makePage = async () => {
   page.on("pageerror", error => errors.push(error.message)); return page;
 };
 const pass = label => { checks.push(label); console.log("PASS", label); };
+async function assertAlignedCaptions(page) {
+  const baselines = await page.locator(".tasks-layout > :is(.task-browser-panel, .task-summary-panel, .task-results-panel) > :is(footer, .task-panel-caption)").evaluateAll(captions => captions.map(caption => {
+    const text = document.createRange();
+    text.selectNodeContents(caption);
+    return text.getBoundingClientRect().bottom;
+  }));
+  assert.equal(baselines.length, 3);
+  assert.ok(Math.max(...baselines) - Math.min(...baselines) < 1, JSON.stringify(baselines));
+}
 const waitCatalog = (page, name) => page.waitForFunction(name => document.querySelector("#projectCatalog")?.value === name, name);
 const viewerPage = await makePage(), editor = await makePage();
 const access = editor.locator(".task-access-dialog");
@@ -99,11 +108,12 @@ try {
     && document.querySelector('.task-list .selected, [role="option"].selected')?.textContent.includes("Задание"));
   assert.equal(await viewerPage.evaluate(() => diskFixture.path()), viewerLoadedPath);
   await viewerPage.locator("#inline-plot").evaluate(plot => plot.remove());
+  await assertAlignedCaptions(viewerPage);
   pass("Editor selects all three levels in Viewer across catalogs without reloading results");
   await viewerPage.locator("#projectCatalog").selectOption("CLARK.Tests");
   await viewerPage.getByLabel("Список проектов", { exact: true }).selectOption("Другой проект");
   await viewerPage.getByRole("option", { name: /Задание/ }).last().click();
-  await editor.getByRole("button", { name: "Общие параметры", exact: true }).click();
+  await editor.locator('.tabs-header [data-tab-id="general"]').click();
   await editor.getByRole("button", { name: "О программе", exact: true }).click();
   await viewerPage.getByRole("button", { name: "Выбрать в Editor", exact: true }).click();
   const blocked = viewerPage.getByRole("dialog", { name: "Не удалось показать задание в Editor" });
@@ -116,6 +126,7 @@ try {
     && document.querySelector("#listTask .selected")?.textContent.includes("Задание"));
   assert.equal(await editor.evaluate(() => accessFixture.path()), "clark.projects/Project/Задание");
   assert.ok(await editor.locator("#listTask .selected").isVisible());
+  await assertAlignedCaptions(editor);
   pass("Viewer selects all three levels in Editor while preserving the loaded model");
   await editor.locator("#projectCatalog").selectOption("clark.projects");
   await editor.locator("#listProject").selectOption("Project");
@@ -295,8 +306,9 @@ try {
   assert.equal(await viewerPage.getByRole("button", { name: "Выбрать диск с проектами", exact: true }).isEnabled(), true);
   pass("Viewer selection stays disabled after success; F5 restores access to the picker");
   await closeViewerAccess(viewerPage);
-  for (const width of [1100, 1440]) {
-    await viewerPage.setViewportSize({ width, height: width === 1100 ? 600 : 900 });
+  for (const [width, height] of [[900, 500], [1100, 600], [1440, 900]]) {
+    await viewerPage.setViewportSize({ width, height });
+    await assertAlignedCaptions(viewerPage);
     assert.equal(await viewerPage.locator(".task-catalog-row").evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
     await viewerPage.screenshot({ path: `${output}/viewer-${width}.png` });
   }

@@ -115,9 +115,12 @@ try {
   check('last Settings tab opens correct data editor', await page.locator('.tab-content:visible .tabulator').count() > 0);
   await tab('Выбор задания').click();
   await page.locator('#listProject').selectOption('Project');
-  await page.locator('#listTask .listTask-item').filter({ hasText: /^Task$/ }).dblclick();
-  await page.waitForFunction(() => editorFixture.model().general && editorFixture.model().elements);
+  const taskRow = page.locator('#listTask .task-status-label').filter({ hasText: /^Task$/ });
+  await taskRow.click();
+  await page.locator('.task-geometry-preview[aria-label]').waitFor();
   await checkSummaryLayout(false);
+  await taskRow.dblclick();
+  await page.waitForFunction(() => editorFixture.model().general && editorFixture.model().elements);
   await page.locator('button.geometry-button').click();
   const viewer = page.locator('.geometry-viewer-window');
   await viewer.waitFor();
