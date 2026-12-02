@@ -11,6 +11,26 @@ export function ForceSurfaceDialog(props) {
     const [error, setError] = createSignal("");
     let notice, worker, closed = false;
     let task, version, order, rowCount;
+    const panelWidth = () => props.helpTopic ? 900 : 500;
+    const panelHeight = () => Math.round(0.9 * (props.tabViewport.clientHeight - props.tabHeader.offsetHeight));
+    const [dialog, setDialog] = createSignal();
+    const [contentHeight, setContentHeight] = createSignal();
+
+    createEffect(() => {
+        const element = dialog();
+        if (!element) return;
+        const fitToTab = () => {
+            const frame = element.closest(".floating-window");
+            if (!frame) return;
+            const frameHeight = frame.offsetHeight - element.parentElement.clientHeight;
+            setContentHeight(Math.max(0, panelHeight() - frameHeight));
+        };
+        const observer = new ResizeObserver(fitToTab);
+        observer.observe(props.tabViewport);
+        observer.observe(props.tabHeader);
+        fitToTab();
+        onCleanup(() => observer.disconnect());
+    });
 
     const canTransfer = () => !busy() && props.request?.indices.some(i => props.request.elements[i] && props.request.elements[i].targ !== 3);
     const summary = () => {
@@ -107,10 +127,11 @@ export function ForceSurfaceDialog(props) {
     }
 
     return <FloatingWindow open={true} title="Создание силовых групп" class="force-surface-window"
-        initialWidth={430} initialHeight={195} fixedWidth={props.helpTopic ? 650 : 430}
-        minHeight={195} fixedHeight={props.helpTopic ? undefined : 195} fitContentHeight={true}
+        initialWidth={panelWidth()} initialHeight={panelHeight()} fixedWidth={panelWidth()}
+        minHeight={120} fixedHeight={panelHeight()} fitContentHeight={true}
         hideTitleControls={true} storageKey="web-gui:force-groups">
-        <div class="force-surface-dialog" classList={{"has-help": Boolean(props.helpTopic)}}>
+        <div ref={setDialog} class="force-surface-dialog" classList={{"has-help": Boolean(props.helpTopic)}}
+            style={{"--force-panel-width": `${panelWidth()}px`, height: contentHeight() == null ? "100%" : `${contentHeight()}px`}}>
             <div class="force-surface-body">
                 <Show when={props.request} fallback={<span>{props.readOnly ? "Задание открыто для просмотра."
                     : "Для построения групп откройте вкладку «Элементы» задания."}</span>}>
