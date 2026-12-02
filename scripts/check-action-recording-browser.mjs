@@ -131,7 +131,33 @@ try {
   await page.keyboard.press("Control+e"); await page.keyboard.press("Control+e"); await checkBar("Текст");
   await stroke(liveInk, [.37,.59], [.37,.59]); await page.keyboard.insertText("Поле 25");
   assert.equal(await field.evaluate(e => e === document.activeElement), true);
-  await page.waitForTimeout(500); await page.keyboard.press("Escape");
+  const labelBounds = await field.evaluate(input => {
+    const r = input.getBoundingClientRect();
+    return { x: r.x/innerWidth, y: r.y/innerHeight, w: r.width/innerWidth, h: r.height/innerHeight };
+  });
+  if (native) {
+    // Wait until the tab capture itself has delivered the typed glyphs.
+    await page.evaluate(async ({x,y,w,h}) => {
+      const probe = document.createElement("video");
+      probe.muted = true; probe.srcObject = new MediaStream([window.testTrack]);
+      try {
+        await probe.play();
+        const canvas = document.createElement("canvas");
+        canvas.width = probe.videoWidth; canvas.height = probe.videoHeight;
+        const ctx = canvas.getContext("2d", {willReadFrequently:true});
+        for (let attempt=0; attempt<40; attempt++) {
+          ctx.drawImage(probe, 0, 0);
+          const area = ctx.getImageData(x*canvas.width, y*canvas.height, w*canvas.width, h*canvas.height).data;
+          let count = 0;
+          for (let i=0; i<area.length; i+=4) if (area[i]>180 && area[i+1]>130 && area[i+2]<120) count++;
+          if (count > 20) return;
+          await new Promise(resolve => setTimeout(resolve, 80));
+        }
+        throw new Error(`No text in the live track at ${[x,y,w,h]} on ${canvas.width}×${canvas.height}`);
+      } finally { probe.pause(); probe.srcObject = null; }
+    }, labelBounds);
+  }
+  await page.waitForTimeout(1100); await page.keyboard.press("Escape");
   const review = page.getByRole("dialog", { name: "Сохранить запись действий" });
   await review.waitFor(); assert.ok(await about.isVisible());
   assert.equal(await page.evaluate(() => window.captureRequests), 1);
@@ -165,26 +191,32 @@ try {
     };
   });
   await edit("Сохранить WebM").click(); await review.waitFor({ state: "hidden", timeout: 120000 });
-  const saved = await page.evaluate(async native => {
+  const saved = await page.evaluate(async ({ native, labelBounds }) => {
     const file = await (await window.testCatalog.getFileHandle(window.savedName)).getFile();
     const video = document.createElement("video"), url = URL.createObjectURL(file);
     try {
       await new Promise((ok,no) => { video.onloadeddata=ok; video.onerror=no; video.src=url; });
-      let textPixels = 0;
+      const textPixels = [];
       if (native) {
-        await new Promise(ok => { video.onseeked = ok; video.currentTime = video.duration - .20; });
         const canvas = document.createElement("canvas");
         canvas.width = video.videoWidth; canvas.height = video.videoHeight;
-        const ctx = canvas.getContext("2d"); ctx.drawImage(video, 0, 0);
-        // The text starts at (.37, .59) of the full tab, inside the central 50% crop.
-        const area = ctx.getImageData(canvas.width*.24, canvas.height*.68, canvas.width*.17, canvas.height*.065).data;
-        for (let i=0; i<area.length; i+=4) if (area[i]>180 && area[i+1]>130 && area[i+2]<120) textPixels++;
+        const ctx = canvas.getContext("2d", {willReadFrequently:true});
+        // Map the actual input rectangle into the central 50% crop.
+        const {x,y,w,h} = labelBounds;
+        for (const beforeEnd of [.8, .55, .3, .05]) {
+          await new Promise(ok => { video.onseeked = ok; video.currentTime = Math.max(.01, video.duration-beforeEnd); });
+          ctx.drawImage(video, 0, 0);
+          const area = ctx.getImageData((x-.25)*2*canvas.width, (y-.25)*2*canvas.height, w*2*canvas.width, h*2*canvas.height).data;
+          let count = 0;
+          for (let i=0; i<area.length; i+=4) if (area[i]>180 && area[i+1]>130 && area[i+2]<120) count++;
+          textPixels.push(count);
+        }
       }
       return { name: file.name, size: [video.videoWidth,video.videoHeight], duration: video.duration, textPixels };
     } finally { URL.revokeObjectURL(url); }
-  }, native);
+  }, { native, labelBounds });
   assert.equal(saved.name, "USER_EDITOR_Проверка.webm");
-  if (native) assert.ok(saved.textPixels > 20, `Text before Esc: ${saved.textPixels} yellow pixels`);
+  if (native) assert.ok(Math.max(...saved.textPixels) > 20, JSON.stringify({source, labelBounds, saved}));
   assert.deepEqual(saved.size, dimensions);
   assert.ok(dimensions.every((n,i) => Math.abs(n-source[i]/2)<=3) && saved.duration > .4);
   assert.deepEqual(errors, []);
