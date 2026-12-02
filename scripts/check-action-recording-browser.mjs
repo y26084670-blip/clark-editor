@@ -93,6 +93,9 @@ try {
   const center = page.viewportSize().width / 2;
   assert.ok(Math.abs(initial.x + initial.width/2 - center) < 1 && initial.y === 0);
   assert.ok(path.x <= center && center <= path.x + path.width && initial.y <= path.y);
+  await button("Демо").click();
+  await page.getByText("Демонстрационная задача", { exact:true }).and(page.locator(".task-info-path-value")).waitFor();
+  assert.deepEqual(await live.boundingBox(), initial);
   for (const id of ["general", "elements"]) {
     await page.locator(`.tabs-header [data-tab-id="${id}"]`).click();
     await checkBar();
