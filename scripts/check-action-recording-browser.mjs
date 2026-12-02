@@ -65,6 +65,14 @@ try {
     const control = live.getByRole("button", { name: mode, exact: true });
     await control.waitFor();
     assert.equal(await live.getByRole("button").count(), 1);
+    const cursor = await page.locator(".action-live-layer canvas").evaluate(canvas => {
+      const style = getComputedStyle(canvas);
+      return { cursor: style.cursor, events: style.pointerEvents };
+    });
+    if (mode === "Управление") assert.equal(cursor.events, "none");
+    if (mode === "Маркер") assert.match(cursor.cursor, /url\(.+\) 3 26, crosshair/);
+    if (mode === "Текст") assert.equal(cursor.cursor, "text");
+    if (mode === "Ластик") assert.match(cursor.cursor, /url\(.+\) 7 24, crosshair/);
     const hint = live.getByText("переключение режимов: Ctrl-E, стоп: Esc", { exact: true });
     const yellow = "rgb(255, 211, 70)";
     assert.deepEqual(await control.evaluate(button => {
@@ -97,21 +105,32 @@ try {
   const liveInk = about.getByLabel("Рисование поверх Editor");
   const hasInk = () => liveInk.evaluate(c => c.getContext("2d").getImageData(0, 0, c.width, c.height).data.some(v => v));
   await stroke(liveInk, [.38,.32], [.47,.40]); assert.ok(await hasInk());
+  assert.equal(await russianShortcut(), false); await checkBar("Текст");
+  const field = about.getByRole("textbox", { name: "Текст пометки", exact: true });
+  await stroke(liveInk, [.38,.48], [.38,.48]); await page.keyboard.insertText("Катушка");
+  assert.equal(await field.inputValue(), "Катушка");
+  assert.deepEqual(await field.evaluate(e => [getComputedStyle(e).fontSize, getComputedStyle(e).color]), ["25px", "rgb(255, 211, 70)"]);
   assert.equal(await russianShortcut(), false); await checkBar("Ластик");
-  await stroke(liveInk, [.425,.36], [.43,.365]); assert.equal(await hasInk(), false);
+  await field.waitFor({ state: "hidden" });
+  await stroke(liveInk, [.425,.36], [.43,.365]); assert.ok(await hasInk());
+  await stroke(liveInk, [.395,.49], [.395,.49]); assert.equal(await hasInk(), false);
   await page.keyboard.press("Control+e"); await checkBar();
   await about.getByRole("button", { name: "Управление", exact: true }).click(); await checkBar("Маркер");
   await about.getByRole("button", { name: "Закрыть", exact: true }).click();
   await about.waitFor({ state: "hidden" });
-  await button("Маркер").click(); await button("Ластик").click();
+  await button("Маркер").click(); await button("Текст").click(); await button("Ластик").click();
   await page.getByRole("button", { name: /^Что нового/ }).click();
   const news = page.getByRole("dialog", { name: "Что нового в Clark" });
-  await page.keyboard.press("Control+e"); await page.keyboard.press("Control+e"); await checkBar("Ластик");
+  await page.keyboard.press("Control+e"); await page.keyboard.press("Control+e"); await checkBar("Текст");
+  await page.keyboard.press("Control+e"); await checkBar("Ластик");
   await news.getByRole("button", { name: "Закрыть уведомления" }).click();
   await news.waitFor({ state: "hidden" });
   assert.equal(await page.evaluate(() => window.testTrack.readyState), "live");
   await button("Ластик").click();
   await button("О программе").click();
+  await page.keyboard.press("Control+e"); await page.keyboard.press("Control+e"); await checkBar("Текст");
+  await stroke(liveInk, [.37,.59], [.37,.59]); await page.keyboard.insertText("Поле 25");
+  assert.equal(await field.evaluate(e => e === document.activeElement), true);
   await page.waitForTimeout(500); await page.keyboard.press("Escape");
   const review = page.getByRole("dialog", { name: "Сохранить запись действий" });
   await review.waitFor(); assert.ok(await about.isVisible());
@@ -146,17 +165,28 @@ try {
     };
   });
   await edit("Сохранить WebM").click(); await review.waitFor({ state: "hidden", timeout: 120000 });
-  const saved = await page.evaluate(async () => {
+  const saved = await page.evaluate(async native => {
     const file = await (await window.testCatalog.getFileHandle(window.savedName)).getFile();
     const video = document.createElement("video"), url = URL.createObjectURL(file);
     try {
-      await new Promise((ok,no) => { video.onloadedmetadata=ok; video.onerror=no; video.src=url; });
-      return { name: file.name, size: [video.videoWidth,video.videoHeight], duration: video.duration };
+      await new Promise((ok,no) => { video.onloadeddata=ok; video.onerror=no; video.src=url; });
+      let textPixels = 0;
+      if (native) {
+        await new Promise(ok => { video.onseeked = ok; video.currentTime = video.duration - .20; });
+        const canvas = document.createElement("canvas");
+        canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+        const ctx = canvas.getContext("2d"); ctx.drawImage(video, 0, 0);
+        // The text starts at (.37, .59) of the full tab, inside the central 50% crop.
+        const area = ctx.getImageData(canvas.width*.24, canvas.height*.68, canvas.width*.17, canvas.height*.065).data;
+        for (let i=0; i<area.length; i+=4) if (area[i]>180 && area[i+1]>130 && area[i+2]<120) textPixels++;
+      }
+      return { name: file.name, size: [video.videoWidth,video.videoHeight], duration: video.duration, textPixels };
     } finally { URL.revokeObjectURL(url); }
-  });
+  }, native);
   assert.equal(saved.name, "USER_EDITOR_Проверка.webm");
+  if (native) assert.ok(saved.textPixels > 20, `Text before Esc: ${saved.textPixels} yellow pixels`);
   assert.deepEqual(saved.size, dimensions);
   assert.ok(dimensions.every((n,i) => Math.abs(n-source[i]/2)<=3) && saved.duration > .4);
   assert.deepEqual(errors, []);
-  console.log(`OK · ${native ? "browser tab" : "test pattern"} · ${saved.name} · ${source.join("×")} → ${dimensions.join("×")} · three modes, live ink, crop reset and uninterrupted dialogs`);
+  console.log(`OK · ${native ? "browser tab" : "test pattern"} · ${saved.name} · ${source.join("×")} → ${dimensions.join("×")} · four cursors, live ink and Cyrillic text, Ctrl-E and Esc during entry, crop reset and uninterrupted dialogs`);
 } finally { await browser?.close(); await server.close(); }
