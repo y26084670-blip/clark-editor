@@ -68,6 +68,12 @@ function textTooltip(text) {
     return element;
 }
 
+function propertyHelpTooltip(property) {
+    const element = textTooltip(property.description);
+    element.classList.add("data-editor-help-tooltip");
+    return element;
+}
+
 function imageEnumTooltip(property, value) {
     const option = findNamedEnumOption(property?.enum, value);
     if (typeof option?.image !== "string" || option.image.length === 0) {
@@ -147,6 +153,7 @@ export const TableBuilder = {
                 ) {
                     return recordRowTooltip(schema, cell, overflowCellTooltip(cell));
                 }
+                if (property?.helpTopic) return propertyHelpTooltip(property);
                 return imageEnumTooltip(property, cell.getValue())
                     ?? property?.description
                     ?? "";
@@ -274,7 +281,28 @@ export const TableBuilder = {
                     const label = document.createElement("span");
                     label.textContent = cell.getValue();
                     if (property?.labelColor) label.style.color = property.labelColor;
-                    return label;
+                    const openHelp = cell.getTable?.()?._gui?.onPropertyHelp;
+                    if (!property?.helpTopic || !openHelp) return label;
+                    const button = document.createElement("button");
+                    button.type = "button";
+                    button.className = "data-editor-help-button";
+                    button.textContent = "?";
+                    button.title = `Справка по полю «${property.label}»`;
+                    button.setAttribute("aria-label", button.title);
+                    button.setAttribute("aria-haspopup", "dialog");
+                    button.addEventListener("click", event => {
+                        event.stopPropagation();
+                        openHelp(property.helpTopic);
+                    });
+                    const wrapper = document.createElement("span");
+                    wrapper.className = "data-editor-help-label";
+                    wrapper.append(label, button);
+                    return wrapper;
+                },
+                tooltip(event, cell) {
+                    if (event.target?.closest?.(".data-editor-help-button")) return "";
+                    const property = schema.properties[cell.getRow().getData().property];
+                    return property?.helpTopic ? propertyHelpTooltip(property) : "";
                 },
                 ...rowLabelWidthOptions(schema),
                 headerTooltip: schema.config.rowLabelDescription ?? "",

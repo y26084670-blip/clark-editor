@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { chooseProjectDisk } from "./browser-project-access.mjs";
+import { forceOffsetParagraphs } from "../src/services/forceGroupHelp.js";
 
 const root = fileURLToPath(new URL("../",import.meta.url));
 const {chromium} = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
@@ -26,8 +27,9 @@ async function checkForceParameterLabels(page) {
     await page.locator(".tabs-header button").getByText("Общие параметры", {exact:true}).click();
     const labels = page.locator('.tab-content:visible .tabulator-cell[tabulator-field="rowLabel"]');
     await labels.getByText("Шаг по времени", {exact:true}).waitFor();
-    const names = await labels.allTextContents();
-    const offsetName = "Сила: (3D): Отступ точки вычисления поля от внешней ЭП, мм";
+    const names = await labels.evaluateAll(cells => cells.map(cell =>
+        cell.querySelector(".data-editor-help-label > span")?.textContent ?? cell.textContent));
+    const offsetName = "Сила: Отступ точки вычисления поля от внешней ЭП, мм";
     const expected = [
         "Сила: Вычисление силы/момента", "Сила: X - полюс для моментов",
         "Сила: Y - полюс для моментов", "Сила: Z - полюс для моментов",
@@ -38,9 +40,9 @@ async function checkForceParameterLabels(page) {
     assert.deepEqual(names.filter(name => name.startsWith("Сила: ")), expected);
     const label = labels.getByText(offsetName, {exact:true});
     const {color, textWidth, available} = await label.evaluate(span => {
-        const cell = span.parentElement;
+        const cell = span.closest(".tabulator-cell");
         const style = getComputedStyle(cell);
-        return {color:getComputedStyle(span).color, textWidth:span.getBoundingClientRect().width,
+        return {color:getComputedStyle(span).color, textWidth:span.parentElement.getBoundingClientRect().width,
             available:cell.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)};
     });
     assert.equal(color, "rgb(255, 96, 96)");
@@ -48,6 +50,34 @@ async function checkForceParameterLabels(page) {
         `Expected initial column to fit the offset label (${textWidth}px), got ${available}px`);
     const header = page.locator('.tab-content:visible .tabulator-col[tabulator-field="rowLabel"]').first();
     const initialWidth = (await header.boundingBox()).width;
+    const snapshot = () => page.evaluate(() => ({model:editorFixture.model(), writes:editorFixture.writes.slice()}));
+    const before = await snapshot();
+    const tooltip = page.locator(".data-editor-help-tooltip:visible");
+    const offsetRow = page.locator(".tab-content:visible .tabulator-row").filter({hasText:offsetName});
+    for (const target of [label, offsetRow.locator('[tabulator-field="value"]')]) {
+        await target.hover();
+        await tooltip.waitFor();
+        assert.equal(await tooltip.textContent(), forceOffsetParagraphs.join("\n\n"));
+        await header.hover();
+        await tooltip.waitFor({state:"hidden"});
+    }
+    await page.getByRole("button",{name:`Справка по полю «${offsetName}»`,exact:true}).click();
+    const windowBox = page.locator(".force-surface-window");
+    await windowBox.getByRole("heading",{name:offsetName,exact:true}).waitFor();
+    assert.equal(await windowBox.count(),1);
+    assert.deepEqual(await windowBox.locator(".force-group-help-reading p").allTextContents(),forceOffsetParagraphs);
+    assert.ok(await windowBox.getByRole("button",{name:"Построить",exact:true}).isDisabled());
+    await windowBox.getByRole("button",{name:"Полный сценарий",exact:true}).click();
+    await windowBox.getByRole("heading",{name:"Три куба в поле катушки"}).waitFor();
+    const lesson = await windowBox.getByRole("link").getAttribute("href");
+    assert.match(lesson,/user-guide\/user\.html#lesson-three-cubes$/);
+    const guide = await page.request.get(new URL(lesson,url).href);
+    assert.ok(guide.ok());
+    const html = await guide.text();
+    assert.ok(html.includes('id="lesson-three-cubes"'));
+    for (const paragraph of forceOffsetParagraphs) assert.ok(html.includes(`<p>${paragraph}</p>`));
+    await windowBox.getByRole("button",{name:"Закрыть",exact:true}).click();
+    assert.deepEqual(await snapshot(),before);
     const handle = header.locator("+ .tabulator-col-resize-handle");
     const box = await handle.boundingBox();
     const x = box.x + box.width / 2, y = box.y + box.height / 2;
@@ -56,7 +86,7 @@ async function checkForceParameterLabels(page) {
     await page.mouse.move(x - 50, y, {steps:5});
     await page.mouse.up();
     assert.ok(Math.abs((await header.boundingBox()).width - (initialWidth - 50)) <= 2);
-    console.log(`PASS six force labels, red offset label, initial width ${initialWidth}px and manual resize`);
+    console.log(`PASS six force labels, initial width ${initialWidth}px and manual resize, both tooltips and help from General`);
 }
 
 async function checkMode(offset) {
@@ -105,6 +135,9 @@ async function checkMode(offset) {
             table.deselectRow();
             table.getRows()[i].select();
         },index);
+        const toggle = button("Справка по группам элементов");
+        const tab = name => page.locator(".tabs-header button").getByText(name,{exact:true}).click();
+        const cardHelp = name => page.locator(".tab-content:visible").getByRole("button",{name:`Справка по полю «${name}»`,exact:true});
         const waitIds = expected => page.waitForFunction(ids =>
             editorFixture.model().elements.every((row,i) => row.take === ids[i]),expected);
         async function saveModel() {
@@ -113,6 +146,11 @@ async function checkMode(offset) {
             await page.waitForFunction(n => editorFixture.writes.filter(f => f === "general.txt").length > n, before);
             await page.locator('.save-button[aria-busy="false"]').waitFor();
         }
+        await select(1);
+        await cardHelp("Номер группы").click();
+        await windowBox.getByRole("heading",{name:"Назначение номеров вручную"}).waitFor();
+        assert.match(await windowBox.locator(".force-group-help-hint").innerText(),/группы 7/);
+        await button("Закрыть").click();
         await open();
         for (const index of [1,3]) {
             await select(index);
@@ -128,6 +166,30 @@ async function checkMode(offset) {
                     .getRows()[2].getCell("name").setValue("ШГ 3а"));
                 await page.waitForFunction(()=>editorFixture.model().elements[2].name==="ШГ 3а");
                 assert.match(await windowBox.innerText(),/Запомнены для группы 0: 2/);
+                const compact = await windowBox.boundingBox();
+                await toggle.click();
+                await windowBox.getByRole("heading",{name:"Автоматическое построение по контактам"}).waitFor();
+                await page.waitForFunction(rect => {
+                    const box = document.querySelector(".force-surface-window").getBoundingClientRect();
+                    return box.width > rect.width + 100 && box.height > rect.height + 100;
+                },compact);
+                await tab("Области");
+                await page.locator('.tab-content:visible .tabulator-row [tabulator-field="forceGroup"]').first().waitFor();
+                await page.evaluate(() => editorFixture.tables(".tabulator").find(t =>
+                    t.getData().some(r => r.forceGroup === 7)).getRows()[0].select());
+                await cardHelp("Силовая группа").click();
+                await windowBox.getByRole("heading",{name:"Площадки на вкладке «Области»"}).waitFor();
+                assert.equal(await windowBox.count(),1);
+                assert.ok(await button("Построить").isDisabled());
+                assert.deepEqual(await page.evaluate(() => editorFixture.model().regions.map(r=>r.forceGroup)),[7,0]);
+                await tab("Элементы");
+                assert.match(await windowBox.innerText(),/Запомнены для группы 0: 2/);
+                await toggle.click();
+                await page.waitForFunction(rect => {
+                    const box = document.querySelector(".force-surface-window").getBoundingClientRect();
+                    return box.width === rect.width && box.height === rect.height;
+                },compact);
+                assert.equal(await toggle.getAttribute("aria-expanded"),"false");
             }
         }
         assert.match(await windowBox.innerText(),/Запомнены для группы 0: 2, 4/);
@@ -200,6 +262,14 @@ async function checkMode(offset) {
         await button("Закрыть").click();
         await saveModel();
         await page.waitForFunction(async () => JSON.parse((await editorFixture.read("input3XX/kvs.txt")).split("\n")[0]).take === -12);
+        await cardHelp("Номер группы").click();
+        await page.setViewportSize({width:590,height:460});
+        await page.waitForFunction(() => {
+            const box = document.querySelector(".force-surface-window").getBoundingClientRect();
+            const footer = document.querySelector(".force-surface-actions").getBoundingClientRect();
+            return box.right <= innerWidth && box.bottom <= innerHeight && footer.bottom <= innerHeight;
+        });
+        await button("Закрыть").click();
         assert.deepEqual(errors,[]);
         console.log(`PASS group-0 selection, signed group edit, rebuild, manual TK assignment, validation and save; offset=${offset}`);
     } finally {

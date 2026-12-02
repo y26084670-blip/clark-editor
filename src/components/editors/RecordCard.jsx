@@ -130,6 +130,17 @@ export function RecordCard(props) {
       </select></label>;
     return <label class="record-card-pair"><span>{label}</span>{input(field, p.label)}</label>;
   }
+  function groupField() {
+    const field = schema.views.recordCard.forceGroupField;
+    const caption = `Справка по полю «${schema.properties[field].label}»`;
+    return <div class="record-card-group-help">
+      {scalar(field)}
+      <Show when={props.onForceGroupHelp}>
+        <button type="button" class="data-editor-help-button" title={caption} aria-label={caption}
+          aria-haspopup="dialog" onClick={() => props.onForceGroupHelp(element ? "manual" : "panels")}>?</button>
+      </Show>
+    </div>;
+  }
   function matrix(field, names) {
     return <div class="record-card-matrix-line" style={{"--count": names.length}}>
       {names.map((name, i) => <label><span>{name}</span>{input(field, schema.properties[field].label + " " + name, [i, 0])}</label>)}
@@ -196,7 +207,7 @@ export function RecordCard(props) {
                 <label class="record-card-pair"><span>D2 (n41)</span>{input("dp","Разбиение D2 (n41)",[1,0])}</label>
                 <label class="record-card-pair"><span>D1 (n21)</span>{input("dp","Разбиение D1 (n21)",[0,0])}</label>
               </Section>
-                <Section title="Катушка и движение">{scalar("indMove","Траектория")}{scalar("indCoil","Катушка")}{scalar("wCoil","Множитель")}{scalar("forceGroup","Силовая группа")}</Section></>}
+                <Section title="Катушка и движение">{scalar("indMove","Траектория")}{scalar("indCoil","Катушка")}{scalar("wCoil","Множитель")}{groupField()}</Section></>}
               {element && coordinates()}
             </div>
           </div>
@@ -209,7 +220,7 @@ export function RecordCard(props) {
               {scalar("rv","GAM, МСм/м")}
             </div>
           </Section><div><Section title="Разбиение">{matrix("dp",["D1","D2","D3"])}</Section>
-            <Section title="Прочие параметры">{scalar("auto")}{scalar("take")}
+            <Section title="Прочие параметры">{scalar("auto")}{groupField()}
               <div class="record-card-parameter-grid">{scalar("indMove","Траектория")}{scalar("indCoil","Катушка")}
                 {scalar("indAmp",record()?.targ === 3 ? "Направление" : "Импульс")}{scalar("wCoil","Витки")}</div>
             </Section></div>

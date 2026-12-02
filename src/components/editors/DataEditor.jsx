@@ -332,6 +332,7 @@ export function DataEditor(props) {
     // См. архитектурный контракт использования schema в начале файла.
     table._gui = {
       schema,
+      onPropertyHelp: props.onForceGroupHelp,
       required: !!schema.config.required && schema.id !== TABS.REGIONS.id,
       detailRegion,
       isWritable: () => !props.readOnly,
@@ -1437,6 +1438,7 @@ export function DataEditor(props) {
           }}
         >
           {card && <RecordCard readOnly={props.readOnly} schema={schema} record={cardRecord()} index={cardIndex()} showDemo={demo.open()}
+            onForceGroupHelp={props.onForceGroupHelp}
             focusRequest={cardFocus()} error={cardError()} onError={setCardError}
             onChange={editCardField}
             onChooseMaterial={() => {
