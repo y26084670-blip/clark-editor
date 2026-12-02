@@ -56,7 +56,7 @@ async function checkPanelLayout(page) {
 }
 
 async function checkHelpColors(panel) {
-    const {topics, surfaces} = await panel.evaluate(el => {
+    const {topics, darkSurfaces, dialog, reading, noticeText} = await panel.evaluate(el => {
         function colors(node) {
             const style = getComputedStyle(node);
             return {ink:style.color, background:style.backgroundColor, decoration:style.textDecorationLine};
@@ -65,8 +65,11 @@ async function checkHelpColors(panel) {
             topics:[...el.querySelectorAll("nav button")].map(button => ({
                 ...colors(button), selected:button.getAttribute("aria-pressed") === "true",
             })),
-            surfaces:[".force-surface-dialog", ".force-group-help-hint", ".force-group-help-reading"]
-                .map(selector => colors(el.querySelector(selector))),
+            darkSurfaces:[el, ...el.querySelectorAll(".force-group-help-hint, .force-surface-actions button, .modal-window")]
+                .map(colors),
+            dialog:colors(el.querySelector(".force-surface-dialog")),
+            reading:colors(el.querySelector(".force-group-help-reading")),
+            noticeText:colors(el.querySelector(".modal-text")),
         };
     });
     const channels = rgb => rgb.match(/\d+/g).map(Number);
@@ -77,10 +80,15 @@ async function checkHelpColors(panel) {
         assert.ok(green > red && green > blue && green >= 150,topic.background);
         assert.equal(topic.decoration.includes("underline"),topic.selected);
     }
-    for (const surface of surfaces) {
-        assert.ok(channels(surface.background).every(channel => channel >= 220),surface.background);
-        assert.ok(channels(surface.ink).every(channel => channel < 100),surface.ink);
+    for (const surface of darkSurfaces) {
+        assert.ok(channels(surface.background).every(channel => channel < 100),surface.background);
+        assert.ok(channels(surface.ink).every(channel => channel > 150),surface.ink);
     }
+    assert.equal(dialog.background,"rgba(0, 0, 0, 0)");
+    assert.equal(dialog.ink,darkSurfaces[0].ink);
+    assert.equal(reading.background,"rgb(255, 255, 255)");
+    assert.equal(reading.ink,"rgb(0, 0, 0)");
+    assert.equal(noticeText.ink,darkSurfaces[0].ink);
 }
 
 async function checkForceParameterLabels(page) {
@@ -126,7 +134,11 @@ async function checkForceParameterLabels(page) {
     await windowBox.getByRole("heading",{name:offsetName,exact:true}).waitFor();
     assert.equal(await windowBox.count(),1);
     assert.deepEqual(await windowBox.locator(".force-group-help-reading p").allTextContents(),forceOffsetParagraphs);
-    assert.ok(await windowBox.getByRole("button",{name:"Построить",exact:true}).isDisabled());
+    const action = name => windowBox.getByRole("button",{name,exact:true});
+    assert.ok(await action("Построить").isDisabled());
+    assert.match(await action("Перевести в группу 0").getAttribute("title"),/выделенные в списке.*Запоминает их до закрытия панели/);
+    assert.match(await action("Построить").getAttribute("title"),/контактам и зазорам.*столбец «Номер группы»/);
+    assert.equal(await action("Закрыть").getAttribute("title"),"Закрыть панель.");
     const topics = windowBox.getByRole("navigation",{name:"Разделы справки по группам"});
     await topics.getByRole("button",{name:"Отступ",exact:true}).focus();
     await page.keyboard.press("Tab");
@@ -137,7 +149,10 @@ async function checkForceParameterLabels(page) {
     await topics.getByRole("button",{name:"Оболочки",exact:true}).hover();
     await checkHelpColors(windowBox);
     const link = windowBox.getByRole("link");
-    assert.ok(await link.evaluate(el => getComputedStyle(el).textDecorationLine.includes("underline")));
+    assert.ok(await link.evaluate(el => {
+        const style = getComputedStyle(el);
+        return style.color === "rgb(0, 0, 0)" && style.textDecorationLine.includes("underline");
+    }));
     const lesson = await link.getAttribute("href");
     assert.match(lesson,/user-guide\/user\.html#lesson-three-cubes$/);
     const guide = await page.request.get(new URL(lesson,url).href);
