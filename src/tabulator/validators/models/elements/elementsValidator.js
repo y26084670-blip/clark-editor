@@ -128,7 +128,7 @@ export function elementsValidator(
                         `Недостаточный зазор при заданном минимуме ${model.general.forceGroupMinGap ?? 2} мм.`)}));
         }
     } else if (!(model.general?.forceFaceOffset > 0) && elements.some(row => row.targ !== 3 && row.take > 0)) {
-        diagnostics.push(createSuccess("Силовые группы заданы. Для расчёта включите «Вычисление силы/момента» и на вкладке «Области» задайте площадкам оболочек номера групп."));
+        diagnostics.push(createSuccess("Силовые группы заданы. Для расчёта включите «Сила: Вычисление силы/момента» и на вкладке «Области» задайте площадкам оболочек номера групп."));
     }
     if (med) diagnostics.push(...medDiagnostics(med));
 }
