@@ -144,9 +144,15 @@ export function ForceSurfaceDialog(props) {
             <ForceGroupHelp topic={props.helpTopic} onTopic={props.onTopic} model={props.model}
                 tab={props.tab} selections={props.selections} />
             <div class="force-surface-actions">
-                <button onClick={transferSelected} disabled={!canTransfer()}>Перевести в группу 0</button>
-                <button onClick={build} disabled={!props.request || busy()}>Построить</button>
-                <button onClick={props.onClose}>Закрыть</button>
+                <button type="button" onClick={transferSelected} disabled={!canTransfer()}
+                    title="Переводит физические элементы, выделенные в списке на вкладке «Элементы», в группу 0. Запоминает их до закрытия панели, чтобы при построении они остались в группе 0.">
+                    Перевести в группу 0
+                </button>
+                <button type="button" onClick={build} disabled={!props.request || busy()}
+                    title="Объединяет физические элементы по контактам и зазорам меньше заданного порога с учётом начального положения и образов симметрии. Записывает новые положительные номера в столбец «Номер группы». Запомненные элементы остаются в группе 0, отрицательные номера сохраняются.">
+                    Построить
+                </button>
+                <button type="button" onClick={props.onClose} title="Закрыть панель.">Закрыть</button>
             </div>
             <dialog ref={notice} class="modal-window" aria-labelledby="force-group-notice">
                 <p class="modal-text" id="force-group-notice">{noticeText().title}</p>
