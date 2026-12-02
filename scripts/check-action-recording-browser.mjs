@@ -53,14 +53,21 @@ try {
   });
   await access.getByRole("button", { name: "Выбрать диск с проектами" }).click();
   await access.getByRole("button", { name: "Продолжить" }).click();
+  // The same physical E key produces "у" in the Russian layout.
+  const russianShortcut = () => page.evaluate(() => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {
+    code: "KeyE", key: "у", ctrlKey: true, bubbles: true, cancelable: true,
+  })));
+  assert.equal(await russianShortcut(), true);
   await button("Открыть дополнительные функции").click();
   await button("Записать действия").click();
   const live = page.getByRole("group", { name: "Запись действий", exact: true });
-  async function checkBar() {
-    await live.waitFor();
-    const sizes = await live.getByRole("button").evaluateAll(items => items.map(e => e.getBoundingClientRect().width));
-    assert.ok(sizes.length === 4 && Math.min(...sizes) > 0 && Math.max(...sizes) - Math.min(...sizes) < 1, JSON.stringify(sizes));
-    assert.equal(await live.getByRole("checkbox").count(), 0);
+  async function checkBar(mode = "Управление") {
+    const control = live.getByRole("button", { name: mode, exact: true });
+    await control.waitFor();
+    assert.equal(await live.getByRole("button").count(), 1);
+    const hint = live.getByText("переключение режимов: Ctrl-E, стоп: Esc", { exact: true });
+    const [buttonBox, hintBox] = await Promise.all([control.boundingBox(), hint.boundingBox()]);
+    assert.ok(hintBox.x >= buttonBox.x + buttonBox.width && hintBox.y < buttonBox.y + buttonBox.height);
   }
   await checkBar();
   for (const id of ["general", "elements"]) {
@@ -73,44 +80,56 @@ try {
   await button("О программе").click();
   const about = page.getByRole("dialog", { name: "О программе E3D" });
   await about.waitFor(); await checkBar();
-  await about.getByRole("button", { name: "Маркер", exact: true }).click();
+  await page.keyboard.press("Control+e"); await checkBar("Маркер");
   async function stroke(layer, a, b) {
     const box = await layer.boundingBox();
     await page.mouse.move(box.x + a[0]*box.width, box.y + a[1]*box.height);
     await page.mouse.down(); await page.mouse.move(box.x + b[0]*box.width, box.y + b[1]*box.height, { steps: 6 }); await page.mouse.up();
   }
-  await stroke(about.getByLabel("Рисование поверх Editor"), [.38,.32], [.47,.40]);
-  await about.getByRole("button", { name: "Управление", exact: true }).click();
-  await about.getByRole("button", { name: "Маркер", exact: true }).click();
+  const liveInk = about.getByLabel("Рисование поверх Editor");
+  const hasInk = () => liveInk.evaluate(c => c.getContext("2d").getImageData(0, 0, c.width, c.height).data.some(v => v));
+  await stroke(liveInk, [.38,.32], [.47,.40]); assert.ok(await hasInk());
+  assert.equal(await russianShortcut(), false); await checkBar("Ластик");
+  await stroke(liveInk, [.425,.36], [.43,.365]); assert.equal(await hasInk(), false);
+  await page.keyboard.press("Control+e"); await checkBar();
+  await about.getByRole("button", { name: "Управление", exact: true }).click(); await checkBar("Маркер");
   await about.getByRole("button", { name: "Закрыть", exact: true }).click();
   await about.waitFor({ state: "hidden" });
-  await button("Управление").click();
+  await button("Маркер").click(); await button("Ластик").click();
   await page.getByRole("button", { name: /^Что нового/ }).click();
   const news = page.getByRole("dialog", { name: "Что нового в Clark" });
-  await news.getByRole("button", { name: "Ластик", exact: true }).click();
+  await page.keyboard.press("Control+e"); await page.keyboard.press("Control+e"); await checkBar("Ластик");
   await news.getByRole("button", { name: "Закрыть уведомления" }).click();
   await news.waitFor({ state: "hidden" });
   assert.equal(await page.evaluate(() => window.testTrack.readyState), "live");
-  await button("Управление").click();
+  await button("Ластик").click();
   await button("О программе").click();
   await page.waitForTimeout(500); await page.keyboard.press("Escape");
   const review = page.getByRole("dialog", { name: "Сохранить запись действий" });
   await review.waitFor(); assert.ok(await about.isVisible());
   assert.equal(await page.evaluate(() => window.captureRequests), 1);
   assert.equal(await page.evaluate(() => window.testTrack.readyState), "ended");
-  assert.equal(await review.getByRole("button", { name: /Сдвинуть|Переместить/ }).count(), 0);
+  assert.equal(await russianShortcut(), true);
+  const tools = review.getByRole("group", { name: "Правка записи" });
+  assert.deepEqual(await tools.getByRole("button").allTextContents(), ["Кадрировать"]);
+  const cropButton = tools.getByRole("button", { name: "Кадрировать", exact: true });
+  const [cropBox, helpBox] = await Promise.all([cropButton.boundingBox(), tools.getByText(/Обведите мышью область/).boundingBox()]);
+  assert.ok(helpBox.x >= cropBox.x + cropBox.width && helpBox.y < cropBox.y + cropBox.height);
   assert.ok(await review.getByText("USER_EDITOR_", { exact: true }).isVisible());
   await review.getByRole("textbox").fill("Проверка");
   const edit = name => review.getByRole("button", { name, exact: true });
-  await edit("Кадрировать").click();
+  await cropButton.click();
   const source = await review.locator("video").evaluate(v => [v.videoWidth,v.videoHeight]);
-  const ink = review.getByLabel("Пометки и рамка кадрирования");
+  const ink = review.getByLabel("Рамка кадрирования", { exact: true });
+  const output = review.getByLabel("Размер сохраняемого кадра");
+  await stroke(ink, [.1,.1], [.5,.5]);
+  assert.notEqual(await output.innerText(), source.join(" × "));
+  await cropButton.click();
+  assert.equal(await cropButton.getAttribute("aria-pressed"), "false");
+  assert.equal(await output.innerText(), source.join(" × "));
+  await cropButton.click();
   await stroke(ink, [.25,.25], [.75,.75]);
-  const dimensions = (await review.getByLabel("Размер сохраняемого кадра").innerText()).split(" × ").map(Number);
-  await edit("Маркер").click(); await stroke(ink, [.39,.48],[.54,.48]);
-  await edit("Ластик").click(); await stroke(ink, [.43,.48],[.46,.48]);
-  assert.equal(await review.getByText("Удалить пометку").count(), 0);
-  await edit("Маркер").click(); await stroke(ink, [.41,.48],[.62,.48]);
+  const dimensions = (await output.innerText()).split(" × ").map(Number);
   await page.evaluate(() => {
     window.showSaveFilePicker = async options => {
       if (!await options.startIn.isSameEntry(window.testCatalog)) throw new Error("Unexpected save directory");
@@ -131,5 +150,5 @@ try {
   assert.deepEqual(saved.size, dimensions);
   assert.ok(dimensions.every((n,i) => Math.abs(n-source[i]/2)<=3) && saved.duration > .4);
   assert.deepEqual(errors, []);
-  console.log(`OK · ${native ? "browser tab" : "test pattern"} · ${saved.name} · ${source.join("×")} → ${dimensions.join("×")} · four equal controls and uninterrupted dialogs`);
+  console.log(`OK · ${native ? "browser tab" : "test pattern"} · ${saved.name} · ${source.join("×")} → ${dimensions.join("×")} · three modes, live ink, crop reset and uninterrupted dialogs`);
 } finally { await browser?.close(); await server.close(); }
