@@ -58,6 +58,8 @@ try {
     code: "KeyE", key: "у", ctrlKey: true, bubbles: true, cancelable: true,
   })));
   assert.equal(await russianShortcut(), true);
+  const tabs = page.locator(".tabs-header"), workspace = page.locator(".tabs-viewport");
+  const before = [await tabs.boundingBox(), await workspace.boundingBox()];
   await button("Открыть дополнительные функции").click();
   await button("Записать действия").click();
   const live = page.getByRole("group", { name: "Запись действий", exact: true });
@@ -86,6 +88,11 @@ try {
     assert.ok(hintBox.x >= buttonBox.x + buttonBox.width && hintBox.y < buttonBox.y + buttonBox.height);
   }
   await checkBar();
+  assert.deepEqual([await tabs.boundingBox(), await workspace.boundingBox()], before);
+  const initial = await live.boundingBox(), path = await page.locator(".task-info-path").boundingBox();
+  const center = page.viewportSize().width / 2;
+  assert.ok(Math.abs(initial.x + initial.width/2 - center) < 1 && initial.y === 0);
+  assert.ok(path.x <= center && center <= path.x + path.width && initial.y <= path.y);
   for (const id of ["general", "elements"]) {
     await page.locator(`.tabs-header [data-tab-id="${id}"]`).click();
     await checkBar();
@@ -104,6 +111,14 @@ try {
   }
   const liveInk = about.getByLabel("Рисование поверх Editor");
   const hasInk = () => liveInk.evaluate(c => c.getContext("2d").getImageData(0, 0, c.width, c.height).data.some(v => v));
+  const bar = await live.boundingBox();
+  // Drag the border in marker mode; neither the active tool nor the ink should change.
+  await page.mouse.move(bar.x+2, bar.y+6); await page.mouse.down();
+  await page.mouse.move(682, 601, {steps:12}); await page.mouse.up();
+  const moved = await live.boundingBox();
+  assert.ok(Math.abs(moved.x-680) < 1 && Math.abs(moved.y-595) < 1);
+  assert.ok(Math.abs(moved.width-bar.width) < 1 && moved.height===bar.height);
+  await checkBar("Маркер"); assert.equal(await hasInk(), false);
   await stroke(liveInk, [.38,.32], [.47,.40]); assert.ok(await hasInk());
   assert.equal(await russianShortcut(), false); await checkBar("Текст");
   const field = about.getByRole("textbox", { name: "Текст пометки", exact: true });
@@ -130,6 +145,12 @@ try {
   await button("О программе").click();
   await page.keyboard.press("Control+e"); await page.keyboard.press("Control+e"); await checkBar("Текст");
   await stroke(liveInk, [.37,.59], [.37,.59]); await page.keyboard.insertText("Поле 25");
+  const reopened = await live.boundingBox();
+  assert.ok(Math.abs(reopened.x-moved.x) < 1 && Math.abs(reopened.y-moved.y) < 1);
+  const toolbarBounds = await live.locator("button, kbd").evaluateAll(nodes => nodes.map(node => {
+    const r = node.getBoundingClientRect();
+    return { x:r.x/innerWidth, y:r.y/innerHeight, w:r.width/innerWidth, h:r.height/innerHeight };
+  }));
   assert.equal(await field.evaluate(e => e === document.activeElement), true);
   const labelBounds = await field.evaluate(input => {
     const r = input.getBoundingClientRect();
@@ -191,34 +212,35 @@ try {
     };
   });
   await edit("Сохранить WebM").click(); await review.waitFor({ state: "hidden", timeout: 120000 });
-  const saved = await page.evaluate(async ({ native, labelBounds }) => {
+  const saved = await page.evaluate(async ({ native, regions }) => {
     const file = await (await window.testCatalog.getFileHandle(window.savedName)).getFile();
     const video = document.createElement("video"), url = URL.createObjectURL(file);
     try {
       await new Promise((ok,no) => { video.onloadeddata=ok; video.onerror=no; video.src=url; });
-      const textPixels = [];
+      const yellowPixels = [];
       if (native) {
         const canvas = document.createElement("canvas");
         canvas.width = video.videoWidth; canvas.height = video.videoHeight;
         const ctx = canvas.getContext("2d", {willReadFrequently:true});
-        // Map the actual input rectangle into the central 50% crop.
-        const {x,y,w,h} = labelBounds;
+        // Map the input, relocated mode button and both shortcut labels into the central crop.
         for (const beforeEnd of [.8, .55, .3, .05]) {
           await new Promise(ok => { video.onseeked = ok; video.currentTime = Math.max(.01, video.duration-beforeEnd); });
           ctx.drawImage(video, 0, 0);
-          const area = ctx.getImageData((x-.25)*2*canvas.width, (y-.25)*2*canvas.height, w*2*canvas.width, h*2*canvas.height).data;
-          let count = 0;
-          for (let i=0; i<area.length; i+=4) if (area[i]>180 && area[i+1]>130 && area[i+2]<120) count++;
-          textPixels.push(count);
+          yellowPixels.push(regions.map(({x,y,w,h}) => {
+            const area = ctx.getImageData((x-.25)*2*canvas.width, (y-.25)*2*canvas.height, w*2*canvas.width, h*2*canvas.height).data;
+            let count = 0;
+            for (let i=0; i<area.length; i+=4) if (area[i]>180 && area[i+1]>130 && area[i+2]<120) count++;
+            return count;
+          }));
         }
       }
-      return { name: file.name, size: [video.videoWidth,video.videoHeight], duration: video.duration, textPixels };
+      return { name: file.name, size: [video.videoWidth,video.videoHeight], duration: video.duration, yellowPixels };
     } finally { URL.revokeObjectURL(url); }
-  }, { native, labelBounds });
+  }, { native, regions: [labelBounds, ...toolbarBounds] });
   assert.equal(saved.name, "USER_EDITOR_Проверка.webm");
-  if (native) assert.ok(Math.max(...saved.textPixels) > 20, JSON.stringify({source, labelBounds, saved}));
+  if (native) assert.ok(saved.yellowPixels.some(([label,button,ctrl,esc]) => label>20 && button>20 && ctrl>=5 && esc>=5), JSON.stringify(saved));
   assert.deepEqual(saved.size, dimensions);
   assert.ok(dimensions.every((n,i) => Math.abs(n-source[i]/2)<=3) && saved.duration > .4);
   assert.deepEqual(errors, []);
-  console.log(`OK · ${native ? "browser tab" : "test pattern"} · ${saved.name} · ${source.join("×")} → ${dimensions.join("×")} · four cursors, live ink and Cyrillic text, Ctrl-E and Esc during entry, crop reset and uninterrupted dialogs`);
+  console.log(`OK · ${native ? "browser tab" : "test pattern"} · ${saved.name} · ${source.join("×")} → ${dimensions.join("×")} · four cursors, live text, unchanged layout, toolbar dragged over dialogs${native ? " and decoded in cropped WebM" : ""}`);
 } finally { await browser?.close(); await server.close(); }
