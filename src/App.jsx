@@ -138,7 +138,6 @@ export default function App() {
   const [medNavigation, setMedNavigation] = createSignal(null);
   let medWorker = null;
   let medEditor = null;
-  const [forceSurfaceOpen, setForceSurfaceOpen] = createSignal(false);
   const [forceHelpTopic, setForceHelpTopic] = createSignal(null);
   function checkForceGaps(model) {
     return new Promise((resolve,reject) => {
@@ -157,7 +156,7 @@ export default function App() {
     return {task, version:selectionService.taskDataVersion(), order:medEditor?.recordOrderVersion() ?? 0, general, elements, moves,
       indices:selectedGeometryElementIndices()};
   }
-  const forceSurfaceRequest = createMemo(() => forceSurfaceOpen() ? readForceRequest() : null);
+  const forceSurfaceRequest = createMemo(() => forceHelpTopic() ? readForceRequest() : null);
   async function prepareForceRequest() {
     const task = selectionService.loadedTaskHandle(), version = selectionService.taskDataVersion();
     await editorControllers.get(TABS.ELEMENTS.id)?.flush();
@@ -167,16 +166,11 @@ export default function App() {
   }
   function openForceSurface() {
     setSidePanelOpen(false);
-    if (readForceRequest()) setForceSurfaceOpen(true);
+    if (readForceRequest()) setForceHelpTopic("automatic");
   }
   function openForceHelp(topic) {
-    setForceHelpTopic(topic);
     setSidePanelOpen(false);
-    setForceSurfaceOpen(true);
-  }
-  function closeForceSurface() {
-    setForceSurfaceOpen(false);
-    setForceHelpTopic(null);
+    setForceHelpTopic(topic);
   }
   function saveForceGroups(request, plan) {
     const current = readForceRequest();
@@ -1013,11 +1007,11 @@ export default function App() {
         error={contactError()} notice={contactNotice()} onChange={() => { setContactError(""); setContactNotice(""); }} onApply={addContact} onClose={closeContact}/></Show>
       <UniformFieldCoilDialog open={!!coilTask()} model={modelService.getModel()} busy={coilBusy()}
         error={coilError()} notice={coilNotice()} onApply={addCoil} onClose={closeCoil}/>
-      <Show when={forceSurfaceOpen()}><ForceSurfaceDialog request={forceSurfaceRequest()}
-        helpTopic={forceHelpTopic()} onHelp={setForceHelpTopic} model={modelService.getModel()}
+      <Show when={forceHelpTopic()}>{topic => <ForceSurfaceDialog request={forceSurfaceRequest()}
+        helpTopic={topic()} onTopic={setForceHelpTopic} model={modelService.getModel()}
         tabViewport={tabsViewport} tabHeader={tabsHeader}
         tab={activeTab()} selections={geometrySelections()} readOnly={readOnly()}
-        prepare={prepareForceRequest} onApply={saveForceGroups} onClose={closeForceSurface} /></Show>
+        prepare={prepareForceRequest} onApply={saveForceGroups} onClose={() => setForceHelpTopic(null)} />}</Show>
     </div>
   );
 }
