@@ -1015,6 +1015,7 @@ export default function App() {
         error={coilError()} notice={coilNotice()} onApply={addCoil} onClose={closeCoil}/>
       <Show when={forceSurfaceOpen()}><ForceSurfaceDialog request={forceSurfaceRequest()}
         helpTopic={forceHelpTopic()} onHelp={setForceHelpTopic} model={modelService.getModel()}
+        tabViewport={tabsViewport} tabHeader={tabsHeader}
         tab={activeTab()} selections={geometrySelections()} readOnly={readOnly()}
         prepare={prepareForceRequest} onApply={saveForceGroups} onClose={closeForceSurface} /></Show>
     </div>

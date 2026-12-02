@@ -22,6 +22,40 @@ await server.listen();
 const browser = await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE || undefined,
     args:["--no-sandbox","--disable-dev-shm-usage","--use-angle=swiftshader","--enable-unsafe-swiftshader"]});
 const url = `http://127.0.0.1:${server.httpServer.address().port}/__force-groups`;
+const legacyHint = "При отступе 0 и номерах элементов ≤ 0 задайте оболочку группы на вкладке «Области». Оставьте у всех областей группу 0 для суммарного результата по полному полю. При этом по прежнему можно задавать одну разделяющую поверхность для расчета сил по старой схеме";
+
+async function checkPanelLayout(page, expanded) {
+    await page.waitForFunction(() => {
+        const tab = [...document.querySelectorAll(".tab-content")].find(el => el.getClientRects().length);
+        const panel = document.querySelector(".force-surface-window");
+        return tab && panel && Math.abs(panel.offsetHeight - 0.9 * tab.offsetHeight) <= 2;
+    });
+    const panel = page.locator(".force-surface-window");
+    const groups = await panel.evaluate(el => {
+        function buttons(selector) {
+            return [...el.querySelectorAll(selector)].map(button => {
+                const {top, width} = button.getBoundingClientRect();
+                const text = document.createRange();
+                text.selectNodeContents(button);
+                return {top, width, lines:text.getClientRects().length};
+            });
+        }
+        return {topics:buttons("nav button"), actions:buttons(".force-surface-actions button")};
+    });
+    function equalRow(buttons, count) {
+        assert.equal(buttons.length,count);
+        for (const button of buttons) {
+            assert.ok(Math.abs(button.top-buttons[0].top) < 1);
+            assert.ok(Math.abs(button.width-buttons[0].width) < 1);
+            if (page.viewportSize().width >= 1000) assert.equal(button.lines,1);
+        }
+    }
+    equalRow(groups.actions.slice(1),3);
+    assert.ok(groups.actions[0].width < groups.actions[1].width);
+    if (expanded) equalRow(groups.topics,5);
+    else assert.equal(groups.topics.length,0);
+    return panel.boundingBox();
+}
 
 async function checkForceParameterLabels(page) {
     await page.locator(".tabs-header button").getByText("Общие параметры", {exact:true}).click();
@@ -149,6 +183,8 @@ async function checkMode(offset) {
         await select(1);
         await cardHelp("Номер группы").click();
         await windowBox.getByRole("heading",{name:"Назначение номеров вручную"}).waitFor();
+        const source = windowBox.getByText(/^ШГ с номером 0 участвуют/);
+        assert.match(await source.innerText(),/отдельную поверхность не строят.*за пределами оболочек положительных групп.*оболочка может охватывать элементы с номером 0/);
         assert.match(await windowBox.locator(".force-group-help-hint").innerText(),/группы 7/);
         await button("Закрыть").click();
         await open();
@@ -166,18 +202,30 @@ async function checkMode(offset) {
                     .getRows()[2].getCell("name").setValue("ШГ 3а"));
                 await page.waitForFunction(()=>editorFixture.model().elements[2].name==="ШГ 3а");
                 assert.match(await windowBox.innerText(),/Запомнены для группы 0: 2/);
-                const compact = await windowBox.boundingBox();
+                const compact = await checkPanelLayout(page,false);
                 await toggle.click();
                 await windowBox.getByRole("heading",{name:"Автоматическое построение по контактам"}).waitFor();
-                await page.waitForFunction(rect => {
-                    const box = document.querySelector(".force-surface-window").getBoundingClientRect();
-                    return box.width > rect.width + 100 && box.height > rect.height + 100;
-                },compact);
+                await page.waitForFunction(width => document.querySelector(".force-surface-window").offsetWidth > width + 100,compact.width);
+                const expanded = await checkPanelLayout(page,true);
+                assert.equal(expanded.height,compact.height);
+                if (offset === 0) assert.equal(await windowBox.locator(".force-group-help-hint").innerText(),legacyHint);
                 await tab("Области");
                 await page.locator('.tab-content:visible .tabulator-row [tabulator-field="forceGroup"]').first().waitFor();
                 await page.evaluate(() => editorFixture.tables(".tabulator").find(t =>
                     t.getData().some(r => r.forceGroup === 7)).getRows()[0].select());
-                await cardHelp("Силовая группа").click();
+                // Park the open panel on the side opposite the region card.
+                await toggle.click();
+                await page.waitForFunction(width => document.querySelector(".force-surface-window").offsetWidth === width,compact.width);
+                const fieldHelp = cardHelp("Силовая группа");
+                const fieldBox = await fieldHelp.boundingBox();
+                const title = await windowBox.locator(".floating-window-titlebar").boundingBox();
+                const viewportWidth = page.viewportSize().width;
+                const left = fieldBox.x + fieldBox.width/2 > viewportWidth/2 ? 8 : viewportWidth - compact.width - 8;
+                await page.mouse.move(title.x + 30,title.y + 16);
+                await page.mouse.down();
+                await page.mouse.move(left + 30,title.y + 16,{steps:8});
+                await page.mouse.up();
+                await fieldHelp.click();
                 await windowBox.getByRole("heading",{name:"Площадки на вкладке «Области»"}).waitFor();
                 assert.equal(await windowBox.count(),1);
                 assert.ok(await button("Построить").isDisabled());
@@ -264,11 +312,16 @@ async function checkMode(offset) {
         await page.waitForFunction(async () => JSON.parse((await editorFixture.read("input3XX/kvs.txt")).split("\n")[0]).take === -12);
         await cardHelp("Номер группы").click();
         await page.setViewportSize({width:590,height:460});
+        await checkPanelLayout(page,true);
         await page.waitForFunction(() => {
             const box = document.querySelector(".force-surface-window").getBoundingClientRect();
             const footer = document.querySelector(".force-surface-actions").getBoundingClientRect();
             return box.right <= innerWidth && box.bottom <= innerHeight && footer.bottom <= innerHeight;
         });
+        await page.setViewportSize({width:360,height:640});
+        await checkPanelLayout(page,true);
+        await toggle.click();
+        await checkPanelLayout(page,false);
         await button("Закрыть").click();
         assert.deepEqual(errors,[]);
         console.log(`PASS group-0 selection, signed group edit, rebuild, manual TK assignment, validation and save; offset=${offset}`);
