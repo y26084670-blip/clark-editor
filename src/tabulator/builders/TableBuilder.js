@@ -112,6 +112,12 @@ function recordRowTooltip(schema, cell, tooltip = "") {
     return textTooltip(`Строка №${number}${details}`);
 }
 
+// Omit the fixed width for labels that Tabulator should fit to their text.
+function rowLabelWidthOptions(schema) {
+    const width = schema.config.rowLabelWidth ?? 250;
+    return width === "auto" ? {} : { width };
+}
+
 export const TableBuilder = {
 
     // Единый источник конфигурации ячейки-значения.
@@ -188,9 +194,7 @@ export const TableBuilder = {
             {
                 title: schema.config.rowLabelTitle ?? "Параметр",
                 field: "rowLabel",
-                // No fixed width lets Tabulator measure the longest rendered label.
-                ...(schema.config.rowLabelWidth === "auto"
-                    ? {} : { width: schema.config.rowLabelWidth ?? 250 }),
+                ...rowLabelWidthOptions(schema),
                 headerTooltip: schema.config.rowLabelDescription ?? "",
             },
         ];
@@ -272,7 +276,7 @@ export const TableBuilder = {
                     if (property?.labelColor) label.style.color = property.labelColor;
                     return label;
                 },
-                width: schema.config.rowLabelWidth ?? 250,
+                ...rowLabelWidthOptions(schema),
                 headerTooltip: schema.config.rowLabelDescription ?? "",
             },
 

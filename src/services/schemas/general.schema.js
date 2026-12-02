@@ -65,6 +65,7 @@ export default createSchema({
     storage: STORAGE_TYPES.CLUSTER,
     required: true,
     rowLabelDescription: "Общие параметры модели",
+    rowLabelWidth: "auto",
 
     views: {
         references: {
@@ -159,23 +160,32 @@ export default createSchema({
             minimum: 0,
         },
 
+        evalForce: {
+            type: FIELD_TYPES.BOOLEAN,
+            label: "Сила: Вычисление силы/момента",
+            description: "",
+            default: false,
+            textOn: "Да",
+            textOff: "Нет",
+        },
+
         polusForceX: {
             type: FIELD_TYPES.FLOAT,
-            label: "X - полюс для моментов",
+            label: "Сила: X - полюс для моментов",
             description: "",
             default: 0,
         },
 
         polusForceY: {
             type: FIELD_TYPES.FLOAT,
-            label: "Y - полюс для моментов",
+            label: "Сила: Y - полюс для моментов",
             description: "",
             default: 0,
         },
 
         polusForceZ: {
             type: FIELD_TYPES.FLOAT,
-            label: "Z - полюс для моментов",
+            label: "Сила: Z - полюс для моментов",
             description: "",
             default: 0,
         },
@@ -183,26 +193,20 @@ export default createSchema({
         forceGroupMinGap: {
             optionalOnRead: true,
             type: FIELD_TYPES.FLOAT,
-            label: "Минимальный зазор между силовыми группами, мм",
+            label: "Сила: Минимальный зазор между силовыми группами, мм",
             description: "Команда «Создание силовых групп» объединяет элементы с зазором меньше указанного. При 0 учитывается геометрическая точность определения контакта.",
             default: 2,
             minimum: 0,
         },
 
-        evalForce: {
-            type: FIELD_TYPES.BOOLEAN,
-            label: "Вычисление силы/момента",
-            description: "",
-            default: false,
-            textOn: "Да",
-            textOff: "Нет",
-        },
-
         forceFaceOffset: {
             optionalOnRead: true,
             type: FIELD_TYPES.FLOAT,
-            label: "(3D): Отступ точки вычисления поля от внешней ЭП, мм",
-            description: "При 0 задайте силовые площадки и их номера вручную на вкладке «Области». При положительном отступе решатель строит узлы по внешним ЭП групп и вычисляет поле в воздухе. Начните с 0,001 мм (1 мкм). В узком зазоре решатель может уменьшить отступ до половины его ширины. Применяется в конечной 3D-модели без полной осевой симметрии.",
+            label: "Сила: (3D): Отступ точки вычисления поля от внешней ЭП, мм",
+            labelColor: "#ff6060",
+            description: "При 0 задайте площадки оболочки и их номера на вкладке «Области». В 2D и при полной осевой симметрии используйте 0. "
+                + "В конечной 3D-модели без полной осевой симметрии положительный отступ включает расчёт по внешним ЭП групп. "
+                + "Поле вычисляется в воздухе. Начните с 0,001 мм (1 мкм). В узком зазоре решатель может уменьшить отступ до половины его ширины.",
             default: 0,
             minimum: 0,
             digits: 8,
