@@ -22,7 +22,7 @@ await server.listen();
 const browser = await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE || undefined,
     args:["--no-sandbox","--disable-dev-shm-usage","--use-angle=swiftshader","--enable-unsafe-swiftshader"]});
 const url = `http://127.0.0.1:${server.httpServer.address().port}/__force-groups`;
-const legacyHint = "При отступе 0 и номерах элементов ≤ 0 задайте оболочку группы на вкладке «Области». Оставьте у всех областей группу 0 для суммарного результата по полному полю. При этом по прежнему можно задавать одну разделяющую поверхность для расчета сил по старой схеме";
+const legacyHint = "Прежний способ задания площадок для расчета сил сохраняется. Для этого при отступе 0 (Общие параметры) задайте у всех областей группу 0  и обычную разделяющую поверхность для расчета сил по старой схеме.";
 
 async function checkPanelLayout(page) {
     await page.waitForFunction(() => {
@@ -255,7 +255,7 @@ async function checkMode(offset) {
                 const panelRect = await checkPanelLayout(page);
                 await button("Номера групп").click();
                 await windowBox.getByRole("heading",{name:"Назначение номеров вручную"}).waitFor();
-                if (offset === 0) assert.equal(await windowBox.locator(".force-group-help-hint").innerText(),legacyHint);
+                if (offset === 0) assert.equal(await windowBox.locator(".force-group-help-hint").textContent(),legacyHint);
                 await tab("Области");
                 await page.locator('.tab-content:visible .tabulator-row [tabulator-field="forceGroup"]').first().waitFor();
                 await page.evaluate(() => editorFixture.tables(".tabulator").find(t =>
