@@ -66,6 +66,14 @@ try {
     await control.waitFor();
     assert.equal(await live.getByRole("button").count(), 1);
     const hint = live.getByText("переключение режимов: Ctrl-E, стоп: Esc", { exact: true });
+    const yellow = "rgb(255, 211, 70)";
+    assert.deepEqual(await control.evaluate(button => {
+      const style = getComputedStyle(button);
+      return [style.color, style.borderColor];
+    }), [yellow, yellow]);
+    const keys = await hint.locator("kbd").evaluateAll(items => items.map(key => [key.textContent, getComputedStyle(key).color]));
+    assert.deepEqual(keys, [["Ctrl-E", yellow], ["Esc", yellow]]);
+    assert.notEqual(await hint.evaluate(element => getComputedStyle(element).color), yellow);
     const [buttonBox, hintBox] = await Promise.all([control.boundingBox(), hint.boundingBox()]);
     assert.ok(hintBox.x >= buttonBox.x + buttonBox.width && hintBox.y < buttonBox.y + buttonBox.height);
   }
