@@ -139,6 +139,7 @@ export default function App() {
   let medWorker = null;
   let medEditor = null;
   const [forceSurfaceOpen, setForceSurfaceOpen] = createSignal(false);
+  const [forceHelpTopic, setForceHelpTopic] = createSignal(null);
   function checkForceGaps(model) {
     return new Promise((resolve,reject) => {
       const worker = new Worker(new URL("./workers/forceSurface.worker.js",import.meta.url),{type:"module"});
@@ -151,7 +152,7 @@ export default function App() {
   function readForceRequest() {
     const task = selectionService.loadedTaskHandle();
     const {general, elements, moves} = modelService.getModel();
-    if (!task || !general || !elements?.some(row => row.targ !== 3)
+    if (!task || readOnly() || !general || !elements?.some(row => row.targ !== 3)
       || activeTab() !== TABS.ELEMENTS.id) return null;
     return {task, version:selectionService.taskDataVersion(), order:medEditor?.recordOrderVersion() ?? 0, general, elements, moves,
       indices:selectedGeometryElementIndices()};
@@ -167,6 +168,15 @@ export default function App() {
   function openForceSurface() {
     setSidePanelOpen(false);
     if (readForceRequest()) setForceSurfaceOpen(true);
+  }
+  function openForceHelp(topic) {
+    setForceHelpTopic(topic);
+    setSidePanelOpen(false);
+    setForceSurfaceOpen(true);
+  }
+  function closeForceSurface() {
+    setForceSurfaceOpen(false);
+    setForceHelpTopic(null);
   }
   function saveForceGroups(request, plan) {
     const current = readForceRequest();
@@ -545,6 +555,7 @@ export default function App() {
           schema={schema}
           active={props.active}
           forceMotionWarning={schema.id === TABS.REGIONS.id && props.active && forceMotionWarning()}
+          onForceGroupHelp={openForceHelp}
           onEditMed={openMedFaces}
           onChooseRecordMaterial={(table, row) => openMaterialSelection(table, [row])}
           onEditorReady={controller => {
@@ -1005,7 +1016,9 @@ export default function App() {
       <UniformFieldCoilDialog open={!!coilTask()} model={modelService.getModel()} busy={coilBusy()}
         error={coilError()} notice={coilNotice()} onApply={addCoil} onClose={closeCoil}/>
       <Show when={forceSurfaceOpen()}><ForceSurfaceDialog request={forceSurfaceRequest()}
-        prepare={prepareForceRequest} onApply={saveForceGroups} onClose={() => setForceSurfaceOpen(false)} /></Show>
+        helpTopic={forceHelpTopic()} onHelp={setForceHelpTopic} model={modelService.getModel()}
+        tab={activeTab()} selections={geometrySelections()} readOnly={readOnly()}
+        prepare={prepareForceRequest} onApply={saveForceGroups} onClose={closeForceSurface} /></Show>
     </div>
   );
 }

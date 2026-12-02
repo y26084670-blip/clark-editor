@@ -28,6 +28,7 @@ import {
     VIEW_TYPES,
 } from "../../services/schemas/common/constants";
 import { createSchema } from "../schemaFactory";
+import { forceOffsetLabel, forceOffsetParagraphs } from "../forceGroupHelp.js";
 import {
     measurementCoilRows,
     measurementCoilSummary,
@@ -202,11 +203,10 @@ export default createSchema({
         forceFaceOffset: {
             optionalOnRead: true,
             type: FIELD_TYPES.FLOAT,
-            label: "Сила: (3D): Отступ точки вычисления поля от внешней ЭП, мм",
+            label: forceOffsetLabel,
             labelColor: "#ff6060",
-            description: "При 0 задайте площадки оболочки и их номера на вкладке «Области». В 2D и при полной осевой симметрии используйте 0. "
-                + "В конечной 3D-модели без полной осевой симметрии положительный отступ включает расчёт по внешним ЭП групп. "
-                + "Поле вычисляется в воздухе. Начните с 0,001 мм (1 мкм). В узком зазоре решатель может уменьшить отступ до половины его ширины.",
+            helpTopic: "offset",
+            description: forceOffsetParagraphs.join("\n\n"),
             default: 0,
             minimum: 0,
             digits: 8,

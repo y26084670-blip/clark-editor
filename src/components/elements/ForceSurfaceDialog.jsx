@@ -1,5 +1,6 @@
 import { createEffect, createSignal, onCleanup, Show } from "solid-js";
 import { FloatingWindow } from "../window/FloatingWindow.jsx";
+import { ForceGroupHelp } from "./ForceGroupHelp.jsx";
 import "./ForceSurfaceDialog.css";
 
 export function ForceSurfaceDialog(props) {
@@ -106,18 +107,28 @@ export function ForceSurfaceDialog(props) {
     }
 
     return <FloatingWindow open={true} title="Создание силовых групп" class="force-surface-window"
-        initialWidth={430} initialHeight={195} fixedWidth={430} fixedHeight={195}
+        initialWidth={430} initialHeight={195} fixedWidth={props.helpTopic ? 650 : 430}
+        minHeight={195} fixedHeight={props.helpTopic ? undefined : 195} fitContentHeight={true}
         hideTitleControls={true} storageKey="web-gui:force-groups">
-        <div class="force-surface-dialog">
+        <div class="force-surface-dialog" classList={{"has-help": Boolean(props.helpTopic)}}>
             <div class="force-surface-body">
-                <Show when={props.request} fallback={<span>Откройте вкладку «Элементы» задания.</span>}>
+                <Show when={props.request} fallback={<span>{props.readOnly ? "Задание открыто для просмотра."
+                    : "Для построения групп откройте вкладку «Элементы» задания."}</span>}>
                     <span>{zeroIndices().length ? `Запомнены для группы 0: ${zeroIndices().map(i => i+1).join(", ")}.`
                         : "Чтобы оставить элементы в группе 0, выделите их и нажмите «Перевести в группу 0» до построения. Элементы с отрицательными номерами сохраняют свои номера."}</span>
                 </Show>
                 <Show when={busy() || summary()}><span role="status">{busy() ? "Выполнение…" : summary()}</span></Show>
                 <Show when={error()}><span class="force-surface-error" role="alert">{error()}</span></Show>
             </div>
+            <Show when={props.helpTopic}>{topic =>
+                <ForceGroupHelp topic={topic()} onTopic={props.onHelp} model={props.model}
+                    tab={props.tab} selections={props.selections} />}
+            </Show>
             <div class="force-surface-actions">
+                <button type="button" class="force-surface-help-toggle" aria-label="Справка по группам элементов"
+                    title={props.helpTopic ? "Свернуть справку" : "Развернуть справку по группам элементов"}
+                    aria-expanded={Boolean(props.helpTopic)} aria-controls={props.helpTopic ? "force-group-help" : undefined}
+                    onClick={() => props.onHelp(props.helpTopic ? null : "automatic")}>?</button>
                 <button onClick={transferSelected} disabled={!canTransfer()}>Перевести в группу 0</button>
                 <button onClick={build} disabled={!props.request || busy()}>Построить</button>
                 <button onClick={props.onClose}>Закрыть</button>
