@@ -232,7 +232,11 @@ try {
           yellowPixels.push(regions.map(({x,y,w,h}) => {
             const area = ctx.getImageData((x-.25)*2*canvas.width, (y-.25)*2*canvas.height, w*2*canvas.width, h*2*canvas.height).data;
             let count = 0;
-            for (let i=0; i<area.length; i+=4) if (area[i]>180 && area[i+1]>130 && area[i+2]<120) count++;
+            // VP9 blends chroma on thin text and borders; measure their yellow contrast.
+            for (let i=0; i<area.length; i+=4) {
+              const r=area[i], g=area[i+1], b=area[i+2];
+              if (r>160 && g>120 && r>=g && r-b>45 && g-b>30) count++;
+            }
             return count;
           }));
         }
