@@ -11,7 +11,7 @@ export function ForceSurfaceDialog(props) {
     const [error, setError] = createSignal("");
     let notice, worker, closed = false;
     let task, version, order, rowCount;
-    const panelWidth = () => props.helpTopic ? 900 : 500;
+    const panelWidth = 900;
     const panelHeight = () => Math.round(0.9 * (props.tabViewport.clientHeight - props.tabHeader.offsetHeight));
     const [dialog, setDialog] = createSignal();
     const [contentHeight, setContentHeight] = createSignal();
@@ -127,11 +127,11 @@ export function ForceSurfaceDialog(props) {
     }
 
     return <FloatingWindow open={true} title="Создание силовых групп" class="force-surface-window"
-        initialWidth={panelWidth()} initialHeight={panelHeight()} fixedWidth={panelWidth()}
+        initialWidth={panelWidth} initialHeight={panelHeight()} fixedWidth={panelWidth}
         minHeight={120} fixedHeight={panelHeight()} fitContentHeight={true}
         hideTitleControls={true} storageKey="web-gui:force-groups">
-        <div ref={setDialog} class="force-surface-dialog" classList={{"has-help": Boolean(props.helpTopic)}}
-            style={{"--force-panel-width": `${panelWidth()}px`, height: contentHeight() == null ? "100%" : `${contentHeight()}px`}}>
+        <div ref={setDialog} class="force-surface-dialog"
+            style={{height: contentHeight() == null ? "100%" : `${contentHeight()}px`}}>
             <div class="force-surface-body">
                 <Show when={props.request} fallback={<span>{props.readOnly ? "Задание открыто для просмотра."
                     : "Для построения групп откройте вкладку «Элементы» задания."}</span>}>
@@ -141,15 +141,9 @@ export function ForceSurfaceDialog(props) {
                 <Show when={busy() || summary()}><span role="status">{busy() ? "Выполнение…" : summary()}</span></Show>
                 <Show when={error()}><span class="force-surface-error" role="alert">{error()}</span></Show>
             </div>
-            <Show when={props.helpTopic}>{topic =>
-                <ForceGroupHelp topic={topic()} onTopic={props.onHelp} model={props.model}
-                    tab={props.tab} selections={props.selections} />}
-            </Show>
+            <ForceGroupHelp topic={props.helpTopic} onTopic={props.onTopic} model={props.model}
+                tab={props.tab} selections={props.selections} />
             <div class="force-surface-actions">
-                <button type="button" class="force-surface-help-toggle" aria-label="Справка по группам элементов"
-                    title={props.helpTopic ? "Свернуть справку" : "Развернуть справку по группам элементов"}
-                    aria-expanded={Boolean(props.helpTopic)} aria-controls={props.helpTopic ? "force-group-help" : undefined}
-                    onClick={() => props.onHelp(props.helpTopic ? null : "automatic")}>?</button>
                 <button onClick={transferSelected} disabled={!canTransfer()}>Перевести в группу 0</button>
                 <button onClick={build} disabled={!props.request || busy()}>Построить</button>
                 <button onClick={props.onClose}>Закрыть</button>
