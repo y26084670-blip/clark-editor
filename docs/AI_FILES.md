@@ -1,6 +1,6 @@
 # Карта файлов и компонентов web-gui
 
-Обновлено: 2026-12-01 22:50 UTC+3.
+Обновлено: 2026-12-02 16:01 UTC+3.
 
 ## Интерактивная сцена «Лошадь», 4.90.0
 
@@ -143,7 +143,7 @@
 | Область | Пути и владельцы |
 |---|---|
 | Построение | `src/tabulator/builders/TableBuilder.js` создаёт таблицы по схеме и подсказки номеров записей при `rowNumberTooltip`; `src/services/schemaFactory.js` передаёт настройку. `test/recordRowTooltip.test.js` проверяет реальные схемы и построитель. `src/tabulator/tableOptions.js` владеет общими инвариантными опциями. |
-| Ширина подписей конфигурации | `src/services/schemas/conrab.schema.js` выбирает `rowLabelWidth: "auto"`; `TableBuilder.js` передаёт измерение колонки штатной раскладке Tabulator. |
+| Ширина подписей параметров | `src/services/schemas/general.schema.js` и `src/services/schemas/conrab.schema.js` выбирают `rowLabelWidth: "auto"`. `TableBuilder.js` передаёт измерение колонки штатной раскладке Tabulator. |
 | Разрешение свойств | `src/tabulator/schema/propertyResolver.js` — единственная точка получения эффективного дескриптора свойства для ячейки. |
 | Преобразования | `src/tabulator/converters/` содержит ARRAY/RECORDS/CLUSTER-кодеки, вычисляемые представления, подписи строк и geo-варианты. |
 | Смена типа в таблице | `src/components/editors/DataEditor.jsx` передаёт контекст `cellEdited` в вариантную реакцию; `test/dataEditorVariantChange.test.js` проверяет реальные обработчики, геометрию, историю и ограничения названия. [Контракт](AI_DATA_CONTRACTS.md#element-geometry-examples). |

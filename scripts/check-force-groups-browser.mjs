@@ -7,7 +7,8 @@ import { chooseProjectDisk } from "./browser-project-access.mjs";
 
 const root = fileURLToPath(new URL("../",import.meta.url));
 const {chromium} = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
-const server = await createServer({root,server:{host:"127.0.0.1",port:0},
+const server = await createServer({root,server:{host:"127.0.0.1",port:0,hmr:false},
+    optimizeDeps:{include:["manifold-3d/manifold"]},
     plugins:[{name:"force-groups-fixture",configureServer(dev) {
         dev.middlewares.use(async (req,res,next) => {
             if (req.url !== "/__force-groups") return next();
@@ -20,6 +21,43 @@ await server.listen();
 const browser = await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE || undefined,
     args:["--no-sandbox","--disable-dev-shm-usage","--use-angle=swiftshader","--enable-unsafe-swiftshader"]});
 const url = `http://127.0.0.1:${server.httpServer.address().port}/__force-groups`;
+
+async function checkForceParameterLabels(page) {
+    await page.locator(".tabs-header button").getByText("Общие параметры", {exact:true}).click();
+    const labels = page.locator('.tab-content:visible .tabulator-cell[tabulator-field="rowLabel"]');
+    await labels.getByText("Шаг по времени", {exact:true}).waitFor();
+    const names = await labels.allTextContents();
+    const offsetName = "Сила: (3D): Отступ точки вычисления поля от внешней ЭП, мм";
+    const expected = [
+        "Сила: Вычисление силы/момента", "Сила: X - полюс для моментов",
+        "Сила: Y - полюс для моментов", "Сила: Z - полюс для моментов",
+        "Сила: Минимальный зазор между силовыми группами, мм", offsetName,
+    ];
+    const first = names.indexOf("Шаг по времени") + 1;
+    assert.deepEqual(names.slice(first, first + expected.length), expected);
+    assert.deepEqual(names.filter(name => name.startsWith("Сила: ")), expected);
+    const label = labels.getByText(offsetName, {exact:true});
+    const {color, textWidth, available} = await label.evaluate(span => {
+        const cell = span.parentElement;
+        const style = getComputedStyle(cell);
+        return {color:getComputedStyle(span).color, textWidth:span.getBoundingClientRect().width,
+            available:cell.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)};
+    });
+    assert.equal(color, "rgb(255, 96, 96)");
+    assert.ok(available >= textWidth - 1 && available <= textWidth + 8,
+        `Expected initial column to fit the offset label (${textWidth}px), got ${available}px`);
+    const header = page.locator('.tab-content:visible .tabulator-col[tabulator-field="rowLabel"]').first();
+    const initialWidth = (await header.boundingBox()).width;
+    const handle = header.locator("+ .tabulator-col-resize-handle");
+    const box = await handle.boundingBox();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x - 50, y, {steps:5});
+    await page.mouse.up();
+    assert.ok(Math.abs((await header.boundingBox()).width - (initialWidth - 50)) <= 2);
+    console.log(`PASS six force labels, red offset label, initial width ${initialWidth}px and manual resize`);
+}
 
 async function checkMode(offset) {
     const page = await browser.newPage({viewport:{width:1500,height:1000}});
@@ -53,6 +91,7 @@ async function checkMode(offset) {
         await page.locator("#listProject").selectOption("Project");
         await page.locator("#listTask .task-status-label").filter({hasText:/^Task$/}).dblclick();
         await page.waitForFunction(() => editorFixture.model().elements?.length === 4 && editorFixture.model().regions?.length === 2);
+        await checkForceParameterLabels(page);
         await page.locator(".tabs-header button").getByText("Элементы",{exact:true}).click();
         const open = async () => {
             await page.getByRole("button",{name:"Открыть дополнительные функции"}).click();
