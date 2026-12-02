@@ -55,7 +55,7 @@ export default function App() {
   const [activeTab, setActiveTab] = createSignal(TABS.TASKS.id);
   const [taskActions, setTaskActions] = createSignal(null);
   const [recordingPhase, setRecordingPhase] = createSignal("idle");
-  let actionRecording, recordingToolbar, menuButton;
+  let actionRecording, menuButton;
   const createRecordingEncoder = () => createMovieWebmEncoder({
     workerFactory: () => new Worker(new URL("./workers/actionRecordingWebm.worker.js", import.meta.url), { type: "module" }),
   });
@@ -875,9 +875,7 @@ export default function App() {
           setGeometryViewerOpen((open) => !open);
         }}
       />
-      <div class="action-toolbar-slot editor-recording-slot" ref={recordingToolbar} />
-      <ActionRecording application="Editor" createEncoder={createRecordingEncoder}
-        toolbarSlot={() => recordingToolbar} catalogRoot={taskActions()?.catalogRoot}
+      <ActionRecording application="Editor" createEncoder={createRecordingEncoder} catalogRoot={taskActions()?.catalogRoot}
         bind={value => { actionRecording = value; }} onPhase={setRecordingPhase} />
       <SidePanel
         recordingPhase={recordingPhase()} onRecordActions={() => { setSidePanelOpen(false); actionRecording?.start(menuButton); }}
