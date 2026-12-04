@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "settings": {
+    "only": true,
+    "areas": false,
+    "showSlices": true,
+    "slices": [
+      {
+        "id": 1,
+        "recordIndex": 0,
+        "direction": 2,
+        "discrete": 2,
+        "component": 2
+      }
+    ],
+    "active": 1,
+    "profiles": [
+      {
+        "graphId": 1,
+        "surfaceKey": "elements:0:3:0:0:0:0:0",
+        "instanceKey": "elements:0:3:0:0:0:0",
+        "surfaceComponent": null,
+        "direction": 0,
+        "index": 2,
+        "id": 1,
+        "view": {
+          "windowSize": {
+            "width": 876,
+            "height": 688
+          }
+        }
+      }
+    ],
+    "activeProfile": 1,
+    "expandedProfile": null,
+    "view": {
+      "resultVectorScale": 1.1220184543019633,
+      "resultPalette": "Rainbow",
+      "resultElementsQuantity": "H",
+      "resultRegionsQuantity": "Bs",
+      "resultVirtualQuantity": "none",
+      "elementsMode": "all",
+      "regionsMode": "none",
+      "showLocalSymmetry": true,
+      "showAxialSymmetry": false,
+      "showPeriodicSymmetry": true,
+      "showMirrorSymmetry": true
+    },
+    "selections": {
+      "elements": [],
+      "regions": []
+    }
+  }
+}
