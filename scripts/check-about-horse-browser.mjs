@@ -126,67 +126,25 @@ try {
   assert.equal(await frameElement.count(), 1, "unrelated messages are ignored");
   await frame.waitForFunction(() => window.HorseScene.getState().time >= 9);
   await page.screenshot({ path: `${output}/horse.png` });
-  await frame.waitForFunction(() => window.HorseScene.getState().phase === "interactive", null, { timeout: 20000 });
+  await frame.waitForFunction(() => window.HorseScene.getState().phase === "approaching", null, { timeout: 25000 });
   assert.equal(await frame.evaluate(() => window.HorseScene.getState().introDuration), 18);
-  assert.equal(await frame.evaluate(() => window.HorseScene.getState().duration), null);
-  await frame.waitForFunction(() => window.HorseScene.getState().time >= 25, null, { timeout: 15000 });
-  assert.equal(await frameElement.count(), 1, "interactive scene remains after the old 24-second endpoint");
+  await frame.waitForFunction(() => window.HorseScene.getState().phase === "watching");
+  const point = (x, y) => [frameBounds.x + frameBounds.width * x, frameBounds.y + frameBounds.height * y];
+  await page.mouse.move(...point(.2, .35));
+  const first = await frame.evaluate(() => window.HorseScene.getState());
+  await page.mouse.move(...point(.85, .65));
+  await frame.waitForFunction(gaze => window.HorseScene.getState().gaze.some(
+    (value, axis) => Math.abs(value - gaze[axis]) > .01), first.gaze);
+  assert.deepEqual(await frame.evaluate(() => window.HorseScene.getState().head), first.head,
+    "only the eyes follow the pointer during the close-up");
 
-  // Observe the real bridge API without changing scene behavior. Parent events
-  // represent the owner's header/border; iframe events use its own handlers.
-  await frame.evaluate(() => {
-    const api = window.HorseScene;
-    window.bridgeSamples = [];
-    window.HorseScene = { ...api, pointer: data => { window.bridgeSamples.push(data); return api.pointer(data); } };
-  });
-  const clickSamples = await panel.evaluate(owner => {
-    const frame = owner.querySelector("iframe"), rect = frame.getBoundingClientRect();
-    for (const [type, buttons] of [["pointerdown", 1], ["pointerup", 0]]) {
-      owner.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: rect.left + rect.width * .85,
-        clientY: rect.top + rect.height * .35, buttons }));
-    }
-    return frame.contentWindow.bridgeSamples.slice(-2);
-  });
-  assert.deepEqual(clickSamples.map(sample => [sample.eventType, sample.buttons, sample.inside]),
-    [["pointerdown", 1, true], ["pointerup", 0, true]], "short clicks reach the scene synchronously");
-  near(clickSamples[0].x, .85, "bridge normalized x");
-  near(clickSamples[0].y, .35, "bridge normalized y");
-  assert.equal(await frame.evaluate(() => window.HorseScene.getState().headTracking), true);
-  await panel.evaluate(owner => owner.dispatchEvent(new Event("pointerleave")));
-  assert.deepEqual(await frame.evaluate(() => {
-    const last = window.bridgeSamples.at(-1); return [last.inside, last.buttons];
-  }), [false, 0]);
-  assert.equal(await frame.evaluate(() => window.HorseScene.getState().headTracking), false);
-  await panel.evaluate(owner => {
-    const rect = owner.querySelector("iframe").getBoundingClientRect();
-    owner.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: rect.left + rect.width * .9,
-      clientY: rect.top + rect.height * .3, buttons: 1 }));
-  });
-  await frame.waitForFunction(() => window.bridgeSamples.at(-1)?.buttons === 1);
-  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
-  assert.deepEqual(await frame.evaluate(() => {
-    const last = window.bridgeSamples.at(-1); return [last.inside, last.buttons];
-  }), [false, 0], "focus loss clears held buttons");
-  // The iframe itself receives actual browser pointer input.
-  await page.mouse.click(frameBounds.x + frameBounds.width * .85, frameBounds.y + frameBounds.height * .35);
-  assert.equal(await frame.evaluate(() => window.HorseScene.getState().headTracking), true);
+  await page.mouse.click(...point(.85, .65));
+  await frame.waitForFunction(() => window.HorseScene.getState().blink > .4);
+  await frame.waitForFunction(() => window.HorseScene.getState().blink === 0);
   await page.screenshot({ path: `${output}/interactive.png` });
-  console.log("PASS 18-second intro, unlimited interaction, short clicks, owner coordinates, iframe input, leave and blur");
 
-  // Keep moving over the projected body as it retreats. The real scene owns
-  // all departure/return/dissolve transitions and emits completed itself.
-  await frame.evaluate(() => {
-    window.retreatDriver = setInterval(() => {
-      if (!["interactive", "backing"].includes(window.HorseScene.getState().phase)) {
-        clearInterval(window.retreatDriver); return;
-      }
-      for (let y = .15; y < .96; y += .1) for (let x = .1; x < .96; x += .1) {
-        window.HorseScene.pointer({ x, y, inside: true, buttons: 0, eventType: "pointermove" });
-      }
-    }, 120);
-  });
-  await frame.waitForFunction(() => window.HorseScene.getState().phase === "turning", null, { timeout: 15000 });
-  assert.equal(await frameElement.count(), 1, "departure notification does not remove the scene");
+  await frame.waitForFunction(() => window.HorseScene.getState().phase === "dissolving");
+  assert.equal(await frameElement.count(), 1, "dissolving does not remove the scene early");
   await page.waitForFunction(() => !document.querySelector(".about-horse-frame"), null, { timeout: 45000 });
   assert.ok(await panel.evaluate(el => el.open), "natural completion leaves About open");
   assert.equal(await content.evaluate(el => el.inert), false);
@@ -195,7 +153,7 @@ try {
   assert.equal(await page.evaluate(() => window.testHorseAPI.getState().renderer), null);
   await sameRect(original, "after completion");
   await noSceneListeners();
-  console.log("PASS real retreat, return, dissolution, completed, resource release and restored focus");
+  console.log("PASS close-up, gaze, blink, dissolution, resource release and restored focus");
 
   frame = await start();
   assert.ok(await frame.evaluate(() => window.HorseScene.getState().time < 2), "restart begins at zero");
