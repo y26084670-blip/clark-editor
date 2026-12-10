@@ -21,7 +21,7 @@
 <h2>Как ввести ИИ в проект</h2>
 <p>Назовите результат, который должен увидеть пользователь или получить решатель. Укажите версию, пример задания и наблюдаемый признак успеха. Если задача затрагивает несколько программ, проследите путь одной величины от её ввода до файла результата и экрана Viewer.</p>
 <ol>
-<li>Дайте ИИ доступ к нужному репозиторию. В Editor, solver, model и clark.tests чтение начинается с корневого <code>DOC_POLICY.md</code>. Затем используют <code>README.md</code>, архитектуру, сводку текущего состояния и карту файлов по мере необходимости. В Viewer входом служит раздел «Документация и сборка» в README.</li>
+<li>Дайте ИИ доступ к нужному репозиторию. В разделе clark.analitic/model начните с model/DOC_POLICY.md. В Editor, solver и clark.tests чтение начинается с корневого <code>DOC_POLICY.md</code>. Затем используют <code>README.md</code>, архитектуру, сводку текущего состояния и карту файлов по мере необходимости. В Viewer входом служит раздел «Документация и сборка» в README.</li>
 <li>Попросите назвать документ, который определяет формат или алгоритм, открыть реализацию и существующие проверки. У каждой цитаты должны быть путь и версия. Исторические руководства и результаты помечают датой серии.</li>
 <li>До редактирования получите перечень файлов, влияние на соседние компоненты и способ проверки. После согласования дайте команду на правку. Для итоговой сверки попросите показать разницу, использованный пример, результаты команд и оставшиеся ограничения.</li>
 </ol>
@@ -30,11 +30,12 @@
 <h2>Где искать реализацию</h2>
 <div class="table-scroll"><table><thead><tr><th>Задача</th><th>Репозиторий и точка входа</th><th>Что установить по коду</th></tr></thead><tbody>
 <tr><td>Ввод, проверка и запись задания</td><td><a href="https://github.com/y26084670-blip/clark-editor/blob/main/DOC_POLICY.md">clark-editor</a>. После карты <code>AI_FILES</code> выбрать <code>AI_DATA_CONTRACTS</code>, <code>AI_UI_CONTRACTS</code> или <code>AI_CLARK_INTEGRATION</code>.</td><td>Кто владеет схемой, какие значения принимает редактор и что попадает в input3XX.</td></tr>
-<tr><td>Уравнение или численная схема</td><td><a href="https://github.com/y26084670-blip/model/blob/main/docs/AI_NUMERICAL_CONTRACTS.md">model, карта математических тем</a> и <a href="https://github.com/y26084670-blip/solver/blob/main/docs/AI_NUMERICAL_CONTRACTS.md">solver, численные контракты</a>.</td><td>Статус вывода в model, действующая ветвь алгоритма в solver, единицы, ограничения и данные для проверки.</td></tr>
+<tr><td>Уравнение или численная схема</td><td><a href="https://github.com/y26084670-blip/clark.analitic/blob/main/model/docs/AI_NUMERICAL_CONTRACTS.md">clark.analitic/model, карта математических тем</a> и <a href="https://github.com/y26084670-blip/solver/blob/main/docs/AI_NUMERICAL_CONTRACTS.md">solver, численные контракты</a>.</td><td>Статус вывода в clark.analitic/model, действующая ветвь алгоритма в solver, единицы, ограничения и данные для проверки.</td></tr>
 <tr><td>Графики, 3D и диапазоны</td><td><a href="https://github.com/y26084670-blip/clark-viewer#readme">clark-viewer</a>. В <code>docs/</code> есть <code>AI_3D_RENDERING</code>, <code>AI_CHART_RENDERING</code>, <code>AI_RESULT_RANGES</code>.</td><td>Какую величину записал решатель, какие шаги и компоненты читает Viewer и как формируется шкала.</td></tr>
 <tr><td>Регрессия и сопоставление</td><td><a href="https://github.com/y26084670-blip/clark.tests/blob/main/regression/README.md">clark.tests, каталог regression</a>, затем контракт конкретной задачи.</td><td>Версия входов и эталона, сетка, выборка, величина, единицы и метрика согласия.</td></tr>
-<tr><td>Подготовка примера или входных файлов</td><td><a href="https://github.com/y26084670-blip/clark.knowledge/tree/main/using">clark.knowledge/using</a>. В нём есть каталог 99 архивов, разборы и описание происхождения.</td><td>Какое задание сохранено, есть ли материалы и результаты. Для формата обратиться к Editor, для физического смысла — к solver.</td></tr>
+<tr><td>Подготовка примера или входных файлов</td><td><a href="https://github.com/y26084670-blip/clark.analitic/tree/main/knowledge/using">clark.analitic/knowledge/using</a>. В нём есть каталог 99 архивов, разборы и описание происхождения.</td><td>Какое задание сохранено, есть ли материалы и результаты. Для формата обратиться к Editor, для физического смысла — к solver.</td></tr>
 </tbody></table></div>
+<p>Актуальные <a href="https://github.com/y26084670-blip/solver/tree/main/docs">Word-руководства Solver</a> включают <a href="https://github.com/y26084670-blip/solver/blob/main/docs/CLARK_model_HTS.docx">описание модели ВТСП</a>.</p>
 <p>Для обращения к закрытым репозиториям нужен доступ участника проекта. Содержание пользовательских уроков, четыре комплекта входов и <a href="theory.html">теория</a> доступны из самой справки.</p>
 </section>
 <section class="chapter" id="dev-fmm">
@@ -323,7 +324,7 @@ TEAM7 и исторический контроль</a></p>
 куб MUFEM и параметры расчёта</a></p>
 <p><a href="https://github.com/Raiden-Numerics/mufem/blob/da4195c45b355116bc427666e249f49e84c5e20d/Electromagnetics/Berger_2017_HTS_Cube/README.md" target="_blank" rel="noopener noreferrer">Описание
 материального закона внешнего куба</a></p>
-<p><a href="https://github.com/y26084670-blip/clark.tests/blob/main/regression/hts_benchmark5/docs/AI_BENCHMARK.md" target="_blank" rel="noopener noreferrer">Архив
+<p><a href="https://github.com/y26084670-blip/clark.tests/blob/62957d4f7d5a2f79f0a8eddb6a4c91d529de458c/regression/hts_benchmark5/docs/AI_BENCHMARK.md" target="_blank" rel="noopener noreferrer">Архив
 прежних исходных данных Benchmark
 5</a></p>
 <p><a href="https://github.com/y26084670-blip/solver/blob/ab322751dc1756471b657902f675f12cac514693/src/vsolver/02_current_newton.jl" target="_blank" rel="noopener noreferrer">Полная

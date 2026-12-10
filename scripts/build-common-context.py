@@ -1,162 +1,184 @@
-"""Build or verify both shared CLARK context ZIPs distributed by the Editor."""
+"""Rebuild or verify the three current Editor context and sketch downloads."""
 import argparse
 import hashlib
 import io
 import json
-import subprocess
-import sys
-import tempfile
 from pathlib import Path
+import re
+import subprocess
+import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-
 ROOT = Path(__file__).resolve().parents[1]
-MAIN = Path("public/geometry/01_CLARK_Context.zip")
-FLAT = Path("public/geometry/01_CLARK_Context_alt.zip")
-# Both 1.3 distributions, including the text/PDF conversion and its page references.
-BASE = "84b1f3c125af6b831967fdb75a1fada41850063b"
-MAIN_SHA256 = "b9236ab4b88b529204a2f31d2c8a787ed73da354b10446ef3dd0f0ec31e169ae"
-FLAT_SHA256 = "3d232e8df5de0ff4fc7e192d470051a9d985b820de565504b7a54ba19195d514"
-VERSION = "1.3.2"
-DATE = "2026-12-01"
-STAMP = "Обновлено: 2026-12-01 22:50 UTC+3."
-
-FACT_RULE = (
-    "Когда вопрос касается поведения CLARK, сверь значение параметра или команды со справкой соответствующей версии. "
-    "Для этого определения укажи файл и раздел. Дальнейшие выводы делай из определения и условий задачи. "
-    "Если вывод требует дополнительного физического предположения, назови его. "
-    "Если определение найти не удалось, укажи, какое свойство осталось непроверенным."
-)
-SYMMETRY_TERMS = "Локальная азимутальная симметрия, образы ШГ, ось поворота, ls/yl, as/ya, kya"
-SYMMETRY_LOOKUP = (
-    "Если в вопросе встречается «локальная азимутальная симметрия» или речь идёт об образах ШГ, "
-    "оси поворота, параметрах ls/yl, as/ya или kya, открой"
-)
-SYMMETRY_ROWS = "Сопоставь строки «Локальная геометрическая» и «Азимутальная». Проверь ось поворота и связь источников образов."
-THEORY = "reference/user-guide/theory.html#model-symmetries"
-FLAT_START = "01_CLARK_START.txt"
+ASSETS = Path("public/geometry")
+MAIN = ASSETS / "01_CLARK_Context.zip"
+FLAT = ASSETS / "01_CLARK_Context_alt.zip"
+SKETCH = ASSETS / "02_CLARK_Sketch_Request.zip"
+BASE = "c27f3911bba03e73c6ff6b0b40926e0ca3b92cbf"
+PREVIOUS = {
+    MAIN: "717a1f1836ed965d242c1f7589502a63ebf8fe499c7fa546477ab1100b3d9f37",
+    FLAT: "30ce0d7f59932c8e240a4ce8c2929fa8ebdba63c5e2d0f6723d9b20b0f949b4e",
+    SKETCH: "0b6b749c9dc32c2303f095195a2b3ddd057fa97b63882c50c18960967fe6c0ae",
+}
+VERSION = "1.3.3"
+DATE = "2026-12-11"
+EDITOR_VERSION = "4.135.4"
+GITHUB = "https://github.com/y26084670-blip/"
+IMPORT = "d3a9f09e90596ca910bf5cfbe8a157dd4effa672"
+ARCHIVED_TEST = "62957d4f7d5a2f79f0a8eddb6a4c91d529de458c"
+HTS = GITHUB + "solver/blob/main/docs/CLARK_model_HTS.docx"
+GUIDES = GITHUB + "solver/tree/main/docs"
+PROFILE = "data/ai-context/AI_SKETCH_CONTEXT.md"
+LOCK = "data/ai-context/source-lock.json"
+RUNTIME = "runtime/editor/"
+DONOR = re.compile(r"(https://github\.com/y26084670-blip/)(model|clark\.knowledge)/(blob|tree)/(main|[0-9a-f]{40})/")
 
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def read_release(path, checksum):
+def read_release(path):
     data = subprocess.check_output(["git", "show", f"{BASE}:{path.as_posix()}"], cwd=ROOT)
-    if sha(data) != checksum:
-        raise ValueError(f"Unexpected checksum for {path} at {BASE}")
+    if sha(data) != PREVIOUS[path]:
+        raise ValueError(f"Unexpected base archive: {path}")
     with ZipFile(io.BytesIO(data)) as archive:
         return {name: archive.read(name) for name in archive.namelist()}
 
 
-def refresh_contract(entries):
-    with tempfile.TemporaryDirectory() as temp:
-        root = Path(temp)
-        for name, data in entries.items():
-            if name.startswith(("runtime/", "tools/", "examples/", "schemas/")):
-                dest = root / name
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(data)
-        subprocess.run(["node", "--no-warnings", "--loader", "./tools/source-loader.mjs",
-                        "tools/export_contract.mjs"], check=True, cwd=root, stdout=subprocess.DEVNULL)
-        subprocess.run([sys.executable, "tools/check_force_examples.py"], check=True, cwd=root,
-                       stdout=subprocess.DEVNULL)
-        for name in ("schemas/storage-contract.json", "schemas/geometry-variants.json"):
-            entries[name] = (root / name).read_bytes()
+def new_address(match):
+    host, source, kind, ref = match.groups()
+    dest = "knowledge" if source == "clark.knowledge" else "model"
+    revision = "main" if ref == "main" else IMPORT
+    return f"{host}clark.analitic/{kind}/{revision}/{dest}/"
 
 
-def edit(entries, name, old, new):
-    text = entries[name].decode()
-    if text.count(old) != 1:
-        raise ValueError(f"Expected exactly one occurrence of {old[:80]!r} in {name}")
-    entries[name] = text.replace(old, new).encode()
+def source_links(text):
+    text = DONOR.sub(new_address, text)
+    text = text.replace(GITHUB + "clark.tests/blob/main/regression/hts_benchmark5/",
+                        GITHUB + f"clark.tests/blob/{ARCHIVED_TEST}/regression/hts_benchmark5/")
+    for old, new in (
+        ("clark.knowledge/using", "clark.analitic/knowledge/using"),
+        ("[clark.knowledge](", "[clark.analitic/knowledge]("),
+        ("сохранённым в <code>clark.knowledge</code>", "сохранённым в <code>clark.analitic/knowledge</code>"),
+        ("сохранённым в `clark.knowledge`", "сохранённым в `clark.analitic/knowledge`"),
+        ("`using/packages/sketch-context.md` из clark.knowledge",
+         "`knowledge/using/packages/sketch-context.md` из clark.analitic"),
+        ("В Editor, solver, model и clark.tests чтение начинается",
+         "В разделе clark.analitic/model начните с model/DOC_POLICY.md. В Editor, solver и clark.tests чтение начинается"),
+        ("Статус вывода в model,", "Статус вывода в clark.analitic/model,"),
+        ("model, карта математических тем", "clark.analitic/model, карта математических тем"),
+    ):
+        text = text.replace(old, new)
+    return text
 
 
-def section_text(text, start, end):
-    if text.count(start) != 1:
-        raise ValueError(f"Expected one section starting with {start!r}")
-    tail = text.split(start, 1)[1]
-    result, sep, _ = tail.partition(end)
-    if not sep:
-        raise ValueError(f"Missing section terminator {end!r}")
-    return result
+def guide_sources(text, name):
+    text = source_links(text)
+    if name.endswith("developer.html"):
+        text = text.replace("<p>Для обращения к закрытым репозиториям",
+                            '<p>Актуальные <a href="' + GUIDES + '">Word-руководства Solver</a> включают '
+                            '<a href="' + HTS + '">описание модели ВТСП</a>.</p>\n<p>Для обращения к закрытым репозиториям')
+    if name.endswith("theory.html"):
+        text = text.replace("законы токовой подсистемы ВТСП</h3>",
+                            'законы токовой подсистемы ВТСП</h3>\n<p><a href="' + HTS
+                            + '">Материальная модель ВТСП и её параметры в Solver (Word)</a>.</p>')
+    return text
 
 
-def import_help_revisions():
-    # Keep the versioned guide and its flat text / PDF illustration references.
-    # These fragments are plain text or Markdown in both representations.
-    guide = (ROOT / "docs/user-guide/user.html").read_text(encoding="utf-8")
-    ui = (ROOT / "docs/AI_UI_CONTRACTS.md").read_text(encoding="utf-8")
-    html = "reference/user-guide/user.html"
-    flat = "03_CLARK_Editor_Viewer.txt"
-    return [
-        (html, flat, "подготовить запрос к ИИ по эскизу или сетке, импортировать FEMM и STEP.",
-         section_text(guide, '<li><a href="#task-sketch">Подготовка геометрии</a> — ', '</li>')),
-        (html, flat, "Итог — 8972 магнитных ЭО и 378 токовых.",
-         section_text(guide, "<code>[1, 3, 7]</code> и сохраните модель. ", " Штатный профильный импорт")),
-        (html, flat, "Скачайте общий ИИ-контекст 1.3", f"Скачайте общий ИИ-контекст {VERSION}"),
-        (html, flat, "скачайте общий контекст v1.3", f"скачайте общий контекст v{VERSION}"),
-        ("reference/AI_UI_CONTRACTS.md", "05_CLARK_Interface.txt",
-         "На вкладке «Выбор задания» раздел «Подготовка геометрии» предлагает запрос по эскизу, запрос по сетке и прямой импорт.",
-         section_text(ui, "## Подготовка геометрии — 4.127.6\n\n", " Для подготовки и скачивания ZIP")),
-    ]
+def json_bytes(value):
+    return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode()
 
 
-def main_entries(seed, revisions):
+def primary(seed, profile, lock):
     entries = seed.copy()
     meta = json.loads(entries.pop("PACKAGE.json"))
-    refresh_contract(entries)
-    entries["AI_GEOMETRY_IMPORT.md"] = (ROOT / "scripts/solver-context/text/AI_GEOMETRY_IMPORT.md").read_bytes()
-    for name, _, old, new in revisions:
-        edit(entries, name, old, new)
-    edit(entries, "START.txt", "В ответе о программе указывай файл и раздел, на которые опираешься.", FACT_RULE)
-    edit(entries, "START.txt", "Если приложен только этот архив,",
-         f"{SYMMETRY_LOOKUP} раздел «Виды симметрий» ({THEORY}). {SYMMETRY_ROWS}\n\n"
-         "Если приложен только этот архив,")
-    edit(entries, "AI_SOLVER_CONTEXT.md", "Общий контекст 1.3.", f"Общий контекст {VERSION}.")
-    edit(entries, "AI_SOLVER_CONTEXT.md", "| Подготовить геометрию по эскизу |",
-         f"| {SYMMETRY_TERMS} | [Виды симметрий]({THEORY}). {SYMMETRY_ROWS} |\n"
-         "| Подготовить геометрию по эскизу |")
-    edit(entries, "README.md", "# Общий контекст CLARK 1.3\n", f"# Общий контекст CLARK {VERSION}\n")
-    edit(entries, "README.md", "Выполни START.txt из архива 01",
-         "Открой START.txt в приложенном архиве CLARK и выполни его инструкцию.")
-    for name in ("AI_SOLVER_CONTEXT.md", "README.md"):
-        edit(entries, name, "Обновлено: 2026-11-30 13:32 UTC+3.", STAMP)
-    meta.update(version=VERSION, release_date=DATE, base_package_sha256=MAIN_SHA256,
-                planar_import_verification_editor_version="4.129.1",
+    for name in ("reference/AI_CLARK_INTEGRATION.md", "reference/AI_GEOMETRY_GENERATION.md",
+                 "reference/user-guide/developer.html", "reference/user-guide/theory.html",
+                 "reference/user-guide/user.html"):
+        entries[name] = guide_sources(entries[name].decode(), name).encode()
+    for name in ("README.md", "START.txt", "AI_SOLVER_CONTEXT.md", "reference/user-guide/user.html"):
+        entries[name] = entries[name].decode().replace("1.3.2", VERSION).replace(
+            "Обновлено: 2026-12-01 22:50 UTC+3.", "Обновлено: 2026-12-11 UTC+3.").encode()
+    entries[RUNTIME + PROFILE] = profile
+    entries[RUNTIME + LOCK] = lock
+    contract = json.loads(entries["schemas/storage-contract.json"])
+    contract["sourceLock"] = json.loads(lock)
+    entries["schemas/storage-contract.json"] = json_bytes(contract)
+    meta.update(version=VERSION, release_date=DATE, base_package_sha256=PREVIOUS[MAIN],
                 files=[{"path": name, "sha256": sha(data)} for name, data in sorted(entries.items())])
-    entries["PACKAGE.json"] = (json.dumps(meta, ensure_ascii=False, indent=2) + "\n").encode()
+    entries["PACKAGE.json"] = json_bytes(meta)
     return entries
 
 
-def flat_entries(seed, main, main_checksum, revisions):
-    entries = read_release(FLAT, FLAT_SHA256)
-    for name in entries:
-        if name.endswith(".txt"):
-            edit(entries, name, "Общий контекст CLARK 1.3  |  2026-11-30",
-                 f"Общий контекст CLARK {VERSION}  |  {DATE}")
-    edit(entries, FLAT_START, "В комплекте отдельных файлов CLARK 1.3 сокращения",
-         f"В комплекте отдельных файлов CLARK {VERSION} сокращения")
-    edit(entries, FLAT_START, "Контекст CLARK 1.3 готов", f"Контекст CLARK {VERSION} готов")
-    edit(entries, FLAT_START, "В ответе указывай файл и раздел, на которые опираешься.", FACT_RULE)
-    edit(entries, FLAT_START, "## Первое сообщение для чата",
-         f"{SYMMETRY_LOOKUP} 04_CLARK_Theory.txt, раздел «Виды симметрий» "
-         f"[#model-symmetries]. {SYMMETRY_ROWS}\n\n## Первое сообщение для чата")
-    edit(entries, FLAT_START, "слабая форма JWeak1, интегральная запись",
-         "виды симметрий и связь источников образов, слабая форма JWeak1, интегральная запись")
-    edit(entries, FLAT_START, "Общий контекст 1.3 от 30.11.2026.", f"Общий контекст {VERSION} от 01.12.2026.")
-    edit(entries, FLAT_START, "09_CLARK_Illustrations.pdf — иллюстрации к справке",
-         "09_CLARK_Illustrations.pdf — иллюстрации к справке из выпуска 1.3")
-    edit(entries, FLAT_START, MAIN_SHA256, main_checksum)
-    for _, name, old, new in revisions:
-        edit(entries, name, old, new)
-    geometry_file = "AI_GEOMETRY_IMPORT.md"
-    edit(entries, "02_CLARK_Geometry.txt", seed[geometry_file].decode(), main[geometry_file].decode())
-    # The flat index quotes these four original files verbatim, including the main manifest.
-    for name in ("AI_SOLVER_CONTEXT.md", "START.txt", "README.md", "PACKAGE.json"):
-        marker = f"<<<CLARK FILE {name}>>>\n"
-        edit(entries, FLAT_START, marker + seed[name].decode(), marker + main[name].decode())
+def flat(seed, main, checksum):
+    entries = read_release(FLAT)
+    for name, data in list(entries.items()):
+        if not name.endswith(".txt"):
+            continue
+        text = data.decode()
+        text = source_links(text)
+        if name == "03_CLARK_Editor_Viewer.txt":
+            text = text.replace("Для обращения к закрытым репозиториям",
+                                f"Актуальные Word-руководства Solver: {GUIDES}\nМодель ВТСП: {HTS}\n\n"
+                                "Для обращения к закрытым репозиториям")
+        if name == "04_CLARK_Theory.txt":
+            text = text.replace("[#b_model_hts] [#model-hts]\n", f"[#b_model_hts] [#model-hts]\n\nМодель ВТСП в Solver (Word): {HTS}\n")
+        text = text.replace("1.3.2  |  2026-12-01", f"{VERSION}  |  {DATE}")
+        text = text.replace("Общий контекст 1.3.2 от 01.12.2026.", f"Общий контекст {VERSION} от 11.12.2026.")
+        text = text.replace("CLARK 1.3.2", "CLARK " + VERSION).replace("контекст v1.3.2", "контекст v" + VERSION)
+        text = text.replace("ИИ-контекст 1.3.2", "ИИ-контекст " + VERSION)
+        text = text.replace(PREVIOUS[MAIN], checksum)
+        # The flat edition embeds full source files between these markers.
+        for path, content in main.items():
+            marker = f"<<<CLARK FILE {path}>>>\n"
+            if content != seed[path] and marker in text:
+                start = text.index(marker) + len(marker)
+                end = text.index(f"\n<<<CLARK END {path}>>>", start)
+                text = text[:start] + content.decode() + text[end:]
+        entries[name] = text.encode()
     return entries
+
+
+BUILD_SKETCH = """
+import fs from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { buildSketchRequest } from './src/services/sketchRequestService.js';
+import { getSketchContext } from './src/services/sketchContextService.js';
+const example = JSON.parse(readFileSync(0, 'utf8'));
+const image = new File([await fs.readFile('frame.svg')], 'frame.svg', {type:'image/svg+xml'});
+const built = await buildSketchRequest(
+  {files:[image], title:example.title, description:example.description, context:getSketchContext(), separateContext:true},
+  {requestId:example.id, createdAt:example.createdAt}
+);
+await fs.writeFile('example.zip', new Uint8Array(await built.zip.arrayBuffer()));
+"""
+
+
+def sketch(profile, lock):
+    seed = read_release(SKETCH)
+    condition = seed["REQUEST.md"].decode().split("## Условие пользователя\n\n", 1)[1].split("\n## Эскизы", 1)[0].strip()
+    title, description = condition.split("\n\n", 1)
+    args = {"title": title.removeprefix("Название: "), "description": description,
+            "id": json.loads(seed["context-lock.json"])["requestId"], "createdAt": DATE + "T00:00:00.000Z"}
+    # This release changes documentation and profile data only. Reuse its exact JS sources
+    # at BASE, so later changes to the Editor cannot alter the published teaching example.
+    tree = subprocess.check_output(["git", "archive", "--format=zip", BASE, "src/services", "src/tabulator/converters/geoVariantCodec.js",
+                                    "scripts/solver-context/tools/source-loader.mjs", "package.json"], cwd=ROOT)
+    with tempfile.TemporaryDirectory() as temp:
+        dest = Path(temp)
+        with ZipFile(io.BytesIO(tree)) as archive:
+            archive.extractall(dest)
+        metadata = json.loads((dest / "package.json").read_bytes())
+        metadata["version"] = EDITOR_VERSION
+        (dest / "package.json").write_bytes(json_bytes(metadata))
+        (dest / PROFILE).parent.mkdir(parents=True, exist_ok=True)
+        (dest / PROFILE).write_bytes(profile)
+        (dest / LOCK).write_bytes(lock)
+        (dest / "frame.svg").write_bytes(seed["sketch/01.svg"])
+        subprocess.run(["node", "--no-warnings", "--loader", "./scripts/solver-context/tools/source-loader.mjs",
+                        "--input-type=module", "-e", BUILD_SKETCH], cwd=dest, input=json_bytes(args), check=True)
+        return (dest / "example.zip").read_bytes()
 
 
 def pack(entries):
@@ -172,14 +194,18 @@ def pack(entries):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="rebuild and compare both ZIPs without writing")
+    parser.add_argument("--check", action="store_true", help="compare rebuilt downloads without writing")
     args = parser.parse_args()
-    seed = read_release(MAIN, MAIN_SHA256)
-    revisions = import_help_revisions()
-    entries = main_entries(seed, revisions)
-    primary = pack(entries)
-    flat = pack(flat_entries(seed, entries, sha(primary), revisions))
-    for path, data in ((MAIN, primary), (FLAT, flat)):
+    profile, lock = (ROOT / PROFILE).read_bytes(), (ROOT / LOCK).read_bytes()
+    source = json.loads(lock)
+    blob = hashlib.sha1(b"blob " + str(len(profile)).encode() + b"\0" + profile).hexdigest()
+    if sha(profile) != source["sha256"] or blob != source["git_blob_sha1"]:
+        raise ValueError("Profile differs from its source lock")
+    seed = read_release(MAIN)
+    entries = primary(seed, profile, lock)
+    common = pack(entries)
+    products = {MAIN: common, FLAT: pack(flat(seed, entries, sha(common))), SKETCH: sketch(profile, lock)}
+    for path, data in products.items():
         target = ROOT / path
         if args.check:
             if target.read_bytes() != data:
@@ -190,7 +216,7 @@ def main():
             prepared = Path(temp.name)
             prepared.chmod(0o644)
             prepared.replace(target)
-        print(f"{path}  v{VERSION}  {len(data)} bytes  SHA-256 {sha(data)}")
+        print(f"{path}  {len(data)} bytes  SHA-256 {sha(data)}")
 
 
 if __name__ == "__main__":

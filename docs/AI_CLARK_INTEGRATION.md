@@ -64,7 +64,7 @@ verified, deletionStarted, sourceRemoved для обновления интер�
 | sketch/01.png и т. п. | Исходные байты выбранных файлов; исходные имена сохранены в manifest. |
 
 `data/ai-context/AI_SKETCH_CONTEXT.md` — побайтовая поставочная копия
-`using/packages/sketch-context.md` из clark.knowledge. `source-lock.json`
+`knowledge/using/packages/sketch-context.md` из clark.analitic. `source-lock.json`
 фиксирует ревизию источника, Git blob и SHA-256; сборщик проверяет SHA-256.
 Обновление профиля требует сверки и изменения обоих репозиториев, не сетевого
 чтения изменяемой ветки во время запроса.
