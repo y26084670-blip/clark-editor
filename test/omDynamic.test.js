@@ -13,6 +13,23 @@ test("dynamic preset derives both body ports from IDs and contact groups", () =>
   assert.throws(check,/группа 4/);
   data.bodies[1].groups = [99]; assert.throws(check,/отсутствует/);
 });
+test("load table arguments and spring data match the body constraint", () => {
+  const data = structuredClone(preset.data);
+  const body = data.bodies[0];
+  const check = () => validateOMInputs(preset.selection, data, preset.coupling, preset);
+  body.springs = [{anchor:[0,0,0], point:[0,1,0], restLength:0.1, stiffness:10}];
+  body.loads = [{force:[0,0,1], argument:"speed", scale:[[0,0],[1,1]]}];
+  assert.doesNotThrow(check);
+  body.springs[0].restLength = -1;
+  assert.throws(check, /длину/);
+  body.springs[0].restLength = 0;
+  body.constraint = {kind:"free"};
+  assert.throws(check, /ось/);
+  body.loads[0].argument = "vx";
+  assert.doesNotThrow(check);
+  body.loads[0].scale = [];
+  assert.throws(check, /хотя бы одну/);
+});
 test("optional simultaneous electrical branches reference the circuit ports only", () => {
   const data=structuredClone(preset.data), coupling=structuredClone(preset.coupling);
   data.circuit={phases:1,parallel:1,floatingNeutral:false,branches:[{L_H:1,R_Ohm:2}],emf:[{pulse:1,amplitude:2}]};

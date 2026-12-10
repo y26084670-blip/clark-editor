@@ -5,6 +5,7 @@ const vector = (value, n, label) => {
   if (!Array.isArray(value) || value.length !== n) fail(`${label}: требуется ${n} компонент.`);
   value.forEach(x => scalar(x, label));
 };
+const loadArguments = new Set(["time", "x", "y", "z", "vx", "vy", "vz", "wx", "wy", "wz", "coordinate", "speed"]);
 const matrix = (value, label) => {
   if (!Array.isArray(value) || value.length !== 3) fail(`${label}: требуется матрица 3 × 3.`);
   value.forEach(row => vector(row, 3, label));
@@ -44,13 +45,26 @@ export function validateDynamicBodies(data, capacity, task, amplitudes) {
     if (c.axis !== undefined) { vector(c.axis, 3, "Ось"); if (!Math.hypot(...c.axis)) fail("Нулевая ось связи."); }
     if (c.origin !== undefined) vector(c.origin, 3, "Точка оси");
     for (const key of ["coordinate", "speed", "drive", "damping"]) if (c[key] !== undefined) scalar(c[key], key);
+    if (c.damping < 0) fail("Вязкое трение опоры должно быть неотрицательным.");
+    for (const spring of body.springs ?? []) {
+      vector(spring.anchor, 3, "Неподвижная опора пружины");
+      if (spring.point !== undefined) vector(spring.point, 3, "Точка крепления пружины");
+      for (const value of [spring.restLength, spring.stiffness, spring.damping ?? 0]) {
+        if (!Number.isFinite(value) || value < 0) fail("Проверьте свободную длину, жёсткость и вязкость пружины.");
+      }
+    }
     for (const load of body.loads ?? []) {
+      const argument = load.argument ?? "time";
+      if (!loadArguments.has(argument)) fail("Неизвестный аргумент таблицы нагрузки.");
+      if (kind === "free" && ["coordinate", "speed"].includes(argument)) fail("Для обобщённой координаты или скорости задайте ось или направляющую.");
       if (!["world", "body"].includes(load.frame ?? "world")) fail("Для нагрузки задайте world или body.");
       for (const key of ["force", "torque", "point"]) if (load[key] !== undefined) vector(load[key], 3, key);
+      const table = load.scale ?? [[0, 1]];
+      if (!Array.isArray(table) || !table.length) fail("Таблица нагрузки должна содержать хотя бы одну точку.");
       let last = -Infinity;
-      for (const pair of load.scale ?? [[0, 1]]) {
+      for (const pair of table) {
         vector(pair, 2, "Таблица нагрузки");
-        if (pair[0] <= last) fail("Время нагрузки должно возрастать.");
+        if (pair[0] <= last) fail("Аргумент таблицы нагрузки должен возрастать.");
         last = pair[0];
       }
     }
