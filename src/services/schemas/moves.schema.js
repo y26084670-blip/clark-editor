@@ -51,6 +51,7 @@ export default createSchema({
     required: false,
 
     views: {
+        storageTooltips: ["angle", "position"],
         clipboardTables: [{
             property: "angle",
             label: "Заменить повороты значениями из буфера",

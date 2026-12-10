@@ -91,6 +91,7 @@ export default createSchema({
     required: false,
 
     views: {
+        storageTooltips: ["v"],
         main: {
             property: "v",
         },

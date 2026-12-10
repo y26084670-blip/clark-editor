@@ -57,6 +57,7 @@ export default createSchema({
     stretchLastColumn: true,
 
     views: {
+        storageTooltips: ["impuls"],
         clipboardTables: [{
             property: "impuls",
             label: "Заменить импульс значениями из буфера",
