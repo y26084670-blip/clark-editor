@@ -3,6 +3,10 @@
 Обновлено: 2026-12-01 22:50 UTC+3.
 
 <a id="planar-verification-132"></a>
+## Проверка путей в контексте 1.3.3
+
+Скрипт `scripts/build-common-context.py --check` сверяет основной и альтернативный комплекты и учебный ZIP по эскизу. В профиле и схеме хранения указан source-lock объединённого репозитория. Архивы примеров доступны под `knowledge/db.tasks/`; Word-руководства сопровождает Solver. [Материальная модель ВТСП](https://github.com/y26084670-blip/solver/blob/main/docs/CLARK_model_HTS.docx).
+
 ## ИИ-контекст 1.3.2 и результаты импорта 2D-A
 
 На Editor 4.129.1 команда `node --test test/planarImport2D*.test.mjs` проходит 52 профильных теста. Проверка двух поставочных примеров подтверждает геометрию и возбуждение. Числа для поля в `AI_GEOMETRY_IMPORT.md` получены отдельным сопоставлением сохранённых расчётов с FEMM. Для стали проверяются принадлежность центра материалу и ориентация векторных компонент азимутальных образов. Для зазора сохраняются исходные координаты, треугольники FEMM и повторы на границах отрезков.
@@ -320,7 +324,7 @@ clark.knowledge `e5efd6dbf75f8efba72bc7d07ca508145274bf61`.
 - `npm run build:pages`: успешно; 185 файлов библиотек и 32 файла руководства
   проверены по SHA-256. Проверены diff, ссылки и сохранность неформальных замечаний.
 
-[Повторный внешний результат и геометрические проверки](https://github.com/y26084670-blip/clark.knowledge/blob/caba17cbb2209cfce9304170240a827c0335b1e4/using/sketch-review-20261027-repeat.md)
+[Повторный внешний результат и геометрические проверки](https://github.com/y26084670-blip/clark.analitic/blob/d3a9f09e90596ca910bf5cfbe8a157dd4effa672/knowledge/using/sketch-review-20261027-repeat.md)
 отделены от этих проверок экспорта. Solver и независимый сеанс с профилем 1.5
 не запускались. Успех тестов подтверждает состав/целостность запроса и работу
 инструмента, но не гарантирует соответствие будущего ответа модели эскизу.
@@ -612,7 +616,7 @@ Jn(0)=0 и баланс каждой связной области. Добавл
 Не проверены OS picker Windows, реальный чат ChatGPT Free, генерация моделью
 полного задания и solver/физическая точность. Это проверка подготовки/передачи
 пакета, не испытание независимого помощника. Контрольная постановка подготовлена
-отдельно в clark.knowledge и не включается в поставочный профиль.
+отдельно в clark.analitic/knowledge и не включается в поставочный профиль.
 
 
 <a id="verification-shared-project-disk"></a>
@@ -2232,7 +2236,7 @@ Windows Clark в этом цикле не запускались. Пользов
 
 Роль опорных сторон подтверждена запуском настоящей Julia MatrV в обеих
 разрядностях: [110 проверок](https://github.com/y26084670-blip/solver/blob/main/docs/AI_VERIFICATION.md#verification-shg-reference-edges).
-Подробный вывод принадлежит [model](https://github.com/y26084670-blip/model/blob/097f91e56880414649319d52578dfab786c7ceb8/docs/AI_симметрии-и-интегрирование-matrv.md#shg-historical-contract).
+Подробный вывод принадлежит [clark.analitic/model](https://github.com/y26084670-blip/clark.analitic/blob/d3a9f09e90596ca910bf5cfbe8a157dd4effa672/model/docs/AI_симметрии-и-интегрирование-matrv.md#shg-historical-contract).
 Для commit `29052117b03ce35a0639c19b24270e9a470ff95a` выполнена
 [CI-сборка 36607639140](https://github.com/y26084670-blip/web-gui/actions/runs/36607639140):
 `npm ci` и `npm run build:release` — **PASS на Ubuntu и Windows**, Node.js 24.

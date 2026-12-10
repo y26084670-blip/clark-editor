@@ -463,7 +463,7 @@ Editor и Viewer отдельно выбирают каталог и загру�
 <aside class="solver-context-intro" aria-labelledby="about-solver-context">
 <h3 id="about-solver-context">Что такое Контекст решателя</h3>
 <p>Это ZIP-архив общего назначения для работы с решателем CLARK. В нём собраны справка, описание входных файлов и средства их проверки.
-<a href="https://y26084670-blip.github.io/clark-editor/geometry/01_CLARK_Context.zip" download>Скачайте общий ИИ-контекст 1.3.2</a> и прикрепите его к чату с ИИ, чтобы разобраться в параметрах решателя или подготовить исходные данные для своей задачи.</p>
+<a href="https://y26084670-blip.github.io/clark-editor/geometry/01_CLARK_Context.zip" download>Скачайте общий ИИ-контекст 1.3.3</a> и прикрепите его к чату с ИИ, чтобы разобраться в параметрах решателя или подготовить исходные данные для своей задачи.</p>
 <p>Тот же ZIP доступен в «Быстром старте» по ссылке «Основной вариант» и в панелях запросов по эскизу и сетке. Если чат принимает только отдельные вложения, скачайте и распакуйте <a href="https://y26084670-blip.github.io/clark-editor/geometry/01_CLARK_Context_alt.zip" download>альтернативный вариант</a>. В архиве <code>AI_GEOMETRY_IMPORT.md</code> поясняет выбор способа импорта, допуски и воспроизведение заданий ТВВ-320. Примеры 04 и 05 посвящены анализу результатов и сил.</p>
 <p><strong>Примеры из <a href="#context-download">учебного комплекта v1.1</a>.</strong> Попросите ИИ изменить разбиение намагниченного куба с 2×2×2 на 4×4×4,
 объяснить, как тремя шестигранниками описать частичный контакт двух тел, или построить объёмную модель по квадратному сечению из файла Gmsh.</p>
@@ -522,7 +522,7 @@ Editor и Viewer отдельно выбирают каталог и загру�
 <li><a href="context/Solver_Context_v1.1_public_2026-11-17.zip" download><strong>Скачать учебный Контекст решателя v1.1 для урока на кубе</strong> (ZIP, 2,28 МиБ)</a>. Запомните папку загрузки. Для этого урока нужен один файл <code>Solver_Context_v1.1_public_2026-11-17.zip</code>.</li>
 <li>Нажмите имя скачанного файла в списке загрузок браузера, если хотите посмотреть содержимое. Внутри одной папки находятся <code>START.txt</code>, <code>AI_SOLVER_CONTEXT.md</code> и <code>examples</code>. Сохраните также сам ZIP для передачи ИИ.</li>
 </ol>
-<p>Для работы со своей моделью <a href="https://y26084670-blip.github.io/clark-editor/geometry/01_CLARK_Context.zip" download>скачайте общий контекст v1.3.2</a>. Для другого выпуска откройте <a href="https://github.com/y26084670-blip/clark-editor/tree/main/context">каталог версий</a>. Номер 1.1 относится к Контексту. В нём зафиксированы Editor 4.114.4 и профиль по эскизу 1.8.</p>
+<p>Для работы со своей моделью <a href="https://y26084670-blip.github.io/clark-editor/geometry/01_CLARK_Context.zip" download>скачайте общий контекст v1.3.3</a>. Для другого выпуска откройте <a href="https://github.com/y26084670-blip/clark-editor/tree/main/context">каталог версий</a>. Номер 1.1 относится к Контексту. В нём зафиксированы Editor 4.114.4 и профиль по эскизу 1.8.</p>
 
 <h4 id="context-chat">2. Начните новый чат и отправьте первое задание</h4>
 <ol>
@@ -3897,15 +3897,15 @@ legacy-файлы сначала требуют
 <li>На трёх площадках восстановите поверхность вокруг положительной половины. Для шага 0 архивная Fx сектора равна 2,770620 Н. Суммирование по обороту даёт 99,74231 Н на эту половину. На зеркальную половину действует противоположная осевая сила.</li>
 <li>На площадке X = 0 проверьте Bx = 0, а в точке (12, 0, 0) мм на последней площадке сравните Bx с архивным значением −0,104653 Тл.</li>
 </ol>
-<p class="source-note">Постановки и архивные результаты относятся к коллекциям Easy MAG 3D и CLARK, сохранённым в <code>clark.knowledge</code>. В ZIP включены рабочие входные файлы выбранного варианта. Графики построены по HS.h5 и FM.h5 тех же вариантов. При уточнении сетки ожидается изменение чисел. <a href="#benchmarks">Как оценивать точность</a>.</p>
+<p class="source-note">Постановки и архивные результаты относятся к коллекциям Easy MAG 3D и CLARK, сохранённым в <code>clark.analitic/knowledge</code>. В ZIP включены рабочие входные файлы выбранного варианта. Графики построены по HS.h5 и FM.h5 тех же вариантов. При уточнении сетки ожидается изменение чисел. <a href="#benchmarks">Как оценивать точность</a>.</p>
 
 <details><summary>Исходные архивы и версии</summary>
 <p>Ссылки ведут к исходным заданиям с сохранёнными результатами в репозитории участников проекта. Рядом с именем указан идентификатор содержимого архива в Git. Распаковываемые учебные копии доступны выше в каждом уроке.</p>
 <ul>
-<li>Магнит 1-1 — <a href="https://github.com/y26084670-blip/clark.knowledge/blob/c68be39b07f368ccb499b6088398322e5ceef189/db.tasks/clark.task.examples/%21%20Lessons%20A1-8/%D0%B7%D0%B0%D0%B4%D0%B0%D1%87%D0%B0%201-1.rar">задача 1-1.rar</a>, <code>8207bd5d07c0</code>.</li>
-<li>Осевой ротор — <a href="https://github.com/y26084670-blip/clark.knowledge/blob/c68be39b07f368ccb499b6088398322e5ceef189/db.tasks/clark.task.examples/%21%20User%20Manual%20examples/1%20-%20%D0%A0%D0%BE%D1%82%D0%BE%D1%80%20%D1%81%20%D0%B0%D0%BA%D1%81%D0%B8%D0%B0%D0%BB%D1%8C%D0%BD%D0%BE-%D1%81%D0%B8%D0%BC%D0%BC%D0%B5%D1%82%D1%80%D0%B8%D1%87%D0%BD%D1%8B%D0%BC%20%D1%80%D0%B0%D1%81%D0%BF%D0%BE%D0%BB%D0%BE%D0%B6%D0%B5%D0%BD%D0%B8%D0%B5%D0%BC%20%D0%B7%D0%B0%D0%BC%D1%8B%D0%BA%D0%B0%D1%82%D0%B5%D0%BB%D1%8F.rar">1 - Ротор с аксиально-симметричным расположением замыкателя.rar</a>, <code>6754eeabeb89</code>.</li>
-<li>Магнитный экран — <a href="https://github.com/y26084670-blip/clark.knowledge/blob/66340642f4c823870eaec5ff74d0ac812dc4b299/db.tasks/clark.task.examples/%21%20Lessons%20B/Учебный%20пример%201%20%28магнитный%20экран%20-%20магнит%29.rar">Учебный пример 1 (магнитный экран - магнит).rar</a>, <code>79d14d478344</code>.</li>
-<li>Радиальные кольца — <a href="https://github.com/y26084670-blip/clark.knowledge/blob/66340642f4c823870eaec5ff74d0ac812dc4b299/db.tasks/clark.task.examples/%21%20User%20Manual%20examples/Our%20first%20task.rar">Our first task.rar</a>, <code>61c5fbaac1a4</code>.</li>
+<li>Магнит 1-1 — <a href="https://github.com/y26084670-blip/clark.analitic/blob/d3a9f09e90596ca910bf5cfbe8a157dd4effa672/knowledge/db.tasks/clark.task.examples/%21%20Lessons%20A1-8/%D0%B7%D0%B0%D0%B4%D0%B0%D1%87%D0%B0%201-1.rar">задача 1-1.rar</a>, <code>8207bd5d07c0</code>.</li>
+<li>Осевой ротор — <a href="https://github.com/y26084670-blip/clark.analitic/blob/d3a9f09e90596ca910bf5cfbe8a157dd4effa672/knowledge/db.tasks/clark.task.examples/%21%20User%20Manual%20examples/1%20-%20%D0%A0%D0%BE%D1%82%D0%BE%D1%80%20%D1%81%20%D0%B0%D0%BA%D1%81%D0%B8%D0%B0%D0%BB%D1%8C%D0%BD%D0%BE-%D1%81%D0%B8%D0%BC%D0%BC%D0%B5%D1%82%D1%80%D0%B8%D1%87%D0%BD%D1%8B%D0%BC%20%D1%80%D0%B0%D1%81%D0%BF%D0%BE%D0%BB%D0%BE%D0%B6%D0%B5%D0%BD%D0%B8%D0%B5%D0%BC%20%D0%B7%D0%B0%D0%BC%D1%8B%D0%BA%D0%B0%D1%82%D0%B5%D0%BB%D1%8F.rar">1 - Ротор с аксиально-симметричным расположением замыкателя.rar</a>, <code>6754eeabeb89</code>.</li>
+<li>Магнитный экран — <a href="https://github.com/y26084670-blip/clark.analitic/blob/d3a9f09e90596ca910bf5cfbe8a157dd4effa672/knowledge/db.tasks/clark.task.examples/%21%20Lessons%20B/Учебный%20пример%201%20%28магнитный%20экран%20-%20магнит%29.rar">Учебный пример 1 (магнитный экран - магнит).rar</a>, <code>79d14d478344</code>.</li>
+<li>Радиальные кольца — <a href="https://github.com/y26084670-blip/clark.analitic/blob/d3a9f09e90596ca910bf5cfbe8a157dd4effa672/knowledge/db.tasks/clark.task.examples/%21%20User%20Manual%20examples/Our%20first%20task.rar">Our first task.rar</a>, <code>61c5fbaac1a4</code>.</li>
 </ul>
 </details>
 
