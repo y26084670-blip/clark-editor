@@ -22,6 +22,7 @@ import {
     evaluateComputedView,
 } from "../converters/computedView";
 import { viewRowLabel } from "../converters/rowLabel";
+import { storageTooltipText } from "../schema/storageTooltip.js";
 import { COMMON_TABLE_OPTIONS } from "../tableOptions";
 import { isPropertyReadonly } from "../../services/model/modelCompute";
 
@@ -480,6 +481,10 @@ export class TableView {
         const property = this.property;
         const itemProperty = property.items;
         const valueColumns = this.presentation?.columns ?? [];
+        const mainProperty = schema.views?.main?.property;
+        const headerText = this.primary && mainProperty
+            ? storageTooltipText(schema, mainProperty)
+            : "";
 
         const columns = [];
         const computedDescriptor = property.computedView;
@@ -516,6 +521,7 @@ export class TableView {
             columns.push({
                 title: valueColumns[i] ?? `C${i + 1}`,
                 field: columnKey(i),
+                ...(headerText ? { headerTooltip: headerText } : {}),
                 minWidth: NESTED_TABLE_COLUMN_MIN_WIDTH,
 
                 editable: () =>

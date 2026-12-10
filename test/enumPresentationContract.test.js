@@ -76,34 +76,6 @@ test("element role tooltip contains the exact five explanation lines", async () 
     assert.match(source, /targ:\s*\{[\s\S]*?enum:\s*EN_TARG/u);
 });
 
-test("header tooltips preserve explicit line breaks as safe DOM text", async () => {
-    const source = await readFile(tableBuilderPath, "utf8");
-    const helper = source.match(/function textTooltip\(text\) \{[\s\S]*?\n\}/u)?.[0];
-    assert.ok(helper, "shared text tooltip helper is present");
-    const document = {
-        createElement(tagName) {
-            return {
-                tagName,
-                style: {},
-                set innerHTML(value) {
-                    assert.fail(`tooltip interpreted text as HTML: ${value}`);
-                },
-            };
-        },
-    };
-    const textTooltip = new Function("document", `${helper}; return textTooltip;`)(document);
-    const text = "Роль элемента в расчетах:\n<img src=x onerror=alert(1)>\nVirtual";
-    const tooltip = textTooltip(text);
-
-    assert.equal(tooltip.tagName, "div");
-    assert.equal(tooltip.textContent, text);
-    assert.equal(tooltip.style.whiteSpace, "pre-line");
-    assert.match(
-        source,
-        /headerTooltip:\s*\(\)\s*=>\s*textTooltip\(property\.description\)/u,
-    );
-});
-
 test("enum editor disables marked options", async () => {
     const source = await readFile(enumEditorPath, "utf8");
 

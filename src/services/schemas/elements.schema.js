@@ -75,6 +75,7 @@ export default createSchema({
     rowNumberTooltip: true,
 
     views: {
+        storageTooltips: true,
         recordCard: {
             kind: "element",
             forceGroupField: "take",

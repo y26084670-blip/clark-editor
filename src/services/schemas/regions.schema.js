@@ -67,6 +67,7 @@ export default createSchema({
     rowNumberTooltip: true,
 
     views: {
+        storageTooltips: true,
         recordCard: {
             kind: "region",
             forceGroupField: "forceGroup",

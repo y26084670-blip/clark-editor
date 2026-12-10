@@ -17,6 +17,7 @@ import { viewRegistry } from "../views/viewRegistry";
 import { universalEditor } from "../editors/universalEditor";
 import { constraintValidator } from "../validators/types/constraintValidator";
 import { resolveProperty } from "../schema/propertyResolver";
+import { storageTooltipText } from "../schema/storageTooltip.js";
 import { universalFormatter } from "../formatters/universalFormatter";
 import {
     isComputedProperty,
@@ -68,8 +69,8 @@ function textTooltip(text) {
     return element;
 }
 
-function propertyHelpTooltip(property) {
-    const element = textTooltip(property.description);
+function propertyHelpTooltip(text) {
+    const element = textTooltip(text);
     element.classList.add("data-editor-help-tooltip");
     return element;
 }
@@ -153,7 +154,7 @@ export const TableBuilder = {
                 ) {
                     return recordRowTooltip(schema, cell, overflowCellTooltip(cell));
                 }
-                if (property?.helpTopic) return propertyHelpTooltip(property);
+                if (property?.helpTopic) return propertyHelpTooltip(property.description);
                 return imageEnumTooltip(property, cell.getValue())
                     ?? property?.description
                     ?? "";
@@ -223,6 +224,9 @@ export const TableBuilder = {
                 title: "#",
                 field: "rowLabel",
                 width: 70,
+                ...(schema.views?.storageTooltips === true
+                    ? { headerTooltip: `Порядковый номер записи в ${schema.config.file}` }
+                    : {}),
                 ...(schema.config.rowNumberTooltip
                     ? { tooltip: (e, cell) => recordRowTooltip(schema, cell) }
                     : {}),
@@ -231,14 +235,12 @@ export const TableBuilder = {
         for (const [name, property] of Object.entries(schema.properties)) {
             const computed = isComputedProperty(property);
             if (property.hidden && !computed) continue;
+            const headerText = storageTooltipText(schema, name, property.description);
             columns.push({
                 title: property.label,
                 field: name,
-                ...(property.description
-                    ? {
-                        headerTooltip: () =>
-                            textTooltip(property.description),
-                    }
+                ...(headerText
+                    ? { headerTooltip: () => textTooltip(headerText) }
                     : {}),
                 ...(schema.config.columnHeaderWordLines
                     ? { titleFormatter: wordLinesHeaderFormatter }
@@ -301,8 +303,11 @@ export const TableBuilder = {
                 },
                 tooltip(event, cell) {
                     if (event.target?.closest?.(".data-editor-help-button")) return "";
-                    const property = schema.properties[cell.getRow().getData().property];
-                    return property?.helpTopic ? propertyHelpTooltip(property) : "";
+                    const name = cell.getRow().getData().property;
+                    const property = schema.properties[name];
+                    const text = storageTooltipText(schema, name, property?.helpTopic ? property.description : "");
+                    if (property?.helpTopic) return propertyHelpTooltip(text);
+                    return text ? textTooltip(text) : "";
                 },
                 ...rowLabelWidthOptions(schema),
                 headerTooltip: schema.config.rowLabelDescription ?? "",

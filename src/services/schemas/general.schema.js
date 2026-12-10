@@ -69,11 +69,13 @@ export default createSchema({
     rowLabelWidth: "auto",
 
     views: {
+        storageTooltips: true,
         references: {
             measurementCoils: {
                 type: FIELD_TYPES.ARRAY,
                 view: VIEW_TYPES.TABLE,
                 label: "Измерительные катушки",
+                tooltipSource: "indCoil, wCoil, name в kvs.txt и tks.txt. Направление — targ и indAmp в kvs.txt.",
                 description:
                     "Сводный список измерительных катушек и связанных объектов",
                 readonly: true,

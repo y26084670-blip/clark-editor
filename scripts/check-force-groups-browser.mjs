@@ -122,10 +122,14 @@ async function checkForceParameterLabels(page) {
     const before = await snapshot();
     const tooltip = page.locator(".data-editor-help-tooltip:visible");
     const offsetRow = page.locator(".tab-content:visible .tabulator-row").filter({hasText:offsetName});
-    for (const target of [label, offsetRow.locator('[tabulator-field="value"]')]) {
+    const description = forceOffsetParagraphs.join("\n\n");
+    for (const [target, expected] of [
+        [label, `(forceFaceOffset) ${description}`],
+        [offsetRow.locator('[tabulator-field="value"]'), description],
+    ]) {
         await target.hover();
         await tooltip.waitFor();
-        assert.equal(await tooltip.textContent(), forceOffsetParagraphs.join("\n\n"));
+        assert.equal(await tooltip.textContent(), expected);
         await header.hover();
         await tooltip.waitFor({state:"hidden"});
     }

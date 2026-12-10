@@ -24,10 +24,13 @@ export default createSchema({
     required: false,
     stretchLastColumn: true,
 
+    views: { storageTooltips: ["name", "hip"] },
+
     properties: {
         name: {
             type: FIELD_TYPES.STRING,
             label: "Название",
+            tooltipSource: "xapName в kvs.txt",
             description: "Имя характеристики и файла без расширения",
             default: "",
             readonly: true,
