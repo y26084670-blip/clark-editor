@@ -1,0 +1,55 @@
+{
+  "schema": "clark-om-preset/2",
+  "label": "Динамика твёрдых тел",
+  "selection": {
+    "schema": "clark-om-client/1",
+    "model": "dynamic",
+    "version": "0.0.1",
+    "dataFile": "dynamic.json",
+    "couplingFile": "dynamic-coupling.json"
+  },
+  "data": {
+    "schema": "clark-dynamic/1",
+    "acceptanceTolerance": 1.0,
+    "integrationTolerance": 1e-08,
+    "bodies": [
+      {
+        "id": 1,
+        "groups": [
+          1
+        ],
+        "density": 7800,
+        "constraint": {
+          "kind": "rotor",
+          "origin": [
+            0,
+            0,
+            0
+          ],
+          "axis": [
+            0,
+            0,
+            1
+          ],
+          "speed": 0
+        }
+      }
+    ],
+    "circuit": null
+  },
+  "coupling": {
+    "schema": "clark-server/1",
+    "inputs": [],
+    "outputs": []
+  },
+  "contract": {
+    "dataSchema": "clark-dynamic/1",
+    "structural": {},
+    "dimensions": {},
+    "arraySizes": {},
+    "parameterBindings": [],
+    "tables": [],
+    "inputs": [],
+    "outputs": []
+  }
+}

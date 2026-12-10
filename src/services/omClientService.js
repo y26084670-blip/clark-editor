@@ -1,4 +1,5 @@
 // Task-owned OM input files. No solver, compiler or model state lives here.
+import { dynamicUserPorts, validateDynamicBodies } from "./omDynamic.js";
 import { validateOMClarkBindings } from "./omClarkBindings.js";
 export const OM_SELECTION_FILE = "om-client.json";
 export const OM_DISABLED_SELECTION_FILE = "_om-client.json";
@@ -68,7 +69,7 @@ function number(value, label, minimum = -Infinity) {
   if (value < minimum) fail(`${label}: требуется число >= ${minimum}.`);
 }
 
-export const usesTaskPulses = preset => preset?.contract?.tables?.some(table => table.source === "task-pulse") ?? false;
+export const usesTaskPulses = (preset, data) => Boolean(preset?.contract?.tables?.some(table => table.source === "task-pulse") || (data?.schema === "clark-dynamic/1" && data.circuit));
 
 function validatePoints(points, label, scale = 1) {
   if (!Array.isArray(points) || points.length < 2) fail(`${label}: нужны хотя бы две точки [время, значение].`);
@@ -134,6 +135,10 @@ export function validateOMInputs(selection, data, coupling, preset, amplitudes, 
   if (!preset || preset.selection.model !== selection.model) fail("Загрузите пресет выбранной OM-модели.");
   if (!record(data) || data.schema !== preset.contract.dataSchema) fail(`${selection.dataFile}: требуется схема ${preset.contract.dataSchema}.`);
   const contract = expandOMContract(preset.contract, data);
+  if (data.schema === "clark-dynamic/1") {
+    validateDynamicBodies(data, contract.dynamicCapacity, taskModel, amplitudes);
+    Object.assign(contract, dynamicUserPorts(data));
+  }
   for (const [key, expected] of Object.entries(contract.structural)) {
     if (data[key] !== expected) fail(`${key}: значение закреплено при сборке модели (${JSON.stringify(expected)}). Выберите соответствующий пресет.`);
   }
@@ -158,7 +163,7 @@ export function validateOMInputs(selection, data, coupling, preset, amplitudes, 
       if (typeof value !== "string" || /[\x00-\x1f]/.test(value)) fail(`${label}: требуется однострочный текст.`);
     } else fail(`Неизвестный тип параметра пресета: ${binding.type}.`);
   }
-  if (usesTaskPulses(preset) && amplitudes !== undefined) {
+  if (usesTaskPulses(preset, data) && amplitudes !== undefined) {
     if (!Array.isArray(amplitudes)) fail("Некорректный список импульсов задания.");
     amplitudes.forEach((amplitude, index) => validatePoints(amplitude?.impuls, `Импульс №${index + 1}`));
   }
@@ -395,7 +400,7 @@ export async function saveOMTask(task, draft, preset, baseline) {
   const data = parseOMJson(draft.dataText, selection.dataFile);
   const coupling = parseOMJson(draft.couplingText, selection.couplingFile);
   const input = await task.getDirectoryHandle("input3XX");
-  const pulses = usesTaskPulses(preset) ? await readOMTaskPulses(input) : null;
+  const pulses = usesTaskPulses(preset, data) ? await readOMTaskPulses(input) : null;
   validateOMInputs(selection, data, coupling, preset, pulses?.amplitudes);
   // Check the original files and every new target before any write.
   const selector = draft.enabled === false ? OM_DISABLED_SELECTION_FILE : OM_SELECTION_FILE;

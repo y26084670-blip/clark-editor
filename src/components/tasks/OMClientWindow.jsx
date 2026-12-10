@@ -36,6 +36,7 @@ export function OMClientWindow(props) {
     const name = value.selection.model;
     try {
       const data = parseOMJson(value.dataText, value.selection.dataFile);
+      if (data?.schema === "clark-dynamic/1") return `${name} · тел: ${data.bodies?.length ?? 0} · ветвей цепи: ${data.circuit?.branches?.length ?? 0}`;
       if (data?.schema !== "clark-circuit/2") return name;
       const count = value => Number.isInteger(value) && value > 0 ? value : "не задано";
       const neutral = data.floatingNeutral === true ? "без нулевого провода"
@@ -51,7 +52,7 @@ export function OMClientWindow(props) {
     try {
       validateOMInputs(value.selection, parseOMJson(value.dataText, value.selection.dataFile),
         parseOMJson(value.couplingText, value.selection.couplingFile), activePreset(), props.amplitudes ?? [], props.taskModel);
-      if (usesTaskPulses(activePreset()) && props.amplitudesDirty) {
+      if (usesTaskPulses(activePreset(), parseOMJson(value.dataText)) && props.amplitudesDirty) {
         return "Сначала сохраните изменения вкладки «Импульсы», затем сохраните данные клиентской модели.";
       }
       if (props.dirtyParts?.some(part => omBindingParts(activePreset().contract).includes(part))) {
@@ -90,6 +91,16 @@ export function OMClientWindow(props) {
       return { data, coupling };
     } catch { return null; }
   });
+
+  const dynamicData = createMemo(() => {
+    try { const data = parseOMJson(draft().dataText); return data.schema === "clark-dynamic/1" && Array.isArray(data.bodies) ? data : null; }
+    catch { return null; }
+  });
+  function changeBody(index, key, text) {
+    const data = structuredClone(dynamicData());
+    data.bodies[index][key] = key === "id" ? Number(text) : text.trim().split(/[\s,]+/u).filter(Boolean).map(Number);
+    update("dataText", formatOMJson(data));
+  }
 
   function changeField(path, value) {
     try {
@@ -284,8 +295,8 @@ export function OMClientWindow(props) {
           </div>
           <Show when={draft()?.selection}>
             <div class="om-client-mode" role="group" aria-label="Представление данных модели">
-              <button type="button" disabled={!formData()} aria-pressed={!jsonMode() && Boolean(formData())} onClick={() => setJsonMode(false)}>Параметры и связи</button>
-              <button type="button" aria-pressed={jsonMode() || !formData()} onClick={() => setJsonMode(true)}>JSON</button>
+              <button type="button" disabled={!formData() && !dynamicData()} aria-pressed={!jsonMode() && Boolean(formData() || dynamicData())} onClick={() => setJsonMode(false)}>Параметры и связи</button>
+              <button type="button" aria-pressed={jsonMode() || !(formData() || dynamicData())} onClick={() => setJsonMode(true)}>JSON</button>
               <button type="button" class="om-client-toggle" disabled={!draft()?.selection || dirty()}
                 title={dirty() ? "Сначала сохраните изменения или перечитайте файлы." : "Переключить подключение модели, сохранив её параметры и связи."}
                 onClick={toggleEnabled}>{draft()?.enabled ? "Отключить" : "Подключить"}</button>
@@ -296,7 +307,16 @@ export function OMClientWindow(props) {
                 contract={activeContract()} models={props.taskModel ?? { amps: props.amplitudes ?? [] }}
                 onFieldChange={changeField} onBindingChange={changeBinding} />
             </Show>
-            <Show when={jsonMode() || !formData()}>
+            <Show when={!jsonMode() && dynamicData()}>{data => (
+              <fieldset><legend>Состав механических тел</legend>
+                <For each={data().bodies}>{(body, index) => <p>
+                  <label>Идентификатор тела <input type="number" min="1" value={body.id} onChange={e => changeBody(index(), "id", e.currentTarget.value)} /></label>
+                  <label> Контактные группы <input type="text" value={body.groups?.join(", ")} onChange={e => changeBody(index(), "groups", e.currentTarget.value)} /></label>
+                </p>}</For>
+                <p>Плотности, начальные условия, связи, нагрузки и число тел задаются на вкладке JSON.</p>
+              </fieldset>
+            )}</Show>
+            <Show when={jsonMode() || !(formData() || dynamicData())}>
             <section class="om-client-json-section">
               <div class="om-client-json-heading">
                 <label class="om-client-json-label" for={`${id}-data`}>Данные модели — {draft().selection.dataFile}</label>

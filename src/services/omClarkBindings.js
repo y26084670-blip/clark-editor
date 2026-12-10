@@ -32,6 +32,7 @@ export function omClarkOptions(kind, models = {}) {
 }
 
 export function omBindingParts(contract) {
+  if (contract.dataSchema === "clark-dynamic/1") return ["general", "elements", "regions", "amps", "moves"];
   const kinds = [...contract.inputs, ...contract.outputs].map(group => group.kind);
   if (contract.tables.some(table => table.source === "task-pulse")) kinds.push("task-pulse");
   return [...new Set(["general", ...kinds.flatMap(kind => OM_CLARK_TYPES[kind]?.parts ?? [])])];
