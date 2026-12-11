@@ -130,7 +130,7 @@ AS/EY/EX. Удаление AS без перестройки исходной г�
 
 [Разбор ошибки интерпретации 26.10.2026: вложенные циклы и таблица AS/EY](https://github.com/y26084670-blip/clark.analitic/blob/d3a9f09e90596ca910bf5cfbe8a157dd4effa672/model/docs/AI_симметрии-и-интегрирование-matrv.md#symmetry-nested-images)
 — каноническое объяснение в model. В проверенном случае переключатели Editor
-и Viewer работали корректно.
+и Viewer работали корректно. Исходная геометрическая постановка приведена в [§§ 3.2–3.3 монографии](https://github.com/y26084670-blip/clark.analitic/blob/main/model/docs/monograph/02_Symmetry_MatrV.docx).
 
 ## 4. Электрические контакты MED
 
