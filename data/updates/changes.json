@@ -95,6 +95,26 @@
   ],
   "entries": [
     {
+      "id": "server-circuit-20261212",
+      "revision": 1,
+      "release": "server-client-models-20261212",
+      "date": "2026-12-12",
+      "category": "computation",
+      "title": "Расчёт многофазной электрической цепи (circuit)",
+      "summary": "В режиме сервера клиент OpenModelica рассчитывает токи в ветвях по заданным ЭДС, параметрам цепи и потокосцеплениям, полученным от решателя CLARK. Можно выбрать схему с нулевым проводом или с изолированной нейтралью.",
+      "detailsUrl": "user-guide/index.html#om-client-circuit"
+    },
+    {
+      "id": "server-dynamic-20261212",
+      "revision": 1,
+      "release": "server-client-models-20261212",
+      "date": "2026-12-12",
+      "category": "computation",
+      "title": "Динамика твёрдых тел (dynamic)",
+      "summary": "В режиме сервера клиент OpenModelica рассчитывает движение тел под действием электродинамических и сторонних сил и моментов. Тело может двигаться свободно, вращаться вокруг оси или перемещаться вдоль направляющей.",
+      "detailsUrl": "user-guide/index.html#om-client-dynamic"
+    },
+    {
       "id": "2026-11-27-cloud-examples",
       "revision": 3,
       "release": "Editor 4.126.0, Viewer 4.81.0",
