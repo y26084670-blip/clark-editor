@@ -188,6 +188,7 @@
 }
 
 .task-launch-runtime {
+    container-type: inline-size;
     display: grid;
     grid-template-columns: minmax(6rem, calc((100% - 14px) / 6)) max-content minmax(0, 1fr);
     align-items: stretch;
@@ -201,6 +202,27 @@
 .task-launch-mode .task-launch-start { width: 100%; background: #244e77; }
 .task-launch-modes { display: grid; gap: 1px; padding: 3px 5px; border: 1px solid #536171; border-radius: 3px; }
 .task-launch-modes label, .iteration-control-options label { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+.task-launch-choice { position: relative; }
+.task-launch-choice label { display: flex; }
+.task-launch-mode-hint {
+    position: absolute;
+    z-index: 2;
+    bottom: calc(100% + 5px);
+    left: 0;
+    box-sizing: border-box;
+    width: max-content;
+    max-width: min(390px, calc(100cqi - 12px));
+    padding: 7px 10px;
+    color: #edf2f7;
+    background: #202c38;
+    border: 1px solid #879bb0;
+    border-radius: 4px;
+    box-shadow: 0 3px 10px rgb(0 0 0 / 35%);
+    line-height: 1.4;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    pointer-events: none;
+}
 .task-launch-runtime input:is([type="checkbox"],[type="radio"]) { margin: 0; }
 .task-launch-runtime input[type="text"] {
     box-sizing: border-box; padding: 3px; font: 12px Consolas, monospace;

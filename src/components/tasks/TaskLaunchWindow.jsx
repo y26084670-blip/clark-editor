@@ -19,6 +19,16 @@ import { readZoneReport } from "../../services/cloudExamples.js";
 import { TASK_DRAG_TYPE, createTaskQueueEntry, describeTaskQueue } from "../../services/taskQueueService.js";
 import "./TaskLaunchWindow.css";
 
+const LAUNCH_MODES = [
+  ["solver", "расчёт", "Запустить расчёт всех включённых заданий с указанным числом процессов MPI."],
+  ["modelica", "ОМ клиент", "Запустить совместный расчёт поля и модели OpenModelica. Оставьте одно задание REAL64."],
+  ["import", "импорт", "Преобразовать данные из формата 2XX в 3XX. Одноимённые файлы в input3XX будут перезаписаны."],
+  ["unblock", "разблокировать",
+    "Снять метку Windows о загрузке из Интернета с файлов всех включённых заданий, включая вложенные каталоги. " +
+    "Используйте только для доверенных файлов. Editor обновит индикацию и покажет количество разблокированных файлов. " +
+    "Расчёт не запускается."],
+];
+
 const ACCEPT_TIMEOUT_MS = 45000;
 const keyOf = path => path.toLowerCase();
 const errorText = error => error?.message || String(error);
@@ -50,6 +60,13 @@ export function TaskLaunchWindow(props) {
   const [mpiValue, setMpiValue] = createSignal("default");
   const [mpiEdited, setMpiEdited] = createSignal(false);
   const [launchMode, setLaunchMode] = createSignal("solver");
+  const [hintMode, setHintMode] = createSignal(null);
+  createEffect(() => {
+    if (!hintMode() || !props.open) return;
+    const dismiss = event => { if (event.key === "Escape") setHintMode(null); };
+    window.addEventListener("keydown", dismiss);
+    onCleanup(() => window.removeEventListener("keydown", dismiss));
+  });
   const [settingsPending, setSettingsPending] = createSignal(null);
   const mpiError = createMemo(() => {
     try { parseMpiRanks(mpiValue()); return ""; }
@@ -120,7 +137,12 @@ export function TaskLaunchWindow(props) {
   const selectedLaunchReady = () => !selectedLaunchReason();
 
   createEffect(() => props.onBusyChange?.(busy() || awaitingAcceptance()));
-  createEffect(() => { if (!props.open) modelicaDialog?.close(); });
+  createEffect(() => {
+    if (!props.open) {
+      setHintMode(null);
+      modelicaDialog?.close();
+    }
+  });
 
   async function armLaunch(root, revision, marker = binding()) {
     if (!current(root, revision)) return;
@@ -655,9 +677,22 @@ export function TaskLaunchWindow(props) {
               title={selectedLaunchReason() || "Запустить задания из сформированного списка"}
               onClick={requestLaunch}>Запустить</button>
             <div class="task-launch-modes" role="radiogroup" aria-label="Режим запуска">
-              <For each={[[ "solver", "расчёт" ], [ "modelica", "ОМ клиент" ], [ "import", "импорт" ], [ "unblock", "разблокировать" ]]}>{([mode, label]) =>
-                <label><input type="radio" name={`${listId}-launch-mode`} checked={launchMode() === mode} disabled={locked()}
-                  onChange={() => { setConfirmImport(false); setLaunchMode(mode); }} />{label}</label>}</For>
+              <For each={LAUNCH_MODES}>{([mode, label, hint]) => (
+                <div class="task-launch-choice"
+                  onPointerEnter={event => { if (event.pointerType !== "touch") setHintMode(mode); }}
+                  onPointerLeave={() => setHintMode(null)}
+                  onFocusIn={event => { if (event.target.matches(":focus-visible")) setHintMode(mode); }}
+                  onFocusOut={() => setHintMode(null)}>
+                  <label>
+                    <input type="radio" name={`${listId}-launch-mode`} checked={launchMode() === mode} disabled={locked()}
+                      aria-describedby={`${listId}-hint-${mode}`}
+                      onChange={() => { setConfirmImport(false); setLaunchMode(mode); }} />
+                    {label}
+                  </label>
+                  <span id={`${listId}-hint-${mode}`} role="tooltip" class="task-launch-mode-hint"
+                    hidden={hintMode() !== mode}>{hint}</span>
+                </div>
+              )}</For>
             </div>
           </div>
           <IterationControl rootHandle={props.rootHandle} binding={binding()} active={props.open}
