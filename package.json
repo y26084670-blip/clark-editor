@@ -1,7 +1,7 @@
 {
   "name": "samp_app4",
   "private": true,
-  "version": "4.135.5",
+  "version": "4.136.0",
   "type": "module",
   "scripts": {
     "test": "node --test",
@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@clark/action-recording": "file:vendor/clark-action-recording-1.4.0.tgz",
+    "@noble/hashes": "^2.5.0",
     "chart.js": "^4.5.1",
     "gifuct-js": "2.1.2",
     "h5wasm": "^0.10.3",

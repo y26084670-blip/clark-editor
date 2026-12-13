@@ -39,11 +39,23 @@ const idle = () => page.waitForFunction(() => !document.querySelector(".task-lau
 const reason = pattern => page.waitForFunction(pattern => document.querySelector(".task-launch-start").disabled
   && new RegExp(pattern).test(document.querySelector(".task-launch-start").title), pattern);
 const editable = async () => await remove.first().isEnabled() && await refresh.isEnabled()
-  && await page.getByRole("radio").evaluateAll(inputs => inputs.every(input => !input.disabled));
+  && (await Promise.all(["локальный расчёт", "ОМ клиент", "импорт", "разблокировать"].map(name => mode(name).isEnabled()))).every(Boolean);
 try {
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__launch-controls`);
   await ready();
   check("ready queue enables launch and local controls", await start.isEnabled() && await editable() && await mpi.isEnabled());
+  check("local-only installation defaults to local mode and keeps the server radio unavailable",
+    await mode("серверный расчёт").isDisabled() && await mode("локальный расчёт").isChecked()
+      && (await start.innerText()) === "Выполнить" && await page.getByRole("radio").count() === 5);
+  for (const [name, pattern] of [["серверный расчёт", /сервер/i], ["локальный расчёт", /MPI/],
+    ["ОМ клиент", /REAL64/], ["импорт", /перезаписаны/], ["разблокировать", /Расчёт не запускается/]]) {
+    await mode(name).hover();
+    const tooltip = page.getByRole("tooltip");
+    check(`mode ${name} has a matching tooltip`, await tooltip.getAttribute("id") === await mode(name).getAttribute("aria-describedby")
+      && pattern.test(await tooltip.innerText()));
+    await page.keyboard.press("Escape");
+    assert.ok(await tooltip.isHidden());
+  }
   const proof = await page.evaluate(() => controls.proof());
   await page.locator(".task-launch-row .task-status-name").dblclick(); await idle(); await ready();
   check("navigation preserves the prepared request without browser refocus", (await page.evaluate(() => controls.proof())).requestId === proof.requestId);
@@ -53,7 +65,7 @@ try {
   check("a new binding automatically prepares a request", await start.isEnabled());
   await page.evaluate(async () => { controls.bindingBusy(true); await controls.workspace({ workspaceId: crypto.randomUUID() }); });
   check("binding in progress locks mutable controls", await start.isDisabled() && await mpi.isDisabled()
-    && await remove.first().isDisabled() && await refresh.isDisabled() && await mode("расчёт").isDisabled());
+    && await remove.first().isDisabled() && await refresh.isDisabled() && await mode("локальный расчёт").isDisabled());
   await page.evaluate(() => controls.bindingBusy(false)); await ready();
   check("readiness recovers after binding finishes without a focus event", await editable());
   await page.evaluate(async () => {
@@ -73,7 +85,7 @@ try {
   await start.click();
   check("import confirmation remains available with MPI excluded", await page.getByRole("button", { name: "Выполнить импорт", exact: true }).isEnabled());
   await page.getByRole("button", { name: "Отмена", exact: true }).click();
-  await mode("расчёт").check(); await reason("Число процессов"); await mpi.fill("default"); await ready();
+  await mode("локальный расчёт").check(); await reason("Число процессов"); await mpi.fill("default"); await ready();
   await page.evaluate(() => controls.workspace({ launchOptionsVersion: undefined })); await ready();
   check("legacy launcher still accepts default MPI", await start.isEnabled());
   await mpi.fill("2"); await reason("выбора числа процессов");
@@ -86,7 +98,7 @@ try {
   check("OM mode requires one queued task while removal remains active", await editable() && await mpi.isEnabled());
   await remove.last().click(); await ready();
   check("removing the extra OM task automatically restores launch", await remove.count() === 1);
-  await mode("расчёт").check();
+  await mode("локальный расчёт").check();
   await page.evaluate(() => { controls.loaded("clark.projects/Project/Two", true); controls.blocked("Сохраните изменения OM-модели"); }); await ready();
   check("editor and OM drafts outside the queue do not block launching", await start.isEnabled());
   await page.evaluate(() => controls.loaded("clark.projects/Project/One")); await reason("OM-модели");
@@ -105,12 +117,12 @@ try {
   check("restored file access clears the preparation error", await page.locator(".task-launch-error").count() === 0);
   await start.click();
   check("native acceptance wait locks all mutable launch controls", await start.isDisabled() && await mpi.isDisabled()
-    && await remove.first().isDisabled() && await refresh.isDisabled() && await mode("расчёт").isDisabled());
+    && await remove.first().isDisabled() && await refresh.isDisabled() && await mode("локальный расчёт").isDisabled());
   check("the idle launch opens one native request", nativeLaunches.length === 1);
   await page.evaluate(() => controls.respond("accepted")); await ready();
   check("native acceptance releases queue controls", await editable());
   const acceptedProof = await page.evaluate(() => controls.proof());
-  for (const name of ["расчёт", "ОМ клиент", "импорт"]) {
+  for (const name of ["локальный расчёт", "ОМ клиент", "импорт"]) {
     await mode(name).check(); await start.click();
     const dialog = page.getByRole("dialog", { name: "Задание выполняется", exact: true });
     await dialog.waitFor({ state: "visible" });
@@ -118,7 +130,7 @@ try {
       && await dialog.getByRole("button", { name: "Закрыть", exact: true }).count() === 1
       && await dialog.getByRole("button").count() === 1 && nativeLaunches.length === 1
       && await page.locator(".task-launch-import-confirm").count() === 0);
-    if (name === "расчёт" && process.env.TASK_LAUNCH_MODAL_SCREENSHOT) {
+    if (name === "локальный расчёт" && process.env.TASK_LAUNCH_MODAL_SCREENSHOT) {
       await page.screenshot({ path: process.env.TASK_LAUNCH_MODAL_SCREENSHOT });
     }
     await dialog.getByRole("button", { name: "Закрыть", exact: true }).click();
@@ -127,7 +139,7 @@ try {
   check("blocked attempts preserve the prepared request", (await page.evaluate(() => controls.proof())).requestId === acceptedProof.requestId);
   await page.evaluate(() => controls.respond("completed"));
   await page.waitForFunction(() => document.querySelector(".task-launch-notice")?.textContent === "Native completed"); await ready();
-  await mode("расчёт").check();
+  await mode("локальный расчёт").check();
   await page.evaluate(() => controls.active(true));
   await page.waitForFunction(() => !document.querySelector(".iteration-control-submit").disabled);
   await page.reload(); await ready();
@@ -151,7 +163,7 @@ try {
   await activeDialog.getByRole("button", { name: "Закрыть", exact: true }).click();
   await page.evaluate(() => controls.active(false));
   await page.waitForFunction(() => document.querySelector(".iteration-control-submit").disabled);
-  await mode("расчёт").check();
+  await mode("локальный расчёт").check();
   await start.click();
   check("a completed native task permits the next launch", nativeLaunches.length === 2 && await start.isDisabled());
   await page.evaluate(() => controls.respond("accepted")); await ready();
@@ -161,6 +173,22 @@ try {
   await page.waitForFunction(() => !document.querySelector(".task-launch-row"));
   check("empty queue disables launch and refresh while MPI and modes remain editable", await start.isDisabled()
     && await refresh.isDisabled() && await mpi.isEnabled() && await mode("ОМ клиент").isEnabled());
+  await page.evaluate(async () => {
+    await controls.workspace({ bindingState: "pending" });
+    controls.serverOnly();
+    await controls.queue(["Project/One"]);
+  });
+  await mode("серверный расчёт").check();
+  await ready();
+  check("server mode runs without native binding and local MPI", await mpi.isDisabled()
+    && await mode("локальный расчёт").isDisabled() && await mode("ОМ клиент").isDisabled()
+    && await mode("импорт").isDisabled() && await mode("разблокировать").isDisabled());
+  const attemptsBeforeSubmit = await page.evaluate(() => controls.attempts());
+  await start.click();
+  await page.waitForFunction(() => controls.sent.length === 1);
+  check("server sends the requested task without native launch or launch file",
+    await page.evaluate(() => controls.sent[0].join() === "Project/One") && nativeLaunches.length === 2
+    && await page.evaluate(() => controls.attempts()) === attemptsBeforeSubmit);
   check("no browser exceptions", errors.length === 0);
   console.log(`Task launch controls PASS: ${checks} checks`);
 } finally { await browser.close(); await server.close(); }

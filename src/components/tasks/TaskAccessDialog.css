@@ -1,7 +1,7 @@
 .task-access-dialog {
   --task-access-action-height: 31px;
   --access-title-line: 24px;
-  width: min(550px, calc(100vw - 48px));
+  width: min(600px, calc(100vw - 48px));
   max-height: calc(100dvh - 48px);
   box-sizing: border-box;
   overflow: auto;
@@ -17,17 +17,28 @@
 .task-access-dialog p { margin: 0 0 12px; line-height: 1.4; }
 .task-access-dialog button { padding: 8px 12px; border-radius: 5px; cursor: pointer; }
 .task-access-dialog button:disabled { cursor: default; opacity: .55; }
-.task-access-row { display: grid; grid-template-columns: 210px minmax(0, 1fr); align-items: center; gap: 16px; margin-bottom: 12px; }
+.task-access-row { display: grid; grid-template-columns: 250px minmax(0, 1fr); align-items: center; gap: 16px; margin-bottom: 12px; }
 .task-access-row > button { width: 100%; box-sizing: border-box; }
 .task-access-row > p { margin: 0; overflow-wrap: anywhere; }
+.task-access-row strong { white-space: nowrap; }
 .task-access-dialog .task-access-bind { background: #ffdf55; color: #791b0d; }
 .task-access-dialog .task-access-bind--bound { background: #98e5b5; color: #063b1f; }
 .task-access-location, .task-access-notice { overflow-wrap: anywhere; }
 .task-access-notice:empty { margin: 0; }
-.task-access-actions { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; margin-left: 226px; padding: calc(var(--task-access-action-height) / 2) 3px calc(var(--task-access-action-height) / 2) 0; }
+.task-access-footer { margin-bottom: 0; }
+.task-access-server {
+  padding: 5px 8px;
+  background: #ffdf55;
+  color: #a00000;
+  text-align: center;
+  font-weight: 600;
+  font-size: 14px;
+}
+.task-access-server.is-installed { color: #003692; }
+.task-access-actions { grid-column: 2; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; padding: calc(var(--task-access-action-height) / 2) 3px calc(var(--task-access-action-height) / 2) 0; }
 .task-access-actions > button { width: 120px; height: var(--task-access-action-height); box-sizing: border-box; }
-@media (max-width: 598px) {
+@media (max-width: 648px) {
   .task-access-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-  .task-access-row > button { width: min(210px, 100%); }
-  .task-access-actions { margin-left: 0; }
+  .task-access-row > button { width: min(250px, 100%); }
+  .task-access-actions { grid-column: 1; }
 }

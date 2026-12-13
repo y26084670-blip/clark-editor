@@ -40,12 +40,25 @@ const [source, setSource] = createSignal(wrapper());
 const [binding, setBinding] = createSignal(initial);
 const [bindingBusy, setBindingBusy] = createSignal(false);
 const [blocked, setBlocked] = createSignal("");
+const [localSolver, setLocalSolver] = createSignal({ state: "ready", version: "2.01.06" });
+const [serverCapabilities, setServerCapabilities] = createSignal(null);
+const sent = [];
+async function submit(entries) {
+  sent.push(entries.map(entry => entry.path));
+  return "Задание отправлено";
+}
 async function workspace(change = {}) {
   const next = { ...binding(), ...change };
   await write("clark.workspace.json", next); setBinding(next);
 }
 window.controls = {
   workspace, bindingBusy: setBindingBusy, blocked: setBlocked,
+  sent,
+  serverOnly() {
+    setLocalSolver({ state: "missing" });
+    setServerCapabilities({ deployment: "lan", solverInstalled: true, solverVersion: "2.01.06",
+      solverAvailable: true, queueAvailable: true, serverCalculationEnabled: true, canSubmit: true });
+  },
   attempts: () => attempts, proof: () => read("clark.launch.json"),
   denyProof(value) { denied = value; },
   async queue(paths) { await write("clark.tasks.txt", paths.join("\n") + "\n"); setSource(wrapper()); },
@@ -68,6 +81,7 @@ window.controls = {
 };
 render(() => <TaskLaunchWindow open rootHandle={source()} diskHandle={disk}
   catalogs={[{ name: root.name, handle: root }, { name: other.name, handle: other }]}
+  localSolver={localSolver()} serverCapabilities={serverCapabilities()} onServerSubmit={submit}
   binding={binding()} bindingBusy={bindingBusy()} blockedMessage={blocked()}
   initialRect={{ x: 20, y: 20, width: 1100, height: 740 }}
   onNavigate={() => workspace()} onSave={() => unsavedChangesService.clear()} />, document.getElementById("root"));

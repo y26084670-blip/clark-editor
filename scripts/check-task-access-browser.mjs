@@ -63,37 +63,47 @@ try {
   check('picker requests entire selected disk read-write', await page.evaluate(() => accessFixture.calls.every(call => call.mode === 'readwrite')));
   check('completed selection disables picker and displays catalog count', await button('Выбрать диск с проектами').isDisabled()
     && await access.locator('.task-access-location').textContent() === 'Выбрано каталогов: 2');
+  check('local solver instructions distinguish this PC', await access.evaluate(el => {
+    const text = [...el.querySelectorAll('strong,b')].map(node => node.textContent);
+    return text.includes('локальных') && text.some(words => words.includes('на данном'));
+  }));
   const picks = await page.evaluate(() => accessFixture.calls.length);
   await button('Выбрать диск с проектами').evaluate(el => el.click());
   check('disabled picker cannot open another selection', await page.evaluate(() => accessFixture.calls.length) === picks);
-  await enter('Связать с Решателем');
+  await enter('Связать с Решателем на этом ПК');
   await page.waitForFunction(async () => { try { return !!(await accessFixture.read('clark.catalogs-request.json')).requestId; } catch { return false; } });
   const request = await page.evaluate(() => accessFixture.read('clark.catalogs-request.json'));
   check('single request covers both catalogs', request.catalogs.length === 2 && new Set(request.catalogs.map(x => x.workspaceId)).size === 2);
   check('preparation preserves existing child markers', await page.evaluate(async () => { try { await accessFixture.marker('clark.projects'); return false; } catch (e) { return e.name === 'NotFoundError'; } }));
   await page.evaluate(() => accessFixture.ack('bound', true));
   await page.waitForTimeout(1200);
-  check('stale result keeps focus on binding', !await access.locator('.task-access-bind--bound').count() && await focused('Связать с Решателем'));
+  check('stale result keeps focus on binding', !await access.locator('.task-access-bind--bound').count() && await focused('Связать с Решателем на этом ПК'));
   await page.evaluate(() => accessFixture.ack()); await bound();
-  check('full confirmation changes button label and color', await button('Связано с Решателем').evaluate(el => el.classList.contains('task-access-bind--bound') && getComputedStyle(el).backgroundColor === 'rgb(152, 229, 181)'));
+  check('full confirmation changes button label and color', await button('Связано с Решателем на этом ПК').evaluate(el => el.classList.contains('task-access-bind--bound') && getComputedStyle(el).backgroundColor === 'rgb(152, 229, 181)'));
   await enter('Продолжить');
   await access.waitFor({ state: 'hidden' });
   check('Enter returns to the catalog list', await page.locator('#projectCatalog').evaluate(el => el === document.activeElement));
   await reloadAccess();
   check('F5 enables disk selection again', await button('Выбрать диск с проектами').isEnabled());
   await pick();
-  check('new disk selection after F5 resets confirmation', await button('Связать с Решателем').evaluate(el => !el.classList.contains('task-access-bind--bound')));
-  await enter('Связать с Решателем');
+  check('new disk selection after F5 resets confirmation', await button('Связать с Решателем на этом ПК').evaluate(el => !el.classList.contains('task-access-bind--bound')));
+  await enter('Связать с Решателем на этом ПК');
   await page.waitForFunction(old => accessFixture.read('clark.catalogs-request.json').then(r => r.requestId !== old).catch(() => false), request.requestId);
   await page.evaluate(() => accessFixture.ack('error'));
   await page.waitForFunction(() => document.querySelector('.task-access-notice')?.textContent.includes('1 из 2'));
-  check('partial error remains yellow and retry is enabled', await button('Связать с Решателем').isEnabled() && await button('Связать с Решателем').evaluate(el => getComputedStyle(el).backgroundColor === 'rgb(255, 223, 85)'));
+  check('partial error remains yellow and retry is enabled', await button('Связать с Решателем на этом ПК').isEnabled() && await button('Связать с Решателем на этом ПК').evaluate(el => getComputedStyle(el).backgroundColor === 'rgb(255, 223, 85)'));
   const partialRequest = await page.evaluate(() => accessFixture.read('clark.catalogs-request.json'));
-  await enter('Связать с Решателем');
+  await enter('Связать с Решателем на этом ПК');
   await page.waitForFunction(old => accessFixture.read('clark.catalogs-request.json').then(r => r.requestId !== old).catch(() => false), partialRequest.requestId);
   await page.evaluate(() => accessFixture.ack()); await bound();
   await enter('Продолжить');
   await access.waitFor({ state: 'hidden' });
+  await reloadAccess(); await page.evaluate(() => accessFixture.mode('withoutSolver')); await pick();
+  check('projects without an installed solver remain accessible without binding',
+    await button('Связать с Решателем на этом ПК').isDisabled() && await focused('Продолжить')
+    && (await access.innerText()).includes('Решатель на данном ПК не установлен'));
+  await enter('Продолжить');
+  check('no server and no local installation disable the task queue', await page.locator('.task-launch-open-button').isDisabled());
   await reloadAccess(); await page.evaluate(() => accessFixture.mode('empty')); await pick();
   check('empty disk clears catalog and project lists', await page.locator('#projectCatalog option:not([value=""]):not([value^="cloud:"])').count() === 0 && await button('Продолжить').isDisabled() && await page.locator('#listProject option').count() === 1);
   check('completed empty-disk selection also disables picker', await button('Выбрать диск с проектами').isDisabled());
@@ -103,14 +113,16 @@ try {
   for (const width of [1100, 1440]) {
     await page.setViewportSize({ width, height: width === 1100 ? 600 : 900 });
     check(`dialog fits ${width}px`, await access.evaluate(el => { const r = el.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; }));
-    check(`dialog is narrower and footer buttons remain aligned at ${width}px`, await access.evaluate(el => {
+    check(`wide dialog fits both labels and keeps footer buttons aligned at ${width}px`, await access.evaluate(el => {
       const buttons = [...el.querySelectorAll('.task-access-actions button')].map(button => button.getBoundingClientRect());
-      return el.getBoundingClientRect().width === 550 && Math.abs(buttons[0].top - buttons[1].top) < 1;
+      const actions = [...el.querySelectorAll('.task-access-row > button')].map(button => button.getBoundingClientRect());
+      return el.getBoundingClientRect().width === 600 && actions.every(rect => rect.width === 250)
+        && Math.abs(actions[0].height - actions[1].height) < 1 && Math.abs(buttons[0].top - buttons[1].top) < 1;
     }));
     await page.screenshot({ path: `/tmp/clark-disk-browser/access-${width}.png` });
   }
   await button('Продолжить').click();
-  check('bind button is absent from main panel', !await page.getByRole('button', { name: 'Связать с Решателем', exact: true }).isVisible());
+  check('bind button is absent from main panel', !await page.getByRole('button', { name: 'Связать с Решателем на этом ПК', exact: true }).isVisible());
   const taskFolder = page.getByRole('button', { name: 'Просмотр каталога задания', exact: true });
   const taskSelectionTab = page.locator('[data-tab-id="tasks"]');
   await page.locator('[data-tab-id="general"]').click();

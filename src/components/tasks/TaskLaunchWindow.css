@@ -190,20 +190,20 @@
 .task-launch-runtime {
     container-type: inline-size;
     display: grid;
-    grid-template-columns: minmax(6rem, calc((100% - 14px) / 6)) max-content minmax(0, 1fr);
+    grid-template-columns: minmax(155px, calc((100% - 14px) / 6)) max-content minmax(0, 1fr);
     align-items: stretch;
     gap: 7px;
 }
-.task-launch-mode { display: flex; flex-direction: column; justify-content: space-between; gap: 3px; }
+.task-launch-mode { display: flex; flex-direction: column; justify-content: space-between; gap: 1px; }
 .task-launch-mpi, .task-launch-modes { box-sizing: border-box; width: 100%; }
-.task-launch-mpi { display: flex; align-items: center; gap: 10px; padding-left: 34px; }
-.task-launch-mpi > span { transform: translateX(-2ch); }
-.task-launch-mpi input { flex: 1; min-width: 0; }
-.task-launch-mode .task-launch-start { width: 100%; background: #244e77; }
-.task-launch-modes { display: grid; gap: 1px; padding: 3px 5px; border: 1px solid #536171; border-radius: 3px; }
+.task-launch-mpi { display: flex; align-items: center; justify-content: flex-end; gap: 0; }
+.task-launch-mpi input { flex: 0 0 9ch; min-width: 0; text-align: right; }
+.task-launch-mode .task-launch-start { width: 100%; padding-block: 3px; background: #244e77; }
+.task-launch-modes { display: grid; gap: 0; padding: 1px 5px; border: 1px solid #536171; border-radius: 3px; }
 .task-launch-modes label, .iteration-control-options label { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
 .task-launch-choice { position: relative; }
 .task-launch-choice label { display: flex; }
+.task-launch-choice label:has(input:disabled) { color: #a7b2be; }
 .task-launch-mode-hint {
     position: absolute;
     z-index: 2;

@@ -1,0 +1,91 @@
+import { createTaskPackage, sha256 } from "./taskPackageService.js";
+
+const pending = new Map();
+let submitting = false;
+
+export async function serverRequest(path, options = {}) {
+  const target = new URL(path, "https://local.invalid");
+  if (target.origin !== "https://local.invalid" || !/^\/api\/jobs(?:\/|$)/u.test(target.pathname)) {
+    throw new Error("Неизвестный адрес службы заданий.");
+  }
+  const headers = new Headers(options.headers);
+  headers.set("X-Clark-Request", "1");
+  const response = await fetch(target.pathname + target.search, {
+    ...options, headers, mode: "same-origin", credentials: "same-origin", cache: "no-store", redirect: "error",
+  });
+  if (!response.ok) {
+    const detail = await response.json().catch(() => null);
+    const reason = { 401: "Требуется вход в домен Windows.", 403: "Нет доступа к заданиям сервера.",
+      413: "Размер задания превышает ограничение сервера." }[response.status];
+    throw new Error(detail?.message || reason || `Ошибка службы заданий (HTTP ${response.status}).`);
+  }
+  return response;
+}
+
+export async function listServerJobs({ limit = 100, offset = 0, signal } = {}) {
+  const query = new URLSearchParams({ limit, offset });
+  const response = await serverRequest(`/api/jobs?${query}`, { signal });
+  const jobs = await response.json();
+  if (!Array.isArray(jobs)) throw new Error("Сервер не вернул список заданий.");
+  return jobs;
+}
+
+// Keep IDs for the entire unfinished group. A lost HTTP response may follow
+// successful admission. The server enforces uniqueness per owner and clientId.
+function pendingRequest(key) {
+  if (pending.has(key)) return pending.get(key);
+  let clientId;
+  try { clientId = globalThis.sessionStorage?.getItem(key); } catch { /* Memory still covers in-tab retry. */ }
+  if (!clientId) clientId = crypto.randomUUID();
+  try { globalThis.sessionStorage?.setItem(key, clientId); } catch { /* Storage may be disabled. */ }
+  const request = { clientId, confirmed: false };
+  pending.set(key, request);
+  return request;
+}
+
+async function sendTask(entry) {
+  const { name, files, blobs } = await createTaskPackage(entry);
+  const fingerprint = JSON.stringify([entry.rootHandle.name, entry.taskPath, files]);
+  const key = "clark.pending-upload." + await sha256(new Blob([fingerprint]));
+  const request = pendingRequest(key);
+  if (request.confirmed) return key;
+  const manifest = JSON.stringify({ clientId: request.clientId, name, files });
+  if (new TextEncoder().encode(manifest).length > 1024 * 1024) {
+    throw new Error("Размер списка файлов превышает 1 МиБ.");
+  }
+  const body = new FormData();
+  body.append("manifest", manifest);
+  blobs.forEach((blob, index) => body.append("files", blob, `${index}.bin`));
+  const result = await serverRequest("/api/jobs", { method: "POST", body });
+  const job = await result.json();
+  if (!job?.id || !job.status || (job.clientId && job.clientId !== request.clientId)) {
+    throw new Error("Сервер не подтвердил приём задания.");
+  }
+  request.confirmed = true;
+  return key;
+}
+
+export async function submitServerJobs(entries) {
+  if (submitting) throw new Error("Дождитесь завершения предыдущей отправки.");
+  const selected = entries.filter(entry => entry.enabled);
+  if (!selected.length) throw new Error("Включите хотя бы одно задание.");
+  submitting = true;
+  const confirmed = [];
+  try {
+    for (const entry of selected) {
+      try {
+        confirmed.push(await sendTask(entry));
+      } catch (error) {
+        const path = entry.displayPath ?? entry.taskPath;
+        throw new Error(`Сервер подтвердил ${confirmed.length} из ${selected.length}. «${path}» — ${error.message} Повторите отправку списка.`, { cause: error });
+      }
+    }
+    for (const key of confirmed) {
+      pending.delete(key);
+      try { globalThis.sessionStorage?.removeItem(key); } catch { /* Storage may be disabled. */ }
+    }
+    return `Сервер принял заданий — ${confirmed.length}. Состояние доступно в окне «Мои серверные расчёты».`;
+  } finally {
+    submitting = false;
+  }
+}

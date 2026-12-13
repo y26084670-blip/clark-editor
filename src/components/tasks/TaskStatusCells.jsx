@@ -15,8 +15,24 @@ const failure = (status, keys) => keys.filter(key => status?.errors?.[key])
 
 const omLabels = { active: "OM-модель подключена", disabled: "OM-модель отключена", none: "OM-модель не задана" };
 
+export function runFailureText(status) {
+  const label = status?.runStatus === "FAILED" ? "Ошибка расчёта"
+    : status?.runStatus === "TERMINATED" ? "Расчёт прерван" : "";
+  return label && [label, status.runReason].filter(Boolean).join("\n");
+}
+
+export function TaskRunFailure(props) {
+  const message = () => runFailureText(props.status);
+  return <Show when={message()}>
+    <span class="task-status-run-failure" data-run-status={props.status.runStatus}
+      title={message()} role="img" aria-label={message()}>
+      {props.status.runStatus === "FAILED" ? "!" : "■"}
+    </span>
+  </Show>;
+}
+
 export function TaskStatusCells(props) {
-  const stateTitle = () => [props.status?.hasSolution ? labels.hasSolution : "",
+  const stateTitle = () => [props.status?.hasSolution ? labels.hasSolution : runFailureText(props.status),
     omLabels[props.status?.omState], props.status?.planar2D ? labels.planar2D : "", failure(props.status, ["hasSolution", "missingInput", "omState", "planar2D"])].filter(Boolean).join("\n");
   return <>
     <span class="task-status-cell task-status-state" title={stateTitle()}
@@ -30,6 +46,7 @@ export function TaskStatusCells(props) {
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10l4.5 5L17 5" /></svg>
         </span>
       </Show>
+      <TaskRunFailure status={props.status} />
       <Show when={props.status?.missingInput === true}>
         <span class="task-status-missing" title={labels.missingInput} role="img" aria-label={labels.missingInput}>
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>

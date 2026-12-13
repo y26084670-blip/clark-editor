@@ -3,9 +3,11 @@ import App from "../../src/App.jsx";
 import { initializeTaskDirectory } from "../../src/services/taskTemplateService.js";
 import { selectionService } from "../../src/services/selectionService.js";
 import { unsavedChangesService } from "../../src/services/unsavedChangesService.js";
+import { createSolverFixture } from "./solverFixture.js";
 
 const opfs = await navigator.storage.getDirectory();
 const disk = await opfs.getDirectoryHandle("task-queue-test", { create: true });
+await createSolverFixture(disk);
 let initialized = false;
 try { await disk.getFileHandle("fixture-initialized"); initialized = true; }
 catch (error) { if (error.name !== "NotFoundError") throw error; }

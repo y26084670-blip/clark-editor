@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { spawnSync } from 'node:child_process';
 import { constants } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +26,10 @@ try {
       process.exitCode = code;
       break;
     }
+  }
+  if (!process.exitCode) {
+    const deployment = process.env.CLARK_GUI_DEPLOYMENT === "lan" ? "lan" : "internet";
+    writeFileSync(new URL("../dist/clark-deployment.json", import.meta.url), JSON.stringify({ deployment }) + "\n");
   }
 } finally {
   console.log(`Время сборки [${label}]: ${((performance.now() - startedAt) / 60000).toFixed(2)} мин.`);

@@ -1,6 +1,6 @@
 export const TASK_PLANAR_MODE_FILE = "_2d.e3d";
 
-// These are existence checks only: no task contents, writes or permission prompts.
+// Only the local summary header needs reading. No writes or permission prompts.
 export const EMPTY_TASK_STATUS = Object.freeze({
   hasSolution: null, missingInput: null, hasGifs: null, hasComparison: null, omState: null, planar2D: null,
   errors: Object.freeze({}),
@@ -33,6 +33,35 @@ async function probe(parent, name, kind, signal) {
   }
 }
 
+// Cloud examples use the published legacy index. Opening a cloud file here
+// would download the entire report for every task in the list.
+async function readSolution(output, signal) {
+  const marker = output.exists === true ? await probe(output.handle, "_summary_out.txt", "file", signal) : output;
+  if (!marker.exists || marker.handle.cloud) {
+    return { fields: { hasSolution: marker.exists }, error: marker.error };
+  }
+  try {
+    const file = await marker.handle.getFile();
+    checkAbort(signal);
+    const header = (await file.slice(0, 4096).text()).replace(/^\uFEFF/, "");
+    checkAbort(signal);
+    if (!header.trim()) throw new Error("Пустая сводка расчёта");
+    // A planar calculation may have a 2D banner before the status.
+    const lines = header.split(/\r?\n/, 12).map(line => line.trim());
+    const statusLine = lines.find(line => /^STATUS\b/i.test(line));
+    if (!statusLine) return { fields: { hasSolution: true } };
+    const runStatus = /^STATUS\s*=\s*(COMPLETED|FAILED|TERMINATED)$/i.exec(statusLine)?.[1].toUpperCase();
+    if (!runStatus) throw new Error("Неизвестный статус в сводке расчёта");
+    const reason = lines.find(line => /^(?:REASON|MESSAGE|Причина)\s*[:=]/i.test(line));
+    const runReason = reason?.replace(/^[^:=]+[:=]\s*/, "") ?? "";
+    return { fields: { hasSolution: runStatus === "COMPLETED", runStatus, runReason } };
+  } catch (error) {
+    checkAbort(signal);
+    if (error?.name === "AbortError") throw error;
+    return { fields: { hasSolution: null }, error: error?.message || "Не удалось прочитать сводку расчёта" };
+  }
+}
+
 export async function readTaskPlanarMode(taskHandle, { signal } = {}) {
   const input = await probe(taskHandle, "input3XX", "directory", signal);
   return input.exists === true ? probe(input.handle, TASK_PLANAR_MODE_FILE, "file", signal) : input;
@@ -45,10 +74,10 @@ export async function readTaskStatus(taskHandle, { signal } = {}) {
     // Same task-root directory as Viewer taskTestProtocolService.
     probe(taskHandle, "comparison", "directory", signal),
   ]);
-  const [summary, demo] = output.exists === true ? await Promise.all([
-    probe(output.handle, "_summary_out.txt", "file", signal),
-    probe(output.handle, "demo", "directory", signal),
-  ]) : [output, output];
+  const [summary, demo] = await Promise.all([
+    readSolution(output, signal),
+    output.exists === true ? probe(output.handle, "demo", "directory", signal) : output,
+  ]);
   const [activeOM, disabledOM, planar] = input.exists === true ? await Promise.all([
     probe(input.handle, "om-client.json", "file", signal),
     probe(input.handle, "_om-client.json", "file", signal),
@@ -70,7 +99,7 @@ export async function readTaskStatus(taskHandle, { signal } = {}) {
   return {
     omState,
     planar2D: planar.exists,
-    hasSolution: summary.exists,
+    ...summary.fields,
     missingInput: input.exists === null ? null : !input.exists,
     hasGifs: demo.exists,
     hasComparison: comparison.exists,
@@ -105,7 +134,7 @@ export async function readTaskStatusEntry(entry, { signal } = {}) {
 export async function readTaskSolutionEntry(entry, { signal } = {}) {
   const directory = await resolveTaskStatusDirectory(entry, signal);
   const output = directory.exists === true ? await probe(directory.handle, "output3XX", "directory", signal) : directory;
-  const summary = output.exists === true ? await probe(output.handle, "_summary_out.txt", "file", signal) : output;
-  return { ...EMPTY_TASK_STATUS, hasSolution: summary.exists,
+  const summary = await readSolution(output, signal);
+  return { ...EMPTY_TASK_STATUS, ...summary.fields,
     errors: summary.error ? { hasSolution: summary.error } : {} };
 }

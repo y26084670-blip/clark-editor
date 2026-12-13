@@ -1,3 +1,4 @@
+import { inspectLocalSolver } from "./solverAvailability.js";
 import { getFileSystemAccessSupport } from "./fileSystemAccessSupport.js";
 import { isProjectCatalog, listProjectCatalogs } from "./projectDiskAccessService.js";
 export { isProjectCatalog, listProjectCatalogs } from "./projectDiskAccessService.js";
@@ -11,7 +12,8 @@ export async function pickProjectDisk(browser = window) {
   const support = getFileSystemAccessSupport(browser);
   if (!support.supported) throw new Error(support.message);
   const handle = await browser.showDirectoryPicker({ id: "clark-project-disk", mode: "readwrite" });
-  return { handle, catalogs: await listProjectCatalogs(handle) };
+  const [catalogs, localSolver] = await Promise.all([listProjectCatalogs(handle), inspectLocalSolver(handle)]);
+  return { handle, catalogs, localSolver };
 }
 
 export async function prepareCatalogBinding(disk, catalogs) {
@@ -21,7 +23,7 @@ export async function prepareCatalogBinding(disk, catalogs) {
     if (!isProjectCatalog(name) || names.has(name.toLowerCase())) throw new Error("Некорректный список каталогов clark.*.");
     names.add(name.toLowerCase());
   }
-  const request = { schemaVersion: 1, requestId: crypto.randomUUID(),
+  const request = { schemaVersion: 1, requestId: crypto.randomUUID(), requireLocalApp: true,
     catalogs: catalogs.map(({ name }) => ({ name, workspaceId: crypto.randomUUID() })) };
   const file = await disk.getFileHandle(CATALOG_REQUEST_FILE, { create: true });
   const stream = await file.createWritable();

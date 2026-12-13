@@ -26,6 +26,22 @@
 .task-status-solution, .task-status-missing { display: inline-flex; flex: 0 0 20px; }
 .task-status-solution { color: #62df87; }
 .task-status-missing { color: #ff7178; }
+.task-status-run-failure {
+    display: inline-grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    flex: 0 0 18px;
+    background: #be333b;
+    color: #fff;
+    border-radius: 50%;
+    font: 800 15px/1 Arial, sans-serif;
+}
+.task-status-run-failure[data-run-status="TERMINATED"] {
+    background: #f4c664;
+    color: #272117;
+    font-size: 13px;
+}
 .task-status-cell svg {
     width: 20px;
     height: 20px;

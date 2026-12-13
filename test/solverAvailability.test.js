@@ -1,0 +1,63 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { canOpenTaskList, canSubmitToServer, inspectLocalSolver } from "../src/services/solverAvailability.js";
+import { solverFiles } from "./browser/solverFixture.js";
+
+function disk(files, failure) {
+  function directory(path) {
+    return {
+      async getDirectoryHandle(name, options) {
+        assert.ok(!options?.create);
+        if (failure) throw new DOMException("unavailable", failure);
+        const next = path + name + "/";
+        if (!Object.keys(files).some(key => ("clark.app/" + key).startsWith(next))) {
+          throw new DOMException("missing directory", "NotFoundError");
+        }
+        return directory(next);
+      },
+      async getFileHandle(name, options) {
+        assert.ok(!options?.create);
+        const key = (path + name).slice("clark.app/".length);
+        if (!Object.hasOwn(files, key)) throw new DOMException("missing file", "NotFoundError");
+        return { getFile: async () => new Blob([files[key]]) };
+      },
+    };
+  }
+  return directory("");
+}
+
+test("the selected disk identifies a local installation before any native binding", async () => {
+  const result = await inspectLocalSolver(disk(solverFiles));
+  assert.equal(result.state, "ready");
+  assert.equal(result.version, "2.01.06");
+});
+
+test("a missing installation, an incomplete package and denied access remain distinct", async () => {
+  assert.equal((await inspectLocalSolver(disk({}))).state, "missing");
+  assert.equal((await inspectLocalSolver(disk(solverFiles, "NotAllowedError"))).state, "error");
+  for (const omitted of Object.keys(solverFiles)) {
+    const files = { ...solverFiles };
+    delete files[omitted];
+    assert.equal((await inspectLocalSolver(disk(files))).state, "incomplete", omitted);
+  }
+  for (const [key, data] of [["version.json", "{}"], ["config/runtime.json", "not JSON"]]) {
+    const files = { ...solverFiles, [key]: data };
+    assert.equal((await inspectLocalSolver(disk(files))).state, "incomplete", key);
+  }
+});
+
+test("local and LAN runs are independent and an internet installation alone cannot accept jobs", () => {
+  const lan = { deployment: "lan", solverInstalled: true, solverAvailable: true,
+    queueAvailable: true, serverCalculationEnabled: true, canSubmit: true };
+  assert.equal(canSubmitToServer(lan), true);
+  for (const local of ["ready", "missing", "incomplete", "error"]) {
+    assert.equal(canOpenTaskList({ state: local }, lan), true);
+    for (const change of [{ deployment: "internet" }, { solverInstalled: false }, { solverAvailable: false },
+      { queueAvailable: false }, { canSubmit: false }, { serverCalculationEnabled: false }]) {
+      const server = { ...lan, ...change };
+      assert.equal(canSubmitToServer(server), false, JSON.stringify(change));
+      assert.equal(canOpenTaskList({ state: local }, server), local === "ready");
+    }
+    assert.equal(canOpenTaskList({ state: local }, null), local === "ready");
+  }
+});

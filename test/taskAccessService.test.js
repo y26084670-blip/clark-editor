@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isProjectCatalog, listProjectCatalogs, prepareCatalogBinding, readCatalogBindingResult,
+import { isProjectCatalog, listProjectCatalogs, pickProjectDisk, prepareCatalogBinding, readCatalogBindingResult,
   CATALOG_REQUEST_FILE, CATALOG_RESULT_FILE } from "../src/services/taskAccessService.js";
 
 function disk() {
@@ -19,11 +19,27 @@ test("catalog mask is case-insensitive, excludes only clark.app and unsafe path 
   const dir = { async *entries() { for (const name of ["clark.10", "clark.2", "clark.app", "служебный"]) yield [name, { kind: "directory" }]; yield ["clark.file", { kind: "file" }]; } };
   assert.deepEqual((await listProjectCatalogs(dir)).map(item => item.name), ["clark.2", "clark.10"]);
 });
-test("one request contains separate workspace identifiers and never rewrites child markers", async () => {
+test("disk selection still lists projects when the solver is absent or inaccessible", async () => {
+  for (const [failure, state] of [["NotFoundError", "missing"], ["NotAllowedError", "error"]]) {
+    const root = {
+      async *entries() { yield ["clark.projects", { kind: "directory" }]; },
+      async getDirectoryHandle(name) {
+        assert.equal(name, "clark.app");
+        throw new DOMException("unavailable", failure);
+      },
+    };
+    const selection = await pickProjectDisk({ isSecureContext: true, showDirectoryPicker: async () => root });
+    assert.equal(selection.handle, root);
+    assert.equal(selection.localSolver.state, state);
+    assert.deepEqual(selection.catalogs.map(catalog => catalog.name), ["clark.projects"]);
+  }
+});
+test("one request requires the selected disk's app and never rewrites child markers", async () => {
   const root = disk();
   const request = await prepareCatalogBinding(root, catalogs);
   assert.deepEqual([...root.files.keys()], [CATALOG_REQUEST_FILE]);
   const saved = JSON.parse(root.files.get(CATALOG_REQUEST_FILE));
+  assert.equal(saved.requireLocalApp, true);
   assert.equal(saved.requestId, request.requestId);
   assert.equal(saved.catalogs.length, 2);
   assert.notEqual(saved.catalogs[0].workspaceId, saved.catalogs[1].workspaceId);

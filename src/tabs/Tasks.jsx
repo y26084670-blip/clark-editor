@@ -46,6 +46,7 @@ import {
 
 import { TaskAccessDialog } from "../components/tasks/TaskAccessDialog.jsx";
 import { pickProjectDisk, prepareCatalogBinding, readCatalogBindingResult } from "../services/taskAccessService.js";
+import { inspectLocalSolver, canOpenTaskList, canSubmitToServer } from "../services/solverAvailability.js";
 import { saveProjectDisk, saveTaskQueueCatalog } from "../services/projectDiskAccessService.js";
 
 import { installTaskPanelResize } from "../services/taskPanelResize.js";
@@ -60,6 +61,19 @@ export function Tasks(props) {
 
   // состояние компонента
   const [diskHandle, setDiskHandle] = createSignal(null);
+  const [localSolver, setLocalSolver] = createSignal(null);
+  const localReady = () => localSolver()?.state === "ready";
+  const server = () => typeof props.onServerSubmit === "function" ? props.serverCapabilities : null;
+  let diskProbeRevision = 0;
+  function selectProjectDisk(disk, installation = null) {
+    const revision = ++diskProbeRevision;
+    setDiskHandle(disk);
+    setLocalSolver(installation);
+    // Viewer и загрузка примеров могут сменить диск без диалога Editor.
+    if (!installation && disk) void inspectLocalSolver(disk).then(result => {
+      if (!disposed && revision === diskProbeRevision) setLocalSolver(result);
+    });
+  }
   const [catalogs, setCatalogs] = createSignal([]);
   const [accessOpen, setAccessOpen] = createSignal(true);
   const [diskPicked, setDiskPicked] = createSignal(false);
@@ -388,7 +402,7 @@ export function Tasks(props) {
       }
       batch(() => {
         if (selected.diskHandle && (selected.diskHandle !== diskHandle() || selected.catalogs !== catalogs())) {
-          setDiskHandle(selected.diskHandle); setCatalogs(selected.catalogs);
+          selectProjectDisk(selected.diskHandle); setCatalogs(selected.catalogs);
           setBindingRequest(null); setBindingNotice(""); setCatalogsBound(false);
         }
         if (switched) {
@@ -470,7 +484,7 @@ export function Tasks(props) {
   const accessDisabled = () => navigationBlocked() || omClientState().open;
 
   function openBindingUri(uri) {
-    setBindingNotice("В окне Решателя выберите тот же диск. Если окно не открылось или выбор отменён, нажмите «Связать с Решателем» ещё раз. Для этой функции нужен обновлённый обработчик Clark.");
+    setBindingNotice("В окне Решателя выберите тот же диск. Если окно не открылось или выбор отменён, нажмите «Связать с Решателем на этом ПК» ещё раз. Для этой функции нужен обновлённый обработчик Clark.");
     window.location.href = uri;
   }
 
@@ -480,18 +494,26 @@ export function Tasks(props) {
     queueMicrotask(() => catalogSelect?.focus());
   }
 
+  const taskLaunchDisabled = () => !canOpenTaskList(localSolver(), server()) ||
+    (!taskLaunchRoot() && (!rootHandle() || rootHandle().cloud)) || operationsBlocked() || queueRestoring();
+
+  function requestLocalSettings() {
+    const request = localReady() ? createNativeSettingsRequest(taskLaunchBinding()) : null;
+    setSettingsRequest(request);
+    if (request) window.location.href = request.uri;
+  }
+
   function openTaskLaunch() {
-    if (operationsBlocked() || queueRestoring() || (!taskLaunchRoot() && rootHandle()?.cloud)) return;
+    if (taskLaunchDisabled()) return;
     if (!taskLaunchRoot()) {
       setTaskLaunchRoot(rootHandle());
       setTaskLaunchBinding(workspaceBinding());
     }
     setTaskLaunchRect(taskQueueWindowRect(taskPanels));
-    const request = createNativeSettingsRequest(taskLaunchBinding());
-    setSettingsRequest(request);
     setTaskLaunchOpen(true);
-    // A direct click retains browser permission to open the protocol handler.
-    if (request) window.location.href = request.uri;
+    // При доступной очереди настройки ПК запрашиваются только при выборе локального режима.
+    if (canSubmitToServer(server())) setSettingsRequest(null);
+    else requestLocalSettings();
   }
 
   function openOMClient() {
@@ -511,7 +533,7 @@ export function Tasks(props) {
   }
 
   async function bindWorkspace() {
-    if (!diskHandle() || !catalogs().length || accessDisabled()) return;
+    if (!diskHandle() || !catalogs().length || !localReady() || accessDisabled()) return;
     const disk = diskHandle(), revision = bindingRevision;
     setCatalogsBound(false);
     setBindingBusy(true);
@@ -521,7 +543,7 @@ export function Tasks(props) {
       if (!bindingIsCurrent(disk, revision)) return;
       setBindingRequest(prepared);
       if (navigator.userActivation && !navigator.userActivation.isActive) {
-        setBindingNotice("Подготовка завершена. Нажмите «Связать с Решателем» ещё раз, чтобы открыть окно выбора диска.");
+        setBindingNotice("Подготовка завершена. Нажмите «Связать с Решателем на этом ПК» ещё раз, чтобы открыть окно выбора диска.");
       } else openBindingUri(prepared.uri);
     } catch (error) {
       if (bindingIsCurrent(disk, revision)) setBindingNotice("Не удалось связать каталоги: " + error.message);
@@ -618,7 +640,7 @@ export function Tasks(props) {
     await historyRead;
   }
 
-  // Выбор диска не открывает служебные каталоги и не изменяет прежнюю привязку.
+  // Проверка clark.app выполняется без изменений файлов и прежней привязки.
   const handlePickDirectory = async () => {
     if (accessDisabled() || diskPicked()) return;
     const pickRevision = ++directoryPickRevision;
@@ -629,7 +651,7 @@ export function Tasks(props) {
       const previousName = rootHandle()?.name;
       bindingRevision += 1;
       batch(() => {
-        setDiskHandle(selected.handle); setCatalogs(selected.catalogs);
+        selectProjectDisk(selected.handle, selected.localSolver); setCatalogs(selected.catalogs);
         setBindingRequest(null); setBindingNotice(""); setCatalogsBound(false);
       });
       await selectCatalog(selected.catalogs.find(item => item.name === previousName) ?? selected.catalogs[0]);
@@ -662,7 +684,7 @@ export function Tasks(props) {
   async function finishCloudDownload(result) {
     directoryPickRevision++;
     bindingRevision++;
-    batch(() => { setDiskHandle(result.disk); setCatalogs(result.catalogs); setDiskPicked(true);
+    batch(() => { selectProjectDisk(result.disk); setCatalogs(result.catalogs); setDiskPicked(true);
       setBindingRequest(null); setCatalogsBound(false); });
     await selectCatalog({ name: result.root.name, handle: result.root });
     setSelectedProject(result.parent.name);
@@ -982,6 +1004,7 @@ export function Tasks(props) {
       catalogs={catalogs()} onDone={finishCloudDownload} onClose={() => setDownload(null)} />}</Show>
       <TaskAccessDialog open={accessOpen() && props.active !== false && !props.helpOpen}
         disk={diskHandle()} picked={diskPicked()} count={catalogs().length} busy={accessBusy() || bindingBusy()}
+        localSolver={localSolver()} serverCapabilities={props.serverCapabilities}
         notice={bindingNotice()} bound={catalogsBound()} onPick={handlePickDirectory} onBind={bindWorkspace} onClose={closeAccess} />
       <div class="task-browser-panel">
         <div class="task-browser-content">
@@ -1144,7 +1167,8 @@ export function Tasks(props) {
           <button
             type="button"
             class="task-launch-open-button"
-            disabled={(!taskLaunchRoot() && (!rootHandle() || rootHandle().cloud)) || operationsBlocked() || queueRestoring()}
+            disabled={taskLaunchDisabled()}
+            title={canOpenTaskList(localSolver(), server()) ? undefined : "Нет доступного Решателя для запуска заданий"}
             onClick={openTaskLaunch}
           >
             Формирование списка заданий и запуск приложений
@@ -1153,6 +1177,15 @@ export function Tasks(props) {
             disabled={operationsBlocked()}
             title="Данные OM-модели и конфигурация обмена для загруженного в редактор задания"
             onClick={openOMClient}>Клиентская модель…</button>
+          <Show when={props.serverCapabilities?.deployment === "lan" && props.onOpenServerJobs}>
+            <button type="button" class="task-server-jobs-button" style={{ "grid-column": "1 / -1" }}
+              disabled={navigationBlocked()} onClick={() => props.onOpenServerJobs({
+                diskHandle: diskHandle(), rootHandle: rootHandle(), catalogs: catalogs(),
+                refresh: () => refreshDirectoryLists(true),
+              })}>Мои серверные расчёты<Show when={props.serverCapabilities?.readyCount > 0}>
+                <span role="status"> · Готово к получению — {props.serverCapabilities.readyCount}</span>
+              </Show></button>
+          </Show>
         </div>
         <Show when={lastTaskNotice()}><p class="task-last-opened-notice" role="status">{lastTaskNotice()}</p></Show>
         <div class="task-panel-caption">выбор задания</div>
@@ -1196,6 +1229,8 @@ export function Tasks(props) {
         initialRect={taskLaunchRect()}
         onNavigate={navigateQueuedTask}
         onQueueChange={root => saveTaskQueueCatalog(diskHandle(), root.name)}
+        localSolver={localSolver()} serverCapabilities={server()}
+        onServerSubmit={props.onServerSubmit} onLocalSettings={requestLocalSettings}
         binding={taskLaunchBinding()}
         settingsRequest={settingsRequest()}
         bindingBusy={bindingBusy()}

@@ -165,3 +165,20 @@ test("marker-only changes are published on refresh without changing the solution
     assert.equal(f.published.length, 3);
   } finally { f.monitor.dispose(); }
 });
+
+test("failure status and reason change independently of the success flag", async () => {
+  let value = status(false);
+  const f = fixture(async () => value);
+  try {
+    f.monitor.setSource([{ key: "task" }]);
+    await f.monitor.refresh();
+    for (const [runStatus, runReason] of [["FAILED", "A"], ["FAILED", "B"], ["TERMINATED", "B"]]) {
+      value = { ...value, runStatus, runReason };
+      await f.monitor.refresh();
+      assert.equal(f.published.at(-1).get("task").runStatus, runStatus);
+      assert.equal(f.published.at(-1).get("task").runReason, runReason);
+    }
+    await f.monitor.refresh();
+    assert.equal(f.published.length, 4);
+  } finally { f.monitor.dispose(); }
+});

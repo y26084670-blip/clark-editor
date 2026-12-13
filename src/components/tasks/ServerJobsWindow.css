@@ -1,0 +1,69 @@
+.server-jobs-window {
+    box-sizing: border-box;
+    width: min(1050px, calc(100vw - 32px));
+    height: min(680px, calc(100dvh - 32px));
+    padding: 16px;
+    color: #edf2f7;
+    background: #202c38;
+    border: 1px solid #637589;
+    border-radius: 8px;
+    color-scheme: dark;
+    font: 14px/1.4 sans-serif;
+    overflow: auto;
+}
+.server-jobs-window[open] { display: flex; flex-direction: column; gap: 10px; }
+.server-jobs-window::backdrop { background: rgb(0 0 0 / 55%); }
+.server-jobs-window :is(header, footer, label, .server-jobs-controls) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+.server-jobs-window :is(header, footer, .server-jobs-controls) > button:last-child { margin-left: auto; }
+.server-jobs-window h2 { margin: 0; font-size: 20px; outline: none; }
+.server-jobs-window p { margin: 0; overflow-wrap: anywhere; }
+.server-jobs-window .is-error { color: #ffb5af; }
+.server-jobs-window :is(button, select) {
+    font: inherit;
+    padding: 5px 10px;
+    border: 1px solid #667789;
+    border-radius: 4px;
+    background: #334252;
+    color: inherit;
+    cursor: pointer;
+}
+.server-jobs-window select { max-width: min(320px, 60vw); background: #151a20; }
+.server-jobs-window button { white-space: nowrap; }
+.server-jobs-window button:hover:not(:disabled) { background: #41586f; }
+.server-jobs-window :is(button, select):disabled { opacity: .55; cursor: default; }
+.server-jobs-window :is(button, select, summary, .server-jobs-table):focus-visible {
+    outline: 2px solid #8fc7ff;
+    outline-offset: 1px;
+}
+.server-jobs-columns summary { width: fit-content; color: #c9dbeb; cursor: pointer; }
+.server-jobs-columns label { display: inline-flex; gap: 3px; margin: 6px 12px 0 0; }
+.server-jobs-table {
+    flex: 1 1 auto;
+    min-height: 130px;
+    overflow: auto;
+    background: #151a20;
+    border: 1px solid #536171;
+    border-radius: 3px;
+}
+.server-jobs-table p { padding: 12px; color: #aebbc8; }
+.server-jobs-table table { width: 100%; border-spacing: 0; color: inherit; font: 13px/1.4 sans-serif; }
+.server-jobs-table th, .server-jobs-table td {
+    min-width: 9ch;
+    padding: 6px 8px;
+    border-bottom: 1px solid #384551;
+    text-align: left;
+    vertical-align: middle;
+    overflow-wrap: anywhere;
+}
+.server-jobs-table th { position: sticky; top: 0; background: #334252; white-space: nowrap; }
+.server-jobs-table tr:hover { background: #233446; }
+.server-jobs-table td:first-child { min-width: 20ch; }
+.server-jobs-table td:nth-child(2) { min-width: 15ch; }
+.server-jobs-table td:nth-last-child(2) { min-width: 17ch; }
+.server-jobs-table :is(td, th):last-child { width: 1%; text-align: center; }
+.server-jobs-table small { display: block; margin-top: 3px; font-size: 12px; color: #c9dbeb; }

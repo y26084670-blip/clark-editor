@@ -1,5 +1,8 @@
 import { createEffect, createMemo, createSignal, For, Show, onCleanup, onMount } from "solid-js";
 
+import { watchServerCapabilities } from "./services/serverCapabilities.js";
+import { submitServerJobs } from "./services/serverJobService.js";
+import { ServerJobsWindow } from "./components/tasks/ServerJobsWindow.jsx";
 import { Tasks } from "./tabs/Tasks.jsx";
 import { DataEditor } from "./components/editors/DataEditor.jsx";
 import { MaterialLibraryTab } from "./tabs/MaterialLibraryTab.jsx";
@@ -52,6 +55,17 @@ import { installHeaderTabAlignment } from "./services/headerTabAlignment.js";
 import "./App.css";
 
 export default function App() {
+  const [serverCapabilities, setServerCapabilities] = createSignal(null);
+  const [serverJobsContext, setServerJobsContext] = createSignal(null);
+  let capabilities;
+  onMount(() => {
+    capabilities = watchServerCapabilities(setServerCapabilities);
+    onCleanup(() => capabilities.stop());
+  });
+  function closeServerJobs() {
+    setServerJobsContext(null);
+    void capabilities?.refresh();
+  }
   const [activeTab, setActiveTab] = createSignal(TABS.TASKS.id);
   const [taskActions, setTaskActions] = createSignal(null);
   const [recordingPhase, setRecordingPhase] = createSignal("idle");
@@ -525,6 +539,9 @@ export default function App() {
       label: "Выбор задания",
       component: (props) => (
         <Tasks
+          serverCapabilities={serverCapabilities()}
+          onServerSubmit={submitServerJobs}
+          onOpenServerJobs={setServerJobsContext}
           helpOpen={generalInformationOpen()}
           onTaskActionsChange={setTaskActions}
           editorBusy={Boolean(savePending() || validationPending())}
@@ -851,6 +868,7 @@ export default function App() {
 
   return (
     <div class="app-container">
+      <ServerJobsWindow open={Boolean(serverJobsContext())} context={serverJobsContext()} onClose={closeServerJobs} />
       <TaskInfoBar
         barRef={element => { taskInfoBar = element; }}
         menuButtonRef={element => { menuButton = element; }}

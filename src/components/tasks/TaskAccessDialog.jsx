@@ -1,8 +1,17 @@
 import { createEffect, Show } from "solid-js";
 import "./TaskAccessDialog.css";
 
+function serverNotice(server) {
+  if (server.solverInstalled === false) return "Решатель на сервере не установлен";
+  if (server.solverInstalled !== true) return "Сервер расчётов недоступен";
+  const version = server.solverVersion ? ` (${server.solverVersion})` : "";
+  if (server.solverAvailable !== true) return `Решатель на сервере${version} недоступен`;
+  return `Решатель на сервере установлен${version}`;
+}
+
 export function TaskAccessDialog(props) {
   let dialog, picker, bind, proceed, closeButton;
+  const localReady = () => props.localSolver?.state === "ready";
   createEffect(() => {
     if (!props.open) {
       if (dialog.open) dialog.close();
@@ -12,7 +21,7 @@ export function TaskAccessDialog(props) {
     if (props.busy) return;
     if (!props.picked) picker.focus();
     else if (!props.count) closeButton.focus();
-    else if (props.bound) proceed.focus();
+    else if (props.bound || !localReady()) proceed.focus();
     else bind.focus();
   });
   return <dialog ref={dialog} class="task-access-dialog" aria-labelledby="task-access-title"
@@ -24,13 +33,31 @@ export function TaskAccessDialog(props) {
     </div>
     <Show when={props.disk && !props.count}><p>В корне выбранного диска нет каталогов clark.* с проектами.</p></Show>
     <div class="task-access-row">
-      <button ref={bind} type="button" class="task-access-bind" classList={{ "task-access-bind--bound": props.bound }} onClick={props.onBind} disabled={props.busy || !props.count}>{props.bound ? "Связано с Решателем" : "Связать с Решателем"}</button>
-      <p>Для запуска расчётов свяжите найденные каталоги с установленным Решателем. В его окне подтвердите тот же диск один раз.</p>
+      <button ref={bind} type="button" class="task-access-bind" classList={{ "task-access-bind--bound": props.bound && localReady() }}
+        title={localReady() ? `Решатель на этом ПК, версия ${props.localSolver.version}` : props.localSolver?.message}
+        onClick={props.onBind} disabled={props.busy || !props.count || !localReady()}>
+        {props.bound && localReady() ? "Связано с Решателем на этом ПК" : "Связать с Решателем на этом ПК"}
+      </button>
+      <p aria-live="polite">
+        <Show when={props.disk} fallback="Выберите диск для проверки установленного Решателя.">
+          <Show when={localReady()} fallback={props.localSolver?.message || "Проверка Решателя…"}>
+            Для запуска <strong>локальных</strong> расчётов <strong>на данном</strong> ПК свяжите найденные каталоги с установленным Решателем. В его окне подтвердите тот же диск.
+          </Show>
+        </Show>
+      </p>
     </div>
     <p class="task-access-notice" role="status" aria-live="polite">{props.notice}</p>
-    <div class="task-access-actions">
-      <button ref={proceed} type="button" disabled={props.busy || !props.count} onClick={props.onClose}>Продолжить</button>
-      <button ref={closeButton} type="button" disabled={props.busy} onClick={props.onClose}>Закрыть</button>
+    <div class="task-access-row task-access-footer">
+      <Show when={props.serverCapabilities?.deployment === "lan"}>
+        <p class="task-access-server" role="status"
+          classList={{ "is-installed": props.serverCapabilities.solverInstalled === true && props.serverCapabilities.solverAvailable === true }}>
+          {serverNotice(props.serverCapabilities)}
+        </p>
+      </Show>
+      <div class="task-access-actions">
+        <button ref={proceed} type="button" disabled={props.busy || !props.count} onClick={props.onClose}>Продолжить</button>
+        <button ref={closeButton} type="button" disabled={props.busy} onClick={props.onClose}>Закрыть</button>
+      </div>
     </div>
   </dialog>;
 }

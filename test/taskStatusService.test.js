@@ -23,9 +23,11 @@ function filesystem() {
     if (!parent.children.has(name)) parent.children.set(name, new Directory());
     return parent.children.get(name);
   }, root);
-  const file = path => {
+  const file = (path, text = "Расчёт завершён") => {
     const parts = path.split("/"), name = parts.pop();
-    directory(parts.join("/")).children.set(name, { kind: "file" });
+    const handle = { kind: "file", getFile: async () => new Blob([text]) };
+    directory(parts.join("/")).children.set(name, handle);
+    return handle;
   };
   return { root, calls, directory, file };
 }
@@ -190,4 +192,69 @@ test("2D marker is independent of a solution and refresh detects its removal", a
     assert.equal(denied.hasSolution, solved);
     assert.ok(fs.calls.every(call => call.options?.create === false));
   }
+});
+
+test("check completion and failure in a local summary header, including the 2D banner", async () => {
+  const fs = filesystem();
+  for (const runStatus of ["COMPLETED", "FAILED", "TERMINATED"]) {
+    fs.file("output3XX/_summary_out.txt", "\uFEFF*** Используется плоскопараллельный 2D режим расчета ***\r\n" +
+      `STATUS = ${runStatus}\r\nREASON = Диагностика: ошибка X\r\n`);
+    const status = await readTaskStatus(fs.root);
+    assert.equal(status.hasSolution, runStatus === "COMPLETED");
+    assert.equal(status.runStatus, runStatus);
+    assert.equal(status.runReason, "Диагностика: ошибка X");
+    assert.deepEqual(status.errors, {});
+  }
+});
+
+test("local reads stop at 4 KiB and cloud example checks perform no downloads", async () => {
+  const fs = filesystem();
+  const marker = fs.file("output3XX/_summary_out.txt");
+  let reads = 0;
+  marker.getFile = async () => {
+    reads++;
+    return { slice(start, end) {
+      assert.equal(start, 0); assert.equal(end, 4096);
+      return new Blob(["STATUS=FAILED\nПричина: Неверный формат"]);
+    } };
+  };
+  const failed = await readTaskStatus(fs.root);
+  assert.equal(failed.hasSolution, false);
+  assert.equal(failed.runReason, "Неверный формат");
+  marker.cloud = true;
+  assert.equal((await readTaskStatus(fs.root)).hasSolution, true);
+  assert.equal(reads, 1);
+});
+
+test("unreadable, empty or unknown status cannot count as success, cancellation propagates", async () => {
+  const fs = filesystem();
+  fs.directory("output3XX/demo");
+  for (const text of ["", "STATUS = RUNNING", "STATUS = "]) {
+    fs.file("output3XX/_summary_out.txt", text);
+    const status = await readTaskStatus(fs.root);
+    assert.equal(status.hasSolution, null);
+    assert.ok(status.errors.hasSolution);
+    assert.equal(status.hasGifs, true);
+  }
+  const marker = fs.file("output3XX/_summary_out.txt");
+  marker.getFile = async () => { throw fsError("NotAllowedError"); };
+  const denied = await readTaskStatus(fs.root);
+  assert.equal(denied.hasSolution, null);
+  assert.equal(denied.errors.hasSolution, "NotAllowedError");
+  const controller = new AbortController();
+  marker.getFile = async () => { controller.abort(); return new Blob(["STATUS = COMPLETED"]); };
+  await assert.rejects(readTaskStatus(fs.root, { signal: controller.signal }), { name: "AbortError" });
+});
+
+test("the launch queue displays the same status as the task list", async () => {
+  const fs = filesystem();
+  fs.file("project/task/output3XX/_summary_out.txt", "STATUS = TERMINATED\nREASON = Остановка");
+  const entry = { root: fs.root, path: "project/task" };
+  const queue = await readTaskSolutionEntry(entry);
+  const task = await readTaskStatusEntry(entry);
+  assert.equal(queue.hasSolution, false);
+  assert.equal(queue.runStatus, "TERMINATED");
+  assert.equal(queue.runReason, "Остановка");
+  assert.equal(task.runStatus, queue.runStatus);
+  assert.equal(task.runReason, queue.runReason);
 });

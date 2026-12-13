@@ -5,6 +5,7 @@ import {
 import { FloatingWindow } from "../window/FloatingWindow.jsx";
 import { selectionService } from "../../services/selectionService.js";
 import { unsavedChangesService } from "../../services/unsavedChangesService.js";
+import { TaskRunFailure, runFailureText } from "./TaskStatusCells.jsx";
 import { IterationControl } from "./IterationControl.jsx";
 import { useTaskStatuses } from "../../services/taskStatusMonitor.js";
 import { readTaskSolutionEntry } from "../../services/taskStatusService.js";
@@ -14,13 +15,15 @@ import {
   readTaskList,
   parseMpiRanks, formatMpiRanks, readRuntimeSettings,
 } from "../../services/taskLaunchService.js";
+import { canSubmitToServer } from "../../services/solverAvailability.js";
 import { changeTaskList } from "../../services/taskListFile.js";
 import { readZoneReport } from "../../services/cloudExamples.js";
 import { TASK_DRAG_TYPE, createTaskQueueEntry, describeTaskQueue } from "../../services/taskQueueService.js";
 import "./TaskLaunchWindow.css";
 
 const LAUNCH_MODES = [
-  ["solver", "расчёт", "Запустить расчёт всех включённых заданий с указанным числом процессов MPI."],
+  ["server", "серверный расчёт", "Передать исходные данные включённых заданий в очередь сервера. Число процессов MPI задаётся на сервере."],
+  ["solver", "локальный расчёт", "Запустить расчёт всех включённых заданий на этом ПК с указанным числом процессов MPI."],
   ["modelica", "ОМ клиент", "Запустить совместный расчёт поля и модели OpenModelica. Оставьте одно задание REAL64."],
   ["import", "импорт", "Преобразовать данные из формата 2XX в 3XX. Одноимённые файлы в input3XX будут перезаписаны."],
   ["unblock", "разблокировать",
@@ -59,7 +62,15 @@ export function TaskLaunchWindow(props) {
   const [importMessages, setImportMessages] = createSignal([]);
   const [mpiValue, setMpiValue] = createSignal("default");
   const [mpiEdited, setMpiEdited] = createSignal(false);
-  const [launchMode, setLaunchMode] = createSignal("solver");
+  const localReady = () => props.localSolver?.state === "ready";
+  const serverReady = () => typeof props.onServerSubmit === "function" && canSubmitToServer(props.serverCapabilities);
+  const preferredMode = () => serverReady() && (!localReady() || props.binding?.bindingState !== "bound") ? "server" : "solver";
+  const [launchMode, setLaunchMode] = createSignal(preferredMode());
+  const serverMode = () => launchMode() === "server";
+  const nativeMode = () => !serverMode() && localReady();
+  function ensureMode() {
+    if (serverMode() ? !serverReady() : !localReady()) setLaunchMode(preferredMode());
+  }
   const [hintMode, setHintMode] = createSignal(null);
   createEffect(() => {
     if (!hintMode() || !props.open) return;
@@ -108,19 +119,25 @@ export function TaskLaunchWindow(props) {
     if (busy() || props.bindingBusy) return "Дождитесь завершения текущей операции.";
     if (!props.rootHandle) return "Выберите каталог с проектами.";
     if (!listExists() || !listValid()) return "Сформируйте список заданий перетаскиванием.";
-    if (binding()?.bindingState !== "bound") return "Свяжите каталог списка с Решателем.";
-    if (!queueSupported()) return "Для запуска списка из нескольких каталогов обновите установленный Clark и повторите связывание с Решателем.";
     if (resolvingLoaded()) return "Проверяется каталог редактируемого задания.";
     if (loadedPathError()) return "Не удалось проверить, входит ли редактируемое задание в список.";
     if (includedDirty()) return "Сохраните изменения задания, включённого в список.";
     if (includedBlock()) return includedBlock();
+    if (serverMode()) {
+      if (!serverReady()) return "Серверный расчёт недоступен.";
+      if (enabledEntries().some(entry => !entry.rootHandle)) return "Каталог одного из заданий недоступен.";
+      return "";
+    }
+    if (!localReady()) return props.localSolver?.message || "Решатель на данном ПК недоступен.";
+    if (binding()?.bindingState !== "bound") return "Свяжите каталог списка с Решателем на этом ПК.";
+    if (!queueSupported()) return "Для запуска списка из нескольких каталогов обновите установленный Clark и повторите связывание с Решателем.";
     if (preparationError()) return preparationError();
     if (!proof()) return "Подготовка запуска списка заданий…";
     return "";
   });
   const launchReady = () => !launchBaseReason();
-  const canLaunch = () => launchReady() && enabledEntries().length > 0;
-  const usesMpi = () => !["import", "unblock"].includes(launchMode());
+  const canLaunch = () => nativeMode() && launchReady() && enabledEntries().length > 0;
+  const usesMpi = () => nativeMode() && ["solver", "modelica"].includes(launchMode());
   const selectedLaunchReason = createMemo(() => {
     if (!enabledEntries().length) return "Добавьте в список хотя бы одно задание.";
     if (launchBaseReason()) return launchBaseReason();
@@ -148,7 +165,7 @@ export function TaskLaunchWindow(props) {
     if (!current(root, revision)) return;
     setProof(null);
     setPreparationError("");
-    if (!marker || marker.bindingState !== "bound" || !listExists() || !listValid()) return;
+    if (!nativeMode() || !marker || marker.bindingState !== "bound" || !listExists() || !listValid()) return;
     if (!queueSupported()) return;
     try {
       const prepared = await prepareLaunchRequest(root, marker);
@@ -186,6 +203,7 @@ export function TaskLaunchWindow(props) {
     modelicaDialog?.close();
     untrack(() => {
       batch(() => {
+        ensureMode();
         setEntries([]);
         setListExists(false);
         setListValid(false);
@@ -212,7 +230,11 @@ export function TaskLaunchWindow(props) {
     if (props.open && !pending() && !locked()) void loadRoot(props.rootHandle, rootRevision);
     else void refreshOnFocus();
   }
-  createEffect(on(() => props.open, open => { if (open) readQueueOnReturn(); }, { defer: true }));
+  createEffect(on(() => props.open, open => {
+    if (!open) return;
+    ensureMode();
+    readQueueOnReturn();
+  }, { defer: true }));
 
   createEffect(() => {
     const marker = binding();
@@ -386,7 +408,36 @@ export function TaskLaunchWindow(props) {
     return true;
   }
 
+  function selectLaunchMode(mode) {
+    const wasServer = serverMode();
+    setConfirmImport(false);
+    setLaunchMode(mode);
+    if (wasServer && usesMpi()) props.onLocalSettings?.();
+  }
+
+  async function submitServer() {
+    if (!serverMode() || !selectedLaunchReady()) return;
+    const root = props.rootHandle, revision = rootRevision;
+    const snapshot = enabledEntries().map(entry => ({ ...entry }));
+    setBusy(true);
+    setError("");
+    setImportMessages([]);
+    setNotice("Передача заданий на сервер…");
+    try {
+      const result = await props.onServerSubmit(snapshot);
+      if (current(root, revision)) setNotice(result || "Задания переданы в очередь сервера.");
+    } catch (failure) {
+      if (current(root, revision)) {
+        setNotice("");
+        setError(errorText(failure));
+      }
+    } finally {
+      if (current(root, revision)) setBusy(false);
+    }
+  }
+
   function requestLaunch() {
+    if (serverMode()) { void submitServer(); return; }
     if (blockActiveRun()) return;
     if (launchMode() === "import") setConfirmImport(true);
     else launch(launchMode());
@@ -536,7 +587,7 @@ export function TaskLaunchWindow(props) {
 
   async function refreshOnFocus() {
     if (pending()) await pollNative();
-    if (awaitingAcceptance()) return;
+    if (awaitingAcceptance() || !nativeMode()) return;
     if (busy() || props.bindingBusy || disposed || !props.rootHandle) return;
     const root = props.rootHandle;
     const revision = rootRevision;
@@ -553,7 +604,7 @@ export function TaskLaunchWindow(props) {
   }
 
   createEffect(() => {
-    const ready = props.open && props.rootHandle && listExists() && listValid()
+    const ready = props.open && nativeMode() && props.rootHandle && listExists() && listValid()
       && binding()?.bindingState === "bound" && queueSupported();
     const idle = !busy() && !awaitingAcceptance() && !props.bindingBusy;
     const prepared = proof(), failure = preparationError();
@@ -599,10 +650,10 @@ export function TaskLaunchWindow(props) {
       onClose={props.onClose}
     >
       <div class="task-launch-body">
-        <Show when={error() || preparationError()}><div class="task-launch-error" role="alert">{error() || preparationError()}</div></Show>
+        <Show when={error() || (nativeMode() && preparationError())}><div class="task-launch-error" role="alert">{error() || preparationError()}</div></Show>
         <Show when={notice()}><div class="task-launch-notice" role="status">{notice()}</div></Show>
         <Show when={selectedLaunchReason() && !locked() && enabledEntries().length && !error()
-          && !preparationError() && !includedDirty()}>
+          && (!nativeMode() || !preparationError()) && !includedDirty()}>
           <div class="task-launch-notice" role="status">{selectedLaunchReason()}</div>
         </Show>
         <Show when={importMessages().length}>
@@ -639,10 +690,11 @@ export function TaskLaunchWindow(props) {
               onDblClick={event => { if (!event.target.closest("button")) void navigateEntry(entry); }}
               onKeyDown={event => { if (event.key === "Enter" && event.target === event.currentTarget) void navigateEntry(entry); }}>
               <span class="task-launch-solution" title={taskStatus(entry.path).errors.hasSolution
-                ?? (taskStatus(entry.path).hasSolution ? "Решение получено" : "Нет завершенного расчета")}>
+                ?? (runFailureText(taskStatus(entry.path)) || (taskStatus(entry.path).hasSolution ? "Решение получено" : "Нет завершенного расчета"))}>
                 <Show when={taskStatus(entry.path).hasSolution === true}>
                   <span role="img" aria-label="Решение получено">✓</span>
                 </Show>
+                <TaskRunFailure status={taskStatus(entry.path)} />
               </span>
               <span class="task-status-name" title={entry.displayPath}>{entry.displayPath}</span>
               <button type="button" class="task-launch-remove" disabled={locked()}
@@ -652,7 +704,7 @@ export function TaskLaunchWindow(props) {
             </div>
           )}</For>
         </div>
-        <Show when={confirmImport()}>
+        <Show when={confirmImport() && launchMode() === "import"}>
           <div class="task-launch-import-confirm">
             <span>Импорт заменит исходные данные и используемые характеристики ФММ из локальных XAP.lib. Не закрывайте страницу и не меняйте базовый каталог до завершения. Продолжить?</span>
             <button type="button" disabled={!canLaunch()}
@@ -666,16 +718,17 @@ export function TaskLaunchWindow(props) {
           <div class="task-launch-mode">
             <label class="task-launch-mpi">
               <span>MPI</span>
-              <input type="text" inputMode="numeric" aria-label="Число процессов MPI" value={mpiValue()} disabled={locked() || !usesMpi()}
+              <input type="text" inputMode="numeric" aria-label="Число процессов MPI" value={serverMode() ? "сервер" : mpiValue()} disabled={locked() || !usesMpi()}
                 aria-invalid={usesMpi() && Boolean(mpiError())}
-                title="Число процессов для расчёта и полевого решателя цепи. Для постоянного значения измените mpiRanks в clark.app\config\runtime.json. Значение в этом поле применяется к текущему запуску; default — значение из настроек Clark. Импорт не использует MPI."
+                title={serverMode() ? "Число процессов MPI задаётся на сервере." :
+                  "Число процессов MPI для локального расчёта и ОМ-клиента. default — значение из настроек Clark. Импорт и разблокировка не используют MPI."}
                 onInput={event => { setMpiEdited(true); setMpiValue(event.currentTarget.value); }}
                 onBlur={() => { if (!mpiValue().trim()) setMpiValue("default"); }} />
             </label>
             <Show when={usesMpi() && mpiError()}><span class="task-launch-error" role="alert">{mpiError()}</span></Show>
             <button ref={modelicaButton} class="task-launch-start" type="button" disabled={!selectedLaunchReady()}
-              title={selectedLaunchReason() || "Запустить задания из сформированного списка"}
-              onClick={requestLaunch}>Запустить</button>
+              title={selectedLaunchReason() || (serverMode() ? "Передать задания в очередь сервера" : "Выполнить выбранное действие на этом ПК")}
+              onClick={requestLaunch}>Выполнить</button>
             <div class="task-launch-modes" role="radiogroup" aria-label="Режим запуска">
               <For each={LAUNCH_MODES}>{([mode, label, hint]) => (
                 <div class="task-launch-choice"
@@ -684,9 +737,10 @@ export function TaskLaunchWindow(props) {
                   onFocusIn={event => { if (event.target.matches(":focus-visible")) setHintMode(mode); }}
                   onFocusOut={() => setHintMode(null)}>
                   <label>
-                    <input type="radio" name={`${listId}-launch-mode`} checked={launchMode() === mode} disabled={locked()}
+                    <input type="radio" name={`${listId}-launch-mode`} checked={launchMode() === mode}
+                      disabled={locked() || (mode === "server" ? !serverReady() : !localReady())}
                       aria-describedby={`${listId}-hint-${mode}`}
-                      onChange={() => { setConfirmImport(false); setLaunchMode(mode); }} />
+                      onChange={() => selectLaunchMode(mode)} />
                     {label}
                   </label>
                   <span id={`${listId}-hint-${mode}`} role="tooltip" class="task-launch-mode-hint"
@@ -695,7 +749,7 @@ export function TaskLaunchWindow(props) {
               )}</For>
             </div>
           </div>
-          <IterationControl rootHandle={props.rootHandle} binding={binding()} active={props.open}
+          <IterationControl rootHandle={props.rootHandle} binding={binding()} active={props.open && nativeMode()}
             onStatusChange={setActiveTask} />
         </div>
         <dialog ref={modelicaDialog} class="task-launch-modal" aria-labelledby={`${listId}-om-error`}

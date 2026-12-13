@@ -7,6 +7,7 @@ for /f %%T in ('powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File 
 set "CALLER_NO_PAUSE=%CLARK_GUI_NO_PAUSE%"
 set "CLARK_GUI_NO_PAUSE=1"
 
+set "CLARK_GUI_DEPLOYMENT=lan"
 echo Building the release bundle...
 call "%~dp0build-local.cmd"
 if errorlevel 1 goto :failed

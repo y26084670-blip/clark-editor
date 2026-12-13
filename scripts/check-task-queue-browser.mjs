@@ -27,7 +27,7 @@ let checks = 0;
 const check = (name, result) => { assert.ok(result, name); checks++; console.log("PASS", name); };
 const queue = page.locator(".task-launch-window"), list = queue.locator(".task-launch-list");
 const rows = queue.locator(".task-launch-row");
-const start = queue.getByRole("button", { name: "Запустить", exact: true });
+const start = queue.getByRole("button", { name: "Выполнить", exact: true });
 const refresh = queue.getByRole("button", { name: "Обновить состояние расчета заданий", exact: true });
 const copy = queue.getByRole("button", { name: "Копировать список заданий", exact: true });
 const button = name => page.getByRole("button", { name, exact: true });
@@ -136,15 +136,17 @@ try {
   const mpiLabel = await queue.locator(".task-launch-mpi > span").boundingBox();
   const mpiInput = await queue.locator(".task-launch-mpi input").boundingBox();
   const mpiRow = await queue.locator(".task-launch-mpi").boundingBox();
-  const taskName = await rows.first().locator(".task-status-name").boundingBox();
-  const twoCharacters = await queue.locator(".task-launch-mpi > span").evaluate(element => {
-    const context = document.createElement("canvas").getContext("2d");
-    context.font = getComputedStyle(element).font;
-    return context.measureText("00").width;
-  });
-  check("MPI label is two characters left of task paths while the input keeps its position", Math.abs(mpiLabel.x + twoCharacters - taskName.x) < 1
-    && Math.abs(mpiInput.x + mpiInput.width - mpiRow.x - mpiRow.width) < 1
-    && mpiInput.x - mpiLabel.x - mpiLabel.width >= 9 && mpiInput.width < mpiRow.width * 0.7);
+  const execute = await start.boundingBox();
+  check("compact MPI field is right aligned immediately after its label and above Execute",
+    Math.abs(mpiInput.x + mpiInput.width - mpiRow.x - mpiRow.width) < 1
+    && Math.abs(mpiInput.x - mpiLabel.x - mpiLabel.width) < 1 && mpiInput.width < mpiRow.width * 0.7
+    && mpiRow.y + mpiRow.height <= execute.y + 1);
+  check("five launch modes fit without overlapping iteration controls", await queue.evaluate(root => {
+    const modes = root.querySelector(".task-launch-modes");
+    const submit = root.querySelector(".iteration-control-submit").getBoundingClientRect();
+    return modes.querySelectorAll('input[type="radio"]').length === 5 && [...modes.querySelectorAll("label")].every(label =>
+      label.getBoundingClientRect().left + label.scrollWidth < submit.left);
+  }));
   await page.locator("#listTask .task-status-label").first().dragTo(list);
   await page.waitForTimeout(200);
   check("repeated drop keeps a single task", await rows.count() === 1);
