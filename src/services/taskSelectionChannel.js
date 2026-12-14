@@ -7,6 +7,13 @@ const appName = app => app === "editor" ? "Editor" : "Viewer";
 const validName = name => typeof name === "string" && name.length > 0
   && name !== "." && name !== ".." && !/[\\/\0]/u.test(name);
 
+// В общей публикации обе вкладки должны использовать один origin для обмена заданиями.
+// Отдельная корневая сборка не требует соседнего приложения на этом сервере.
+export function pairedAppHref(app, baseUrl) {
+  const path = `/clark-${otherApp(app)}/`;
+  return baseUrl === "/" ? "https://y26084670-blip.github.io" + path : path;
+}
+
 // An explicit user command can carry an already granted disk handle.
 // Resolve exact entry identity; never prompt for permission or write files.
 export async function readTaskSelection(root, request, { catalogs = [], cloudCatalogs = [], diskHandle = null, isCurrent = () => true } = {}) {

@@ -8,6 +8,10 @@ https://{$CLARK_GUI_HOST} {
     root * "{$CLARK_GUI_ROOT}/dist"
     encode zstd gzip
 
+    # This profile serves Editor alone. An absent API must never return the SPA.
+    @api path /api /api/*
+    respond @api 404
+
     @default_library path /data/default/*
     handle @default_library {
         file_server

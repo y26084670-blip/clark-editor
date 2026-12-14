@@ -10,7 +10,7 @@ async function readJson(path, request) {
   return response.json();
 }
 
-const offline = Object.freeze({ deployment: "lan", solverInstalled: null, solverAvailable: false,
+const offline = Object.freeze({ deployment: "lan", apiAvailable: false, solverInstalled: null, solverAvailable: false,
   queueAvailable: false, authorized: false, canSubmit: false, readyCount: 0 });
 
 export async function readDeployment(request = fetch, base = import.meta.env?.BASE_URL ?? "/") {
@@ -25,16 +25,18 @@ export async function readServerCapabilities(deployment, request = fetch) {
   try {
     const reply = await readJson("/api/capabilities", request);
     if (reply?.deployment !== "lan" || ![true, false, null].includes(reply.solverInstalled)) return offline;
+    const authorized = reply.authorized === true;
     return {
       ...offline,
+      apiAvailable: true,
       solverInstalled: reply.solverInstalled,
       solverVersion: typeof reply.solverVersion === "string" ? reply.solverVersion : null,
       solverAvailable: reply.solverAvailable === true,
-      authorized: reply.authorized === true,
+      authorized,
       serverCalculationEnabled: reply.serverCalculationEnabled === true,
       queueAvailable: reply.queueAvailable === true,
-      canSubmit: reply.canSubmit === true && reply.authorized === true,
-      readyCount: Number.isSafeInteger(reply.readyCount) && reply.readyCount > 0 ? reply.readyCount : 0,
+      canSubmit: authorized && reply.canSubmit === true,
+      readyCount: authorized && Number.isSafeInteger(reply.readyCount) && reply.readyCount > 0 ? reply.readyCount : 0,
     };
   } catch { return offline; }
 }

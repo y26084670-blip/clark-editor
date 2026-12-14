@@ -28,7 +28,7 @@ import { LastOpenedTaskMarker, ProjectSelectValue } from "../components/tasks/La
 import { useTaskStatuses } from "../services/taskStatusMonitor.js";
 import { createTaskTestProtocolWindow } from "../services/taskTestProtocolWindow.js";
 import { createLastOpenedTaskHistory, sortTaskDirectories } from "../services/taskLastOpenedService.js";
-import { createTaskSelectionChannel, readTaskSelection } from "../services/taskSelectionChannel.js";
+import { createTaskSelectionChannel, pairedAppHref, readTaskSelection } from "../services/taskSelectionChannel.js";
 import { importUsedTaskMaterials } from "../services/taskImportMaterialsService.js";
 import {
   readWorkspaceBinding,
@@ -1011,7 +1011,7 @@ export function Tasks(props) {
           <div class="box task-catalog-box">
             <div class="task-project-heading">
               <h4><label for="projectCatalog">Каталоги с проектами</label></h4>
-              <a class="task-app-link" href="https://y26084670-blip.github.io/clark-viewer/"
+              <a class="task-app-link" href={pairedAppHref("editor", import.meta.env.BASE_URL)}
                 target="_blank" rel="noopener noreferrer" title="Открыть Viewer в новой вкладке"
                 aria-label="Открыть Viewer в новой вкладке">Viewer ↗</a>
             </div>
@@ -1179,7 +1179,11 @@ export function Tasks(props) {
             onClick={openOMClient}>Клиентская модель…</button>
           <Show when={props.serverCapabilities?.deployment === "lan" && props.onOpenServerJobs}>
             <button type="button" class="task-server-jobs-button" style={{ "grid-column": "1 / -1" }}
-              disabled={navigationBlocked()} onClick={() => props.onOpenServerJobs({
+              disabled={navigationBlocked() || !props.serverCapabilities.authorized}
+              title={props.serverCapabilities.authorized ? undefined : props.serverCapabilities.apiAvailable
+                ? "Нет доступа к заданиям. Проверьте права доменной учётной записи у администратора."
+                : "Служба серверных расчётов недоступна."}
+              onClick={() => props.onOpenServerJobs({
                 diskHandle: diskHandle(), rootHandle: rootHandle(), catalogs: catalogs(),
                 refresh: () => refreshDirectoryLists(true),
               })}>Мои серверные расчёты<Show when={props.serverCapabilities?.readyCount > 0}>

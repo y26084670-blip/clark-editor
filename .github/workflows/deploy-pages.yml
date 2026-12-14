@@ -40,6 +40,9 @@ jobs:
       - name: Build the GitHub Pages bundle
         run: npm run build:pages
 
+      - name: Package the same GUI for LAN distribution
+        run: python3 scripts/package-gui.py
+
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v6
 

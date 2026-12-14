@@ -1,9 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BroadcastChannel as NativeBroadcastChannel } from "node:worker_threads";
-import { createTaskSelectionChannel as createChannel, readTaskSelection, TASK_SELECTION_CHANNEL } from "../src/services/taskSelectionChannel.js";
+import { createTaskSelectionChannel as createChannel, pairedAppHref, readTaskSelection, TASK_SELECTION_CHANNEL } from "../src/services/taskSelectionChannel.js";
 
 const createTaskSelectionChannel = options => createChannel({ discoveryMs: 0, ...options });
+
+test("paired GUI links preserve the site and port on Pages and LAN, including a non-default port", () => {
+  for (const [app, peer] of [["editor", "viewer"], ["viewer", "editor"]]) {
+    const base = `/clark-${app}/`;
+    for (const site of ["https://y26084670-blip.github.io", "https://classroom.test:8443"]) {
+      const current = new URL(base + "?demo=true#tasks", site);
+      assert.equal(new URL(pairedAppHref(app, base), current).href, `${site}/clark-${peer}/`);
+    }
+    assert.equal(pairedAppHref(app, "/"), `https://y26084670-blip.github.io/clark-${peer}/`);
+  }
+});
 
 function directory(name, children = [], options = {}) {
   return { name, kind: "directory", identity: options.identity ?? {},

@@ -16,3 +16,8 @@ test("default-library assets bypass the single-page fallback", async () => {
     assert.ok(assetHandler >= 0);
     assert.ok(applicationHandler > assetHandler);
 });
+
+test("the legacy static Caddy profile never serves index.html for API requests", async () => {
+    const source = await readFile(caddyfileUrl, "utf8");
+    assert.match(source, /@api path \/api \/api\/\*\s+respond @api 404/u);
+});
