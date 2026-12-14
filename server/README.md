@@ -1,102 +1,88 @@
-# CLARK JobServer. Сборка и развёртывание сервера
+# CLARK Server. Сборка и развёртывание в локальной сети
 
-Обновлено: 2026-12-14 11:54 UTC+3.
+Обновлено: 2026-12-14 13:02 UTC+3.
 
-Для нового учебного сервера с Caddy и доменными сертификатами выполните шаги 1–4.
-Editor и Viewer открываются без регистрации. JobServer проверяет пользователя
-только для работы с очередью. Учащемуся для серверного расчёта достаточно
-браузера, доступа к проектам и прав на очередь. При публикации на GitHub Pages
-очередь недоступна, расчёты выполняются на ПК с установленным и связанным Решателем.
+Для первой установки на Windows x64 скачайте **[CLARK-Server.zip из Releases](https://github.com/y26084670-blip/clark-editor/releases?q=CLARK+Server)**.
+Выполните шаги 1–4. В архив входят JobServer с библиотеками .NET и SQLite, Caddy,
+Editor, Viewer, установщик, сценарий обновления GUI и эта инструкция. Установщик Решателя
+администратор передаёт отдельно. Исходники Решателя в комплект не входят.
 
-[Обновление GUI](#gui-update) · [Сертификаты](#certificates) ·
+[Сформировать архив на GitHub](#github-build) · [Сертификаты](#certificates) ·
+[Обновление GUI](#gui-update) · [Отдельные пакеты](#build-job-server) ·
 [Вариант с IIS](#install-iis) · [Диагностика](#diagnostics)
 
-<a id="build-job-server"></a>
-## 1. Собрать JobServer или взять готовый пакет
+<a id="download-server"></a>
+## 1. Скачать и распаковать комплект
 
-**Готовый пакет.** В [GitHub Actions → CLARK job server](https://github.com/y26084670-blip/clark-editor/actions/workflows/job-server.yml)
-откройте успешный запуск для `main` по событию `push` или ручной запуск для этой
-ветки. Если срок хранения архива истёк, участник с правом записи может запустить
-сборку через **Run workflow → main**. Войдите в GitHub, в разделе **Artifacts**
-скачайте `CLARK-JobServer.zip`, распакуйте в `D:\Install\JobServer` на сервере
-и перейдите к [шагу 2](#prepare).
-
-**Самостоятельная сборка.** На ПК сборки нужны Git, .NET 10 SDK x64 и доступ к
-пакетам NuGet. Если [clark-editor](https://github.com/y26084670-blip/clark-editor)
-уже скачан, пропустите клонирование. Выполните в PowerShell из корня проекта
-команду `dotnet publish` с пустым выходным каталогом.
+1. На любом ПК с интернетом откройте нужный выпуск **CLARK Server** с тегом
+   `server-…`. В **Assets** скачайте `CLARK-Server.zip` и `CLARK-Server.zip.sha256`.
+   Вход в GitHub для публичного выпуска не нужен. Архивы `Source code` содержат исходники.
+2. Перенесите оба файла на сервер в `D:\Install`. Выберите короткий путь на NTFS,
+   закройте учащимся доступ на запись. Проверьте сумму до распаковки.
+3. В PowerShell выполните команды ниже. Папка `D:\Install\Server` должна быть новой.
+   Для другого диска замените `D:` во всех примерах.
 
 ```powershell
-git clone https://github.com/y26084670-blip/clark-editor.git D:\Build\clark-editor
-Set-Location D:\Build\clark-editor
-dotnet publish server/JobServer/JobServer.csproj -c Release -r win-x64 --self-contained true -o D:\Build\CLARK-JobServer
+Set-Location D:\Install
+$expected = (Get-Content .\CLARK-Server.zip.sha256 -Raw).Trim().Split(' ')[0]
+if ((Get-FileHash .\CLARK-Server.zip -Algorithm SHA256).Hash -ne $expected) {
+    throw 'Контрольная сумма CLARK-Server.zip не совпала'
+}
+if (Test-Path .\Server) { throw 'Выберите новую папку для распаковки' }
+Expand-Archive .\CLARK-Server.zip -DestinationPath .\Server
 ```
 
-Перенесите **всё содержимое** `D:\Build\CLARK-JobServer` в
-`D:\Install\JobServer` на сервере. Рядом с `JobServer.exe` должны лежать
-библиотеки .NET и SQLite, `appsettings.json`, `Caddyfile`,
-`Install-CaddyJobServer.ps1` и `Update-ClarkGui.ps1`.
-На сервере с этим комплектом не нужны IIS, .NET SDK, Git и Node.js.
+В корне распакованного комплекта лежат `Install-ClarkServer.ps1`, `START.txt`,
+`README.md` и `server-bundle.json` с версиями компонентов. Не меняйте содержимое
+подпапок `JobServer`, `Caddy`, `Editor` и `Viewer`. На сервере не нужны Git,
+GitHub Desktop, VS Code, Visual Studio, Node.js, IIS и отдельная установка .NET.
 
 <a id="prepare"></a>
-## 2. Подготовить сервер и оба интерфейса
-
-В примере используется сервер Windows x64 в домене, имя `clark.school.local`
-и стационарный диск NTFS `D:`. Замените их и группу `SCHOOL\Class1` своими значениями.
+## 2. Подготовить сервер
 
 1. Получите у администратора `ClarkInstaller.exe`, запустите и выберите корень
-   `D:\`. Проверьте небольшой расчёт в установленном Решателе. В
-   `D:\clark.app\config\runtime.json` нужны положительное число процессов
+   стационарного диска NTFS `D:\`. Проверьте небольшой расчёт в установленном Решателе.
+   В `D:\clark.app\config\runtime.json` нужны положительное число процессов
    `mpiRanks` и комплектный `"mpiexec": "mpi\\bin\\mpiexec.exe"`.
-2. Загрузите [Caddy для Windows x64](https://caddyserver.com/download).
-   Распакуйте `caddy.exe` в `D:\Install`. Скачайте пакеты Editor и Viewer
-   5.x из таблицы или [соберите их из исходников](#build-gui).
-3. Настройте DNS и разрешите HTTPS из сети класса на TCP 443. На сервере должны
-   быть свободны порты 443 и 5180. Порт 5180 используется только локально.
-   Подготовьте [сертификаты сайта и пользователей](#certificates) и хотя бы
-   одну доменную группу учащихся.
+2. Настройте в домене Windows имя узла, например `clark.school.local`, и доступ
+   из сети класса по HTTPS на TCP 443. На сервере должны быть свободны порты
+   443 и 5180. Порт 5180 используется только локально.
+3. Подготовьте [сертификаты и группы](#certificates). В отдельной защищённой
+   папке `D:\Install\tls` разместите `server.pem`, `server.key` и `user-root.der`.
+   Сведения о домене, сертификаты и ключи в публичный архив не входят.
 
-| Пакет из GitHub Releases | Версия, размер и SHA-256 | Куда распаковать |
-|---|---|---|
-| [CLARK-Editor.zip](https://github.com/y26084670-blip/clark-editor/releases) | [Манифест Editor](https://y26084670-blip.github.io/clark-editor/clark-release.json) | `D:\Install\Editor` |
-| [CLARK-Viewer.zip](https://github.com/y26084670-blip/clark-viewer/releases) | [Манифест Viewer](https://y26084670-blip.github.io/clark-viewer/clark-release.json) | `D:\Install\Viewer` |
-
-Для каждого приложения выберите тег `gui-v<версия>` из поля `version` его
-манифеста. До распаковки сверьте размер и SHA-256 архива с полями `bytes`
-и `sha256`. В каждой указанной папке должны лежать `index.html` и `clark-gui.json`.
+Для установки не требуется скачивать что-либо с интернета. Нужен доступ к DNS,
+контроллеру домена и точкам проверки сертификатов. Для изолированной сети заранее
+обеспечьте доступность цепочек доверия и сведений об отзыве внутри сети.
 
 <a id="install-caddy"></a>
 ## 3. Установить и запустить службы
 
-**Только для первой установки.** Установщик создаст `D:\CLARK-Server` на том
-же логическом диске, где лежит `D:\clark.app`. Не создавайте папку заранее.
-Установщик не переносит рабочий узел и очередь. Для обновления интерфейсов
-используйте [отдельный сценарий](#gui-update). Ограничьте запись в `D:\Install`
-и `D:\clark.app` для учащихся. Не публикуйте рабочие каталоги как файлы сайта.
+**Только для первой установки.** Установщик создаст `D:\CLARK-Server` на том же
+логическом диске, где лежит `D:\clark.app`. Не создавайте этот каталог заранее.
+Ограничьте запись в `D:\clark.app` для учащихся. Не публикуйте рабочие папки
+как файлы сайта. Установщик не переносит существующий узел и очередь.
 
-Откройте **Windows PowerShell 5.1 x64 от имени администратора**.
-Запустите [установщик](deployment/Install-CaddyJobServer.ps1) из собранного комплекта.
+В **Windows PowerShell 5.1 x64 от имени администратора** подставьте своё имя узла,
+диск, путь к сертификатам и доменную группу. Редактировать файлы пакета не требуется.
 
 ```powershell
-Set-Location D:\Install\JobServer
+Set-Location D:\Install\Server
 $settings = @{
-    Drive            = 'D'
-    DnsName          = 'clark.school.local'
-    CaddyExe         = 'D:\Install\caddy.exe'
-    TlsCertificate   = 'D:\Install\tls\server.pem'
-    TlsKey           = 'D:\Install\tls\server.key'
-    ClientRootSha256 = (Get-FileHash 'D:\Install\tls\user-root.der' -Algorithm SHA256).Hash
-    EditorDist       = 'D:\Install\Editor'
-    ViewerDist       = 'D:\Install\Viewer'
-    Groups           = @{ G1 = 'SCHOOL\Class1' }
+    Drive        = 'D'
+    DnsName      = 'clark.school.local'
+    TlsDirectory = 'D:\Install\tls'
+    Groups       = @{ G1 = 'SCHOOL\Class1' }
 }
-.\Install-CaddyJobServer.ps1 @settings
+.\Install-ClarkServer.ps1 @settings
 Get-Service -Name ClarkCaddy, ClarkJobApi, ClarkJobWorker
 ```
 
-Установщик запускает три службы и включает их автозапуск. У всех должно быть
-состояние `Running`. При ошибке сохраните сообщение, проверьте созданные
-каталоги, права и службы. Не удаляйте каталог заданий для повторной установки.
+[Установщик комплекта](deployment/Install-ClarkServer.ps1) определит пути,
+вычислит отпечаток корня и вызовет штатный [установщик службы](deployment/Install-CaddyJobServer.ps1).
+Он создаст конфигурацию, задаст профиль `lan` для Editor, запустит три службы
+и включит автозапуск. У всех должно быть состояние `Running`. При ошибке сохраните
+сообщение, проверьте созданные каталоги, права и службы. Не удаляйте каталог заданий.
 
 <a id="first-job"></a>
 ## 4. Проверить работу с ПК учащегося
@@ -121,11 +107,99 @@ Get-Service -Name ClarkCaddy, ClarkJobApi, ClarkJobWorker
 [Инструкция учащемуся](https://y26084670-blip.github.io/clark-editor/user-guide/user.html#server-jobs)
 объясняет, как повторно получить результаты и запустить расчёт на своём ПК.
 
+<a id="github-build"></a>
+## Как сформировать новый архив на GitHub
+
+Этот раздел нужен при выпуске нового комплекта. Для установки готового архива
+достаточно [шагов 1–4](#download-server).
+
+1. С правом записи откройте [Actions → CLARK job server](https://github.com/y26084670-blip/clark-editor/actions/workflows/job-server.yml).
+2. Нажмите **Run workflow**, выберите ветку `main` и подтвердите **Run workflow**.
+3. Откройте запущенную сборку. Дождитесь успешных проверок Linux и Windows,
+   упаковки комплекта и публикации. Ссылка на выпуск появится в итогах запуска.
+4. В **Releases → CLARK Server → Assets** скачайте `CLARK-Server.zip` и сумму SHA-256.
+   Номер в теге `server-<номер запуска>-<попытка>` однозначно задаёт выпуск комплекта.
+   Версии его компонентов указаны отдельно.
+
+При изменении `server/` или `.github/workflows/job-server.yml` в `main` сборка
+запускается автоматически. Проверка pull request не публикует дистрибутив.
+Обычный Pull через GitHub Desktop не запускает сборку. GitHub использует
+исходники выбранной ветки. Все операции выполняются на GitHub, включая установку
+.NET SDK, тесты, публикацию JobServer для Windows x64, проверку установщиков,
+получение и проверку Caddy и двух опубликованных GUI, формирование ZIP и SHA-256.
+
+Для комплекта с обновлёнными GUI дождитесь их публикации и повторите ручной запуск.
+Выпуск архива не меняет уже работающий сервер. Для обновления только Editor
+и Viewer используйте [Update-ClarkGui.ps1](#gui-update), который обращается
+к интернету. Новые версии Caddy, JobServer и Решателя этот сценарий не ставит.
+
+<a id="build-job-server"></a>
+## Отдельные пакеты и самостоятельная сборка JobServer
+
+При использовании `CLARK-Server.zip` пропустите этот раздел.
+
+**Только служба.** Войдите в GitHub и откройте успешный запуск
+[CLARK job server](https://github.com/y26084670-blip/clark-editor/actions/workflows/job-server.yml)
+для `main`. В разделе **Artifacts** скачайте `CLARK-JobServer.zip` и распакуйте в
+`D:\Install\JobServer`. Срок хранения этого артефакта ограничен. В нём нет
+исполняемого файла Caddy и интерфейсов. Получить новую копию можно повторным
+[запуском workflow](#github-build).
+
+**Самостоятельная сборка.** На ПК сборки нужны Git, .NET 10 SDK x64 и доступ к
+пакетам NuGet. Если [clark-editor](https://github.com/y26084670-blip/clark-editor)
+уже скачан, пропустите клонирование. Выполните в PowerShell из корня проекта
+команду `dotnet publish` с пустым выходным каталогом.
+
+```powershell
+git clone https://github.com/y26084670-blip/clark-editor.git D:\Build\clark-editor
+Set-Location D:\Build\clark-editor
+dotnet publish server/JobServer/JobServer.csproj -c Release -r win-x64 --self-contained true -o D:\Build\CLARK-JobServer
+```
+
+Перенесите **всё содержимое** `D:\Build\CLARK-JobServer` в
+`D:\Install\JobServer` на сервере. Рядом с `JobServer.exe` должны лежать
+библиотеки .NET и SQLite, `appsettings.json`, `Caddyfile`,
+`Install-CaddyJobServer.ps1` и `Update-ClarkGui.ps1`.
+На сервере с этим комплектом не нужны IIS, .NET SDK, Git и Node.js.
+
+Для раздельной установки выполните [шаг 2](#prepare). Распакуйте
+[Caddy для Windows x64](https://caddyserver.com/download) в `D:\Install`
+и загрузите готовые GUI 5.x или [соберите их из исходников](#build-gui).
+
+| Пакет из GitHub Releases | Версия, размер и SHA-256 | Куда распаковать |
+|---|---|---|
+| [CLARK-Editor.zip](https://github.com/y26084670-blip/clark-editor/releases) | [Манифест Editor](https://y26084670-blip.github.io/clark-editor/clark-release.json) | `D:\Install\Editor` |
+| [CLARK-Viewer.zip](https://github.com/y26084670-blip/clark-viewer/releases) | [Манифест Viewer](https://y26084670-blip.github.io/clark-viewer/clark-release.json) | `D:\Install\Viewer` |
+
+Для каждого приложения выберите тег `gui-v<версия>` из поля `version` его
+манифеста. До распаковки сверьте размер и SHA-256 архива с полями `bytes`
+и `sha256`. В каждой указанной папке должны лежать `index.html` и `clark-gui.json`.
+
+Вместо команды из шага 3 запустите в Windows PowerShell 5.1 x64 от администратора
+следующий сценарий с вашими параметрами. Затем перейдите к [шагу 4](#first-job).
+
+```powershell
+Set-Location D:\Install\JobServer
+$settings = @{
+    Drive            = 'D'
+    DnsName          = 'clark.school.local'
+    CaddyExe         = 'D:\Install\caddy.exe'
+    TlsCertificate   = 'D:\Install\tls\server.pem'
+    TlsKey           = 'D:\Install\tls\server.key'
+    ClientRootSha256 = (Get-FileHash 'D:\Install\tls\user-root.der' -Algorithm SHA256).Hash
+    EditorDist       = 'D:\Install\Editor'
+    ViewerDist       = 'D:\Install\Viewer'
+    Groups           = @{ G1 = 'SCHOOL\Class1' }
+}
+.\Install-CaddyJobServer.ps1 @settings
+Get-Service -Name ClarkCaddy, ClarkJobApi, ClarkJobWorker
+```
+
 <a id="build-gui"></a>
 ## Как собрать Editor и Viewer из исходников
 
 При наличии готовых архивов этот раздел можно пропустить. На машине сборки
-установите Git и Node.js 24. Используйте `clark-editor` из шага 1 и отдельный
+установите Git и Node.js 24. Используйте `clark-editor` из [раздела сборки](#build-job-server) и отдельный
 репозиторий [clark-viewer](https://github.com/y26084670-blip/clark-viewer).
 Для каждой сборки дождитесь успешного завершения всех команд.
 
