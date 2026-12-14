@@ -178,8 +178,10 @@ scripts/release-lan.cmd
 `internet`. Внутри ZIP нет ни самого архива, ни `clark-release.json`.
 Журнал `updates.json` для панели «Что нового» здесь не используется.
 
-Загрузите `CLARK-Editor.zip` и `CLARK-Viewer.zip` с доверенного сайта каждого
-приложения. Проверьте размер и SHA-256 по соответствующим `clark-release.json`
+Загрузите `CLARK-Editor.zip` и `CLARK-Viewer.zip` из GitHub Releases
+[Editor](https://github.com/y26084670-blip/clark-editor/releases) и
+[Viewer](https://github.com/y26084670-blip/clark-viewer/releases). Выбирайте тег
+`gui-v<версия>` из поля `version` соответствующего приложения. Проверьте размер и SHA-256 по соответствующим `clark-release.json`
 и распакуйте в отдельные каталоги вне корня сайта. Для первой установки
 передайте эти каталоги в `-EditorDist` и `-ViewerDist` сценарию
 `Install-CaddyJobServer.ps1` из репозитория Solver. Он устанавливает приложения
@@ -187,7 +189,8 @@ scripts/release-lan.cmd
 `/clark-editor/clark-deployment.json` меняется с `{"deployment":"internet"}`
 на `{"deployment":"lan"}`. Обновляя статические файлы на узле, сохраните
 локальный профиль и оба базовых пути. После замены перезагрузите вкладки.
-Публикация на Pages сама по себе не меняет установки в классе.
+Для [обновления на узле Caddy](https://github.com/y26084670-blip/solver/blob/main/components/JobServer/README.md#gui-update)
+используйте `Update-ClarkGui.ps1`. Публикация на Pages сама по себе не меняет установки в классе.
 
 Файл профиля создаёт `scripts/build.mjs`. По умолчанию действует `internet`,
 для отдельной сборки с профилем LAN используется `CLARK_GUI_DEPLOYMENT=lan`.
@@ -422,7 +425,7 @@ Workflow содержит одно задание `deploy`, выполняемо
 | `Set up Node.js` | Подготовка Node.js 24 и кеша npm |
 | `Install dependencies` | `npm ci`: установка зависимостей по lock-файлу |
 | `Build the GitHub Pages bundle` | `npm run build:pages`: подготовка ресурсов, production-сборка с `--base=/clark-editor/`, проверка базовых библиотек |
-| `Package the same GUI for LAN distribution` | `python3 scripts/package-gui.py` формирует `CLARK-Editor.zip` и `clark-release.json` в `dist`. |
+| `Package the same GUI for LAN distribution` | `python3 scripts/package-gui.py` создаёт ZIP и манифест. В GitHub Releases помещаются оба файла, на Pages остаётся только манифест. При повторном выпуске той же версии используется опубликованный манифест. |
 | `Configure GitHub Pages` | Подготовка параметров Pages |
 | `Upload the Pages artifact` | Передача содержимого `./dist` как артефакта публикации |
 | `Deploy to GitHub Pages` | Развёртывание артефакта и формирование ссылки на сайт |
