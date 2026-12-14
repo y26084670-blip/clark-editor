@@ -1,6 +1,6 @@
 # Карта файлов и компонентов web-gui
 
-Обновлено: 2026-12-14 10:10 UTC+3.
+Обновлено: 2026-12-14 11:58 UTC+3.
 
 ## Интерактивная сцена «Лошадь», 4.90.0
 
@@ -117,10 +117,39 @@
 | `public/` | Ресурсы, копируемые в сборку без преобразования, включая примеры и базовые библиотеки. |
 | `resource/` | Служебные изображения знаков, сохраняемые как исходные ресурсы проекта. |
 | `scripts/` | Подготовка ресурсов, dev/build/LAN-сценарии и HTTP-раздача примеров. |
-| `deploy/caddy/` | Конфигурация и установка локального HTTPS-сервера Caddy. |
+| `deploy/caddy/` | Отдельная статическая публикация Editor через Caddy без очереди. |
 | `test/` | Node.js-тесты функций и контрактные проверки исходного текста. |
-| `.github/workflows/` | Независимая сборка и публикация GitHub Pages. |
+| `server/` | [Служба очереди, тесты и установка](#files-job-server). |
+| `.github/workflows/` | Сборка GUI, публикация GitHub Pages и отдельная сборка JobServer. |
 | `docs/` | Человеческие точки входа и канонические AI-документы. |
+
+<a id="files-job-server"></a>
+### Очередь расчётов в доменной сети
+
+[Сервер заданий](../server/JobServer/) запускается отдельно от Julia и OM.
+[Контракт](AI_JOB_SERVER.md) · [Установка и эксплуатация](../server/README.md)
+
+| Участок | Файлы в `server/JobServer/` |
+|---|---|
+| Точки входа `--caddy`, `--worker` и IIS, автономная сборка и конфигурация | `Program.cs`, `JobServer.csproj`, `appsettings.json` |
+| Проверка соединения с Caddy и персонального сертификата | `CaddyGateway.cs`, `DomainCertificate.cs` |
+| Группы, проверка установки и HTTP API | `WindowsIdentityService.cs`, `SolverDiscovery.cs`, `JobApi.cs` |
+| Проверка пакета и подготовка каталога | `JobUpload.cs`, `JobWorkspace.cs` |
+| SQLite и состояния задания | `Database.sql`, `JobRecord.cs`, `JobRepository.cs` |
+| Выбор и запуск задания, остановка процессов | `JobWorker.cs`, `SolverRunner.cs` |
+| Сводка и восстановление после остановки | `JobCompletion.cs`, `JobRecovery.cs` |
+| Список файлов и контрольные суммы результата | `ResultDownload.cs` |
+
+| Развёртывание | Файлы в [server/deployment/](../server/deployment/) |
+|---|---|
+| Сайт Caddy, служба API и обработчик очереди | `Install-CaddyJobServer.ps1`, `Caddyfile` |
+| Проверка и отдельное обновление GUI для Caddy | `Update-ClarkGui.ps1` |
+| Установка варианта IIS | `Install-JobServer.ps1` |
+
+[Интеграционный тест](../server/JobServer.Tests/Program.cs),
+[проверки сертификатов](../server/JobServer.Tests/DomainCertificateTests.cs),
+[обновления GUI](../server/JobServer.Tests/Test-GuiUpdate.ps1) и
+[процесс CI](../.github/workflows/job-server.yml) описаны в [методике приёмки](AI_VERIFICATION.md#verification-job-server).
 
 ## 3. Модель данных и сериализация
 

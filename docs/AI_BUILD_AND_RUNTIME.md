@@ -1,6 +1,6 @@
 # Сборка и выполнение E3D Editor
 
-Обновлено: 2026-12-14 10:10 UTC+3.
+Обновлено: 2026-12-14 11:58 UTC+3.
 
 ## Общий модуль записи действий
 
@@ -159,6 +159,20 @@ scripts/release-lan.cmd
 Открывать `dist/index.html` непосредственно через `file://` не следует: пути
 ресурсов, маршрутизация SPA и браузерные разрешения рассчитаны на HTTP/HTTPS.
 
+<a id="build-job-server"></a>
+## Автономная сборка JobServer
+
+[Сборка для Windows x64](../server/README.md#build-job-server) выполняется
+из корня `clark-editor` с .NET SDK 10. Для неё достаточно каталога `server/`
+и доступа к NuGet. Проект подключает файлы из соседнего каталога `deployment/`
+и кладёт их рядом с `JobServer.exe`. Переносите весь результат `dotnet publish`.
+
+[Сценарий GitHub Actions](../.github/workflows/job-server.yml) проверяет
+[очередь и обновление GUI](AI_VERIFICATION.md#verification-job-server) в Linux
+и Windows. После изменений сервера в `main` или ручного запуска для `main`
+он публикует артефакт `CLARK-JobServer`. Сервер, Caddy, GUI и Решатель
+устанавливаются из отдельных комплектов. В сборку Pages сервер не входит.
+
 <a id="lan-jobs-build"></a>
 ## Профиль публикации и серверные расчёты
 
@@ -184,12 +198,12 @@ scripts/release-lan.cmd
 `gui-v<версия>` из поля `version` соответствующего приложения. Проверьте размер и SHA-256 по соответствующим `clark-release.json`
 и распакуйте в отдельные каталоги вне корня сайта. Для первой установки
 передайте эти каталоги в `-EditorDist` и `-ViewerDist` сценарию
-`Install-CaddyJobServer.ps1` из репозитория Solver. Он устанавливает приложения
+[`Install-CaddyJobServer.ps1`](../server/deployment/Install-CaddyJobServer.ps1) из пакета JobServer. Он устанавливает приложения
 без повторной сборки JavaScript. При размещении на сервере значение в
 `/clark-editor/clark-deployment.json` меняется с `{"deployment":"internet"}`
 на `{"deployment":"lan"}`. Обновляя статические файлы на узле, сохраните
 локальный профиль и оба базовых пути. После замены перезагрузите вкладки.
-Для [обновления на узле Caddy](https://github.com/y26084670-blip/solver/blob/main/components/JobServer/README.md#gui-update)
+Для [обновления на узле Caddy](../server/README.md#gui-update)
 используйте `Update-ClarkGui.ps1`. Публикация на Pages сама по себе не меняет установки в классе.
 
 Файл профиля создаёт `scripts/build.mjs`. По умолчанию действует `internet`,
@@ -208,7 +222,7 @@ scripts/release-lan.cmd
 ссылка ведёт на публичный Viewer. Обмен выбором задания требует одного origin
 и профиля браузера. Серверный Решатель и JobServer размещаются на одном
 логическом диске. Установщик Решателя передаёт администратор.
-[Установка и диагностика](https://github.com/y26084670-blip/solver/blob/main/components/JobServer/README.md).
+[Установка и диагностика](../server/README.md).
 
 Для проверки откройте в браузере инструменты разработчика. В профиле LAN
 должен возвращаться JSON `/api/capabilities`. Проверьте авторизацию, версию
