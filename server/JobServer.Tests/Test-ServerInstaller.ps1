@@ -30,6 +30,50 @@ function Expect-Error([scriptblock] $Operation, [string] $Label) {
     throw "Accepted: $Label"
 }
 
+function Test-DownloadIndicator([string] $Folder) {
+    $ProgressPreference = 'Continue'
+    $records = [Collections.Generic.List[object]]::new()
+    function Write-Progress([string] $Activity, [string] $Status, [int] $PercentComplete, [switch] $Completed) {
+        $records.Add([pscustomobject]@{
+            Label = $Activity; Text = $Status; Percent = $PercentComplete; Done = $Completed.IsPresent
+        })
+    }
+    function Get-ClarkResponse($Client, [uri] $Url) {
+        if ($Url.AbsolutePath -eq '/fail') { throw 'Simulated connection failure' }
+        $size = if ($Url.AbsolutePath.EndsWith('.sha256')) { 84 } else { 1MB }
+        $response = [Net.Http.HttpResponseMessage]::new([Net.HttpStatusCode]::OK)
+        $response.Content = [Net.Http.ByteArrayContent]::new([byte[]]::new($size))
+        return $response
+    }
+
+    $url = 'https://example.invalid/CLARK-Server.zip'
+    $file = Join-Path $Folder 'CLARK-Server.zip'
+    Receive-ClarkFile $url $file 1MB
+    Check ($records[0].Label -eq 'Загрузка CLARK-Server.zip' -and $records[0].Text -like '*GitHub*' -and
+           $records[1].Percent -eq 0 -and $records[2].Percent -in 1..99 -and $records[2].Text -like '*из*МБ*' -and
+           $records[-2].Percent -eq 100 -and $records[-1].Done) 'live ZIP progress from connection to completion'
+    $records.Clear()
+    Receive-ClarkFile "$url.sha256" "$file.sha256" 1KB
+    Check ($records[0].Label -like '*.zip.sha256' -and $records[-2].Text -like '*84*байт*' -and
+           $records[-1].Done) 'checksum progress in bytes'
+
+    $records.Clear()
+    $unknown = New-ClarkProgress 'Загрузка' 0
+    $unknown.Timer = [Diagnostics.Stopwatch]::StartNew()
+    $stream = [IO.MemoryStream]::new([byte[]]::new(4096))
+    try { Copy-ClarkStream $stream ([IO.Stream]::Null) 1MB $unknown }
+    finally { $stream.Dispose() }
+    Check ($records.Count -eq 1 -and $records[0].Percent -eq -1 -and
+           $records[0].Text -like '*байт*' -and $records[0].Text -notlike '*%*') 'unknown length shows received bytes immediately'
+
+    $records.Clear()
+    Expect-Error { Receive-ClarkFile 'https://example.invalid/fail' $file 1MB } 'connection failed'
+    Check ($records.Count -eq 2 -and $records[-1].Done) 'clear progress before retry'
+    $records.Clear()
+    $log = @(Receive-ClarkFile $url (Join-Path $Folder 'silent.zip') 1MB -NonInteractive 6>&1)
+    Check ($records.Count -eq 0 -and "$($log[-1])" -like '*100 %') 'unattended download keeps only transcript progress'
+}
+
 # Имитируем только HTTP-передачу. Чтение настроек, контрольная сумма,
 # повтор при смене выпуска и распаковка выполняются штатными функциями.
 function Test-PackageDownload([string] $Repository) {
@@ -65,7 +109,7 @@ function Test-PackageDownload([string] $Repository) {
 
     $calls = @{ archive = 0; digest = 0; retries = 0 }
     function Start-Sleep([int] $Seconds) { $calls.retries++ }
-    function Receive-ClarkFile([string] $Url, [string] $File, [long] $Limit) {
+    function Receive-ClarkFile([string] $Url, [string] $File, [long] $Limit, [switch] $NonInteractive) {
         $baseUrl = 'https://github.com/y26084670-blip/clark-editor/releases/download/server-current/'
         if ($Url -ceq ($baseUrl + 'CLARK-Server.zip.sha256')) {
             $calls.digest++
@@ -261,6 +305,9 @@ function Test-TrustExport([string] $Root, [string] $Folder) {
 function Test-AutomatedInstaller($Script, $Source, $Staging, $Sample) {
     # Скрипт загружается как библиотека. Планировщик и службы Windows не вызываются.
     . $Script
+    $indicator = Join-Path $Staging 'indicator'
+    [void] [IO.Directory]::CreateDirectory($indicator)
+    Test-DownloadIndicator $indicator
     $repo = Join-Path $Staging 'repository'
     [void] [IO.Directory]::CreateDirectory($repo)
     $zip = Join-Path $repo 'CLARK-Server.zip'

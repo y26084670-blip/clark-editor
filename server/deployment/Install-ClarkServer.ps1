@@ -215,10 +215,28 @@ function Get-ClarkAssetUri([uri] $Target) {
 
 # Write-Host виден и в окне PowerShell 5.1, и в журнале Start-Transcript.
 # Если сервер не указал Content-Length, показываем полученный объём.
-function New-ClarkProgress([string] $Label, [long] $Total) {
+function New-ClarkProgress([string] $Label, [long] $Total, [switch] $NoLog) {
     $step = if ($Total -gt 0) { [Math]::Ceiling($Total / 10) } else { 32MB }
-    Write-Host "$Label — 0 %"
-    return @{ Label = $Label; Total = $Total; Bytes = 0L; Next = $step; Step = $step }
+    if (!$NoLog) { Write-Host "$Label — 0 %" }
+    return @{ Label = $Label; Total = $Total; Bytes = 0L; Next = $step; Step = $step
+              Log = !$NoLog; Timer = $null }
+}
+
+function Show-ClarkDownloadProgress([hashtable] $Progress) {
+    $percent = -1
+    if ($Progress.Total -gt 0) {
+        $percent = [Math]::Min(100.0, [Math]::Floor(100.0 * $Progress.Bytes / $Progress.Total))
+        if ($Progress.Total -lt 1MB) {
+            $status = '{0} % — {1:N0} из {2:N0} байт' -f $percent, $Progress.Bytes, $Progress.Total
+        } else {
+            $status = '{0} % — {1:N2} из {2:N2} МБ' -f $percent, ($Progress.Bytes / 1MB), ($Progress.Total / 1MB)
+        }
+    } elseif ($Progress.Bytes -lt 1MB) {
+        $status = 'Получено {0:N0} байт' -f $Progress.Bytes
+    } else {
+        $status = 'Получено {0:N2} МБ' -f ($Progress.Bytes / 1MB)
+    }
+    Write-Progress -Activity $Progress.Label -Status $status -PercentComplete $percent
 }
 
 function Copy-ClarkStream($Source, $Destination, [long] $Limit, [hashtable] $Progress) {
@@ -229,7 +247,13 @@ function Copy-ClarkStream($Source, $Destination, [long] $Limit, [hashtable] $Pro
         $Destination.Write($buffer, 0, $count)
         if ($Progress) {
             $Progress.Bytes += $count
-            if ($Progress.Bytes -ge $Progress.Next) {
+            # Первую порцию показываем сразу, затем обновляем окно не чаще пяти раз в секунду.
+            if ($Progress.Timer -and ($Progress.Total -le 0 -or $Progress.Bytes -lt $Progress.Total) -and
+                ($Progress.Bytes -eq $count -or $Progress.Timer.ElapsedMilliseconds -ge 200)) {
+                Show-ClarkDownloadProgress $Progress
+                $Progress.Timer.Restart()
+            }
+            if ($Progress.Log -and $Progress.Bytes -ge $Progress.Next) {
                 if ($Progress.Total -le 0) {
                     Write-Host "$($Progress.Label) — $([Math]::Floor($Progress.Bytes / 1MB)) МБ"
                 } elseif ($Progress.Bytes -lt $Progress.Total) {
@@ -253,7 +277,15 @@ function Copy-ClarkArchive([string] $Path, [string] $Destination, [string] $Labe
     } finally { $source.Dispose() }
 }
 
-function Receive-ClarkFile([string] $Url, [string] $File, [long] $Limit) {
+function Get-ClarkResponse($Client, [uri] $Url) {
+    $headers = [Net.Http.HttpCompletionOption]::ResponseHeadersRead
+    return $Client.GetAsync($Url, $headers).GetAwaiter().GetResult()
+}
+
+function Receive-ClarkFile([string] $Url, [string] $File, [long] $Limit, [switch] $NonInteractive) {
+    $name = [IO.Path]::GetFileName($File)
+    $label = "Загрузка $name"
+    $live = !$NonInteractive -and $ProgressPreference -eq 'Continue'
     $handler = [Net.Http.HttpClientHandler]::new()
     $handler.AllowAutoRedirect = $false
     $handler.UseCookies = $false
@@ -263,32 +295,36 @@ function Receive-ClarkFile([string] $Url, [string] $File, [long] $Limit) {
         $client.DefaultRequestHeaders.UserAgent.ParseAdd('CLARK-Server-Installer')
         $client.DefaultRequestHeaders.CacheControl = [Net.Http.Headers.CacheControlHeaderValue]::new()
         $client.DefaultRequestHeaders.CacheControl.NoCache = $true
-        $headers = [Net.Http.HttpCompletionOption]::ResponseHeadersRead
-        $reply = $client.GetAsync($Url, $headers).GetAwaiter().GetResult()
+        if ($live) { Write-Progress -Activity $label -Status 'Подключение к GitHub…' -PercentComplete -1 }
+        $reply = Get-ClarkResponse $client $Url
         try {
             if ([int]$reply.StatusCode -in 301, 302, 303, 307, 308) {
                 $uri = Get-ClarkAssetUri $reply.Headers.Location
                 $reply.Dispose()
-                $reply = $client.GetAsync($uri, $headers).GetAwaiter().GetResult()
+                $reply = Get-ClarkResponse $client $uri
             }
             if ($reply.StatusCode -ne [Net.HttpStatusCode]::OK) { throw "HTTP $([int]$reply.StatusCode) $Url" }
             $source = $reply.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
             if ($source.CanTimeout) { $source.ReadTimeout = 60000 }
-            $progress = $null
-            if ($File.EndsWith('.zip')) {
-                $length = [long] $reply.Content.Headers.ContentLength
-                if ($length -gt $Limit) { throw 'Слишком большой архив CLARK-Server.zip.' }
-                $progress = New-ClarkProgress 'Загрузка CLARK-Server.zip' $length
+            $length = [long] $reply.Content.Headers.ContentLength
+            if ($length -gt $Limit) { throw "Превышен допустимый размер файла $name." }
+            $isArchive = $File.EndsWith('.zip')
+            $progress = New-ClarkProgress $label $length -NoLog:(!$isArchive)
+            if ($live) {
+                $progress.Timer = [Diagnostics.Stopwatch]::StartNew()
+                Show-ClarkDownloadProgress $progress
             }
             $target = [IO.File]::Open($File, 'CreateNew', 'Write', 'None')
             try { Copy-ClarkStream $source $target $Limit $progress }
             finally { $target.Dispose() }
-            if ($progress) {
-                if ($length -gt 0 -and $length -ne $progress.Bytes) { throw 'Архив загружен не полностью.' }
-                Write-Host "$($progress.Label) — 100 %"
-            }
+            if ($length -gt 0 -and $length -ne $progress.Bytes) { throw "Файл $name загружен не полностью." }
+            if ($live) { Show-ClarkDownloadProgress $progress }
+            if ($isArchive) { Write-Host "$label — 100 %" }
         } finally { $reply.Dispose() }
-    } finally { $client.Dispose() }
+    } finally {
+        $client.Dispose()
+        if ($live) { Write-Progress -Activity $label -Completed }
+    }
 }
 
 function Get-ArchiveDigest([string] $ChecksumFile) {
@@ -313,7 +349,7 @@ function Test-ClarkArchive([string] $Archive, [string] $ChecksumFile) {
 
 # Сумма и ZIP могут обновиться между запросами. Обе загрузки выполняются
 # заново при несовпадении суммы. В сетевом режиме старой локальной сумме не доверяем.
-function Get-ClarkPackage([string] $Directory, [string] $Cache, [switch] $Offline) {
+function Get-ClarkPackage([string] $Directory, [string] $Cache, [switch] $Offline, [switch] $NonInteractive) {
     $base = 'https://github.com/y26084670-blip/clark-editor/releases/download/server-current/'
     $name = 'CLARK-Server.zip'
     $archive = Join-Path $Directory $name
@@ -327,13 +363,13 @@ function Get-ClarkPackage([string] $Directory, [string] $Cache, [switch] $Offlin
     for ($attempt = 1; $attempt -le 3; $attempt++) {
         try {
             Write-Host "Получение SHA-256 с GitHub и проверка локального архива (попытка $attempt из 3)."
-            Receive-ClarkFile ($base + $name + '.sha256') $checksum 1KB
+            Receive-ClarkFile ($base + $name + '.sha256') $checksum 1KB -NonInteractive:$NonInteractive
             $expected = Get-ArchiveDigest $checksum
             if ([IO.File]::Exists($local) -and (Get-Item -LiteralPath $local -Force).Length -gt 0 -and
                 (Get-FileHash -LiteralPath (Get-BundlePath $local) -Algorithm SHA256).Hash -eq $expected) {
                 Copy-ClarkArchive $local $archive 'Копирование CLARK-Server.zip из кэша'
             } else {
-                Receive-ClarkFile ($base + $name) $archive 2GB
+                Receive-ClarkFile ($base + $name) $archive 2GB -NonInteractive:$NonInteractive
             }
             return Test-ClarkArchive $archive $checksum
         } catch {
@@ -737,7 +773,7 @@ function Invoke-ClarkSetup {
     try {
         if ($settings) { Initialize-ClarkTable $settings $folder $work -Current:$current -CheckOnly:$CheckOnly }
         Write-Host '[2/4] Получение и проверка комплекта.'
-        $digest = Get-ClarkPackage $work $folder -Offline:$Offline
+        $digest = Get-ClarkPackage $work $folder -Offline:$Offline -NonInteractive:$NonInteractive
         Write-Host '[3/4] Распаковка и чтение версий.'
         $bundle = Join-Path $work 'src'
         Expand-ClarkArchive (Join-Path $work 'CLARK-Server.zip') $bundle
