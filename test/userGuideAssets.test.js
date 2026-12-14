@@ -57,11 +57,31 @@ test('each local link and resource resolves in the same offline bundle', async (
 
 test('bookmarks from the one-page edition keep their destinations, including the no-script links', () => {
     const aliases = [...pages.get('index.html').matchAll(/<a id="([^"]+)" href="([^"]+)">/gu)];
-    // 307 content IDs and 7 former controls. top, content and main-content remain native on the home page.
-    assert.equal(aliases.length, 314);
-    const originalDestinations = aliases.map(([,id,href]) => id + '\t' + href).sort();
+    // Keep the original 307 content IDs and 7 controls byte-for-byte, and verify
+    // the later OpenModelica and import aliases separately.
+    const additional = new Set(['om-client-run', 'om-client-circuit', 'om-circuit-check',
+        'om-client-dynamic', 'om-dynamic-setup', 'om-dynamic-check', 'om-dynamic-circuit', 'launch-import']);
+    for (const id of additional) assert.ok(aliases.some(([,key,href]) => key === id && href === 'user.html#' + id), id);
+    const originalDestinations = aliases.filter(([,id]) => !additional.has(id))
+        .map(([,id,href]) => id + '\t' + href).sort();
+    assert.equal(originalDestinations.length, 314);
     assert.equal(sha256(originalDestinations.join('\n')), '6cfacfebfce89be8fcd5b1c95fa975ee057fbe3ffeeaa971b369b0e39125df9d');
     for (const id of ['top','content','main-content']) assert.ok(fragmentIds.get('index.html').has(id));
+});
+
+test('LAN jobs and manual receipt are directly reachable from the home page and launch chapter', () => {
+    const home = pages.get('index.html').match(/<p class="home-shortcuts">([\s\S]*?)<\/p>/u)?.[1];
+    const menu = user.match(/<li data-chapter="launch">([\s\S]*?)<\/li>/u)?.[1];
+    const chapter = user.match(/<section class="chapter" id="launch">([\s\S]*?)<\/section>/u)?.[1];
+    assert.ok(home && menu && chapter);
+    for (const id of ['server-jobs', 'server-receive']) {
+        assert.ok(attributes(home, 'href').includes('user.html#' + id), id);
+    }
+    for (const id of ['launch-modes', 'server-jobs', 'server-receive', 'server-retry', 'launch-failure', 'om-client']) {
+        assert.ok(attributes(menu, 'href').includes('#' + id), id);
+        assert.ok(attributes(chapter, 'id').includes(id), id);
+    }
+    for (const status of ['COMPLETED', 'FAILED', 'TERMINATED']) assert.ok(chapter.includes(status), status);
 });
 
 test('all 175 equation images keep their bytes, numbers, dimensions and alternative text', () => {

@@ -1,6 +1,6 @@
 # Карта файлов и компонентов web-gui
 
-Обновлено: 2026-12-02 18:54 UTC+3.
+Обновлено: 2026-12-14 03:55 UTC+3.
 
 ## Интерактивная сцена «Лошадь», 4.90.0
 
@@ -180,7 +180,13 @@
 | Знак последнего открытия | `src/components/tasks/LastOpenedTaskMarker.jsx`, `.css` | Общий SVG-треугольник и реактивное значение нативного списка проектов; синхронизированы с Viewer. |
 | Проверка среды | `src/services/fileSystemAccessSupport.js` | Наличие безопасного контекста и File System Access API, классификация ошибок диалогов. |
 | Подтверждение задания | `src/services/taskApprovalService.js` | Маркер разрешения расчёта и его файловый жизненный цикл. |
-| Список и запуск | `src/services/taskLaunchService.js` | `clark.tasks.txt`, связь с обработчиком `clark://` и формирование команд запуска. |
+| Доступ и обнаружение | `src/components/tasks/TaskAccessDialog.jsx`, `src/services/projectDiskAccessService.js`, `taskAccessService.js`, `solverAvailability.js` | Общий доступ к диску, проверка локальной установки, [связывание](AI_CLARK_INTEGRATION.md#catalog-binding) и выбор доступных вариантов расчёта. |
+| Список | `src/services/taskListFile.js`, `taskQueueService.js`, `src/tabs/Tasks.jsx` | Формат `clark.tasks.txt`, исходный каталог списка и строки из соседних каталогов. |
+| Локальный запуск | `src/services/taskLaunchService.js` | Запросы к Windows-обработчику `clark://` и чтение ответов. |
+| Профиль публикации | `scripts/build.mjs`, `scripts/release-lan.cmd`, `src/services/serverCapabilities.js`, `src/App.jsx` | [Профиль сборки](AI_BUILD_AND_RUNTIME.md#lan-jobs-build), состояние службы, число готовых результатов. |
+| Серверная отправка | `src/services/taskPackageService.js`, `serverJobService.js` | Снимок входов, контрольные суммы, [запросы к очереди и повтор отправки](AI_CLARK_INTEGRATION.md#lan-jobs). |
+| Получение | `src/components/tasks/ServerJobsWindow.jsx`, `.css`, `src/services/resultTransferService.js` | [Список пользователя](AI_UI_CONTRACTS.md#lan-jobs-ui), проверка копии, возобновление и подтверждение получения. |
+| Значки итогов | `src/services/taskStatusService.js`, `taskStatusMonitor.js`, `src/components/tasks/TaskStatusCells.jsx`, `.css` | [Заголовок локальной сводки](AI_CLARK_INTEGRATION.md#task-summaries), обновление индикаторов, причины ошибок и остановок. |
 | Окно запуска | `src/components/tasks/TaskLaunchWindow.jsx` | Представление списка и операций; предметный файловый контракт остаётся у сервиса. |
 | Редактор OM | `src/components/tasks/OMClientWindow.jsx`, `.css`; подключение — `src/tabs/Tasks.jsx`/`.css` | Немодальное окно загруженного задания; данные модели и обмена, пресеты, защита черновика при загрузке другой задачи. `App.jsx` уступает ему Ctrl+S при фокусе внутри окна. [UI](AI_UI_CONTRACTS.md#om-client-editor). |
 | Форма OM | `src/components/tasks/OMModelForm.jsx`, `src/services/omModelForm.js`, `src/services/omClarkBindings.js`; `test/omModelForm.test.js`, `test/omClarkBindings.test.js` | Отображение contract.ui, координатное изменение размеров массивов, readonly-каталог Clark. [Контракт](AI_CLARK_INTEGRATION.md#om-client-input-editor). |
@@ -482,7 +488,7 @@ kvs.txt, выбор записей локальной XAP.lib и пакетна�
 
 `data/om-examples.json` — сформированная поставка канонических входов clark.tests;
 `scripts/om-examples-bundle.mjs` проверяет пути/хеши перед объединением примеров.
-TaskLaunchWindow показывает тёмную модальную ошибку количества подключённых заданий.
+`TaskLaunchWindow` [блокирует запуск ОМ](AI_UI_CONTRACTS.md#lan-jobs-ui), если количество включённых заданий отличается от одного.
 App/jweakLocalService перечитывают readonly-иерархию для проверки/MED без запрета
 внешнего редактирования; taskMaterialLibraryService допускает явное сохранение
 после внешних изменений. [Контракт данных](AI_DATA_CONTRACTS.md#jweak-local-input).
