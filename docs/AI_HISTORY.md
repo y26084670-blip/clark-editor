@@ -1,6 +1,6 @@
 # История решений Clark E3D Editor
 
-Обновлено: 2026-12-14 14:25 UTC+3.
+Обновлено: 2026-12-14 18:00 UTC+3.
 
 ## Назначение
 
@@ -8,6 +8,16 @@
 Действующие подробные контракты принадлежат профильным документам, активные
 проблемы — [`AI_ARCHITECTURE_AUDIT.md`](AI_ARCHITECTURE_AUDIT.md), порядок
 будущих работ — [`AI_ROADMAP.md`](AI_ROADMAP.md).
+
+### 2026-12-14 — Единая установка и обновление CLARK Server
+
+[Изменения f6b86d9](https://github.com/y26084670-blip/clark-editor/commit/f6b86d9ff1628724bf7d937cbad51826b4609464) объединяют установку и обновление сервера.
+JobServer 1.2.0 получает [проверку общей очереди](AI_JOB_SERVER.md#jobs-idle).
+[Установщик](../server/README.md#download-server) использует один выпуск
+[server-current](AI_BUILD_AND_RUNTIME.md#build-server-bundle) или локальный архив.
+При повторном запуске сохраняются задания и рабочая конфигурация. Версии Editor
+и Viewer прежние. [Проверки комплекта](AI_VERIFICATION.md#verification-server-bundle)
+дополняют [приёмку на рабочем узле](AI_ARCHITECTURE_AUDIT.md#audit-job-server-lan).
 
 ### 2026-12-14 — Расчёты рабочего места в учебной сети
 
