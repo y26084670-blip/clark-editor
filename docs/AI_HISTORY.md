@@ -1,6 +1,15 @@
 # История решений web-gui
 
-Обновлено: 2026-12-14 03:56 UTC+3.
+Обновлено: 2026-12-14 10:10 UTC+3.
+
+### 2026-12-14 — Editor и Viewer 5.0.0
+
+[Editor](https://github.com/y26084670-blip/clark-editor/commit/bd55a2c1d9939fd09621bc51c788a257e03cb6e4)
+и [Viewer](https://github.com/y26084670-blip/clark-viewer/commit/7f32c1380806e9d3c2031414aae5defb46c8e147)
+используют одинаковые пути на [Pages и Caddy](AI_BUILD_AND_RUNTIME.md#lan-jobs-build). GUI не требует регистрации. Локальный
+запуск сохраняется в обоих профилях, права на очередь проверяет JobServer.
+Приёмка с личными сертификатами и реальным MPI остаётся открытой.
+[Сценарии проверки](AI_VERIFICATION.md#verify-lan-jobs).
 
 ### 2026-12-14 — Локальный и серверный расчёт
 

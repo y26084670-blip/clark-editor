@@ -1,6 +1,6 @@
 # Карта файлов и компонентов web-gui
 
-Обновлено: 2026-12-14 03:55 UTC+3.
+Обновлено: 2026-12-14 10:10 UTC+3.
 
 ## Интерактивная сцена «Лошадь», 4.90.0
 
@@ -260,6 +260,8 @@
 
 | Путь | Ответственность |
 |---|---|
+| `scripts/build.mjs` | Сведения о сборке GUI в `clark-gui.json` и [профиль сайта](AI_BUILD_AND_RUNTIME.md#lan-jobs-build) в `clark-deployment.json`. |
+| `src/services/taskSelectionChannel.js`, `src/tabs/Tasks.jsx`, `docs/user-guide/guide.js` | Ссылка на парное приложение при совместной публикации. В справке учитывается открытие с диска. |
 | `scripts/default-library-assets.mjs` | Подготовка и проверка базовых библиотек. |
 | `scripts/prepare-examples-config.mjs` | Проверка и подготовка публичной конфигурации примеров. |
 | `scripts/prepare-demo-assets.mjs` | Подготовка демонстрационных данных. |
@@ -267,7 +269,7 @@
 | `scripts/dev.cmd`, `build-local.cmd`, `release-lan.cmd` | Windows-сценарии разработки, сборки и LAN-выпуска. |
 | `scripts/caddy/`, `deploy/caddy/` | Локальный HTTPS и конфигурация Caddy. |
 | `.github/workflows/agent-check.yml` | Сборка на Ubuntu и Windows; тесты только при ручном параметре. |
-| `.github/workflows/deploy-pages.yml` | Сборка и публикация GitHub Pages. |
+| `.github/workflows/deploy-pages.yml`, `scripts/package-gui.py` | Сборка для GitHub Pages, архив `CLARK-Editor.zip` и `clark-release.json` для локальной публикации. |
 
 Команды, предусловия и артефакты не дублируются здесь и находятся в
 [`AI_BUILD_AND_RUNTIME.md`](AI_BUILD_AND_RUNTIME.md).

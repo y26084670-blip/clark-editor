@@ -1,4 +1,14 @@
 /* Static links, downloads and chapter text also work when opened from disk. */
+// The same guide is also opened from disk and from standalone Editor builds.
+if (['https:', 'http:'].includes(location.protocol) && location.pathname.startsWith('/clark-editor/user-guide/')) {
+    for (const link of document.querySelectorAll('a[href^="https://y26084670-blip.github.io/clark-"]')) {
+        const url = new URL(link.href);
+        if (url.pathname.startsWith('/clark-editor/') || url.pathname.startsWith('/clark-viewer/')) {
+            link.href = url.pathname + url.search + url.hash;
+        }
+    }
+}
+
 function followLegacyFragment() {
     let id;
     try {
