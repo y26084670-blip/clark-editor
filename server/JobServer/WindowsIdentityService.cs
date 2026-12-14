@@ -1,0 +1,35 @@
+using System.Security.Principal;
+using System.Runtime.Versioning;
+using System.Text.RegularExpressions;
+
+namespace Clark.JobServer;
+
+public sealed record JobOwner(string Id, string GroupCode);
+public interface IJobIdentity
+{
+    JobOwner? Resolve(HttpContext context);
+}
+
+// Only the identity established by IIS is trusted. No client-supplied names or groups.
+public sealed class WindowsIdentityService(JobServerOptions options) : IJobIdentity
+{
+    public JobOwner? Resolve(HttpContext context)
+    {
+        return OperatingSystem.IsWindows() && context.User.Identity is WindowsIdentity identity
+            ? FromIdentity(identity, options) : null;
+    }
+
+    [SupportedOSPlatform("windows")]
+    internal static JobOwner? FromIdentity(WindowsIdentity identity, JobServerOptions options)
+    {
+        if (!identity.IsAuthenticated || identity.User == null) return null;
+        var principal = new WindowsPrincipal(identity);
+        foreach (var group in options.Groups.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+        {
+            if (Regex.IsMatch(group.Key, @"^G[A-Za-z0-9_-]{1,30}$") &&
+                !string.IsNullOrWhiteSpace(group.Value) && principal.IsInRole(group.Value))
+                return new(identity.User.Value, group.Key);
+        }
+        return null;
+    }
+}

@@ -1,0 +1,408 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Clark.JobServer;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+
+// Run with dotnet run --project server/JobServer.Tests.
+// All data, including the test solver, is confined to a fresh temporary directory.
+var root = Directory.CreateTempSubdirectory("clark-queue-");
+int checks = 0;
+void Check(bool valid, string description)
+{
+    if (!valid) throw new InvalidOperationException(description);
+    Console.WriteLine($"PASS {++checks}: {description}");
+}
+
+try
+{
+    DomainCertificateTests.Run();
+    var options = new JobServerOptions { Deployment = "lan", ServerCalculationEnabled = true };
+    var workspace = new JobWorkspace(Path.Combine(root.FullName, "clark.jobs"));
+    workspace.Initialize();
+    var database = Path.Combine(workspace.Root, "queue.sqlite");
+    var repository = new JobRepository(database);
+    repository.Initialize();
+    var solver = new SolverDiscovery(Path.Combine(root.FullName, "clark.app"));
+    Check(solver.Read() is { Installed: false, Available: false }, "Absent server solver");
+    void Install(string name, string content = "")
+    {
+        var path = Path.Combine(solver.AppRoot, name);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, content);
+    }
+    Install("version.json", """{"schemaVersion":1,"product":"clark.app","version":"2.01.06"}""");
+    Check(solver.Read() is { Installed: true, Available: false }, "Incomplete installation");
+    Install("config/runtime.json", """{"schemaVersion":2,"mpiRanks":4,"continueAfterError":true,"mpiexec":"mpi/bin/mpiexec.exe"}""");
+    foreach (string file in new[] {
+        "mpi/bin/mpiexec.exe", "commands/Invoke-ClarkSolver.ps1", "runtime/bin/libjulia.dll",
+        "runtime/bin/clark3XX32.exe", "runtime/bin/clark3XX64.exe", "solver/run/_run_mpi_win_app.cmd",
+        "solver/real32/lib/julia/sys.dll", "solver/real64/lib/julia/sys.dll"
+    }) Install(file);
+    Check(solver.Read() is { Available: true, Version: "2.01.06" }, "Server solver version and required files");
+
+    // Check the production gateway independently of the test identities below.
+    const string site = "clark.school.local";
+    var secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+    var settings = new ConfigurationManager
+    {
+        ["Caddy:ProxySecret"] = secret,
+        ["Caddy:ClientRootSha256"] = new string('A', 64),
+        ["AllowedHosts"] = site
+    };
+    var gateway = new CaddyGateway(options, settings);
+    async Task<int> GatewayStatus(string? key, string client = "127.0.0.1", string origin = site,
+        string scheme = "https", string? certificate = null)
+    {
+        var request = new DefaultHttpContext();
+        request.Connection.RemoteIpAddress = IPAddress.Parse(client);
+        request.Request.Host = new HostString(origin);
+        request.Request.Headers["X-Forwarded-Proto"] = scheme;
+        request.Request.Headers["X-Clark-Proxy"] = key;
+        request.Request.Headers["X-Clark-Cert"] = certificate;
+        request.Request.Headers["X-Remote-User"] = "student";
+        await gateway.InvokeAsync(request, http =>
+        {
+            if (!http.Request.IsHttps || http.Request.Headers.ContainsKey("X-Clark-Proxy") ||
+                gateway.Resolve(http) != null)
+                throw new InvalidOperationException("Unexpected principal or proxy settings.");
+            http.Response.StatusCode = 204;
+            return Task.CompletedTask;
+        });
+        return request.Response.StatusCode;
+    }
+    Check(await GatewayStatus(null) == 403, "No direct access to the loopback API");
+    Check(await GatewayStatus(new string('F', 64)) == 403, "Reject wrong proxy secret");
+    Check(await GatewayStatus(secret, "192.0.2.1") == 403, "Require a local proxy");
+    Check(await GatewayStatus(secret, origin: "other.example") == 403, "Require the configured site");
+    Check(await GatewayStatus(secret, scheme: "http") == 403, "Require an HTTPS origin");
+    Check(await GatewayStatus(secret) == 204, "Public capabilities without a client certificate");
+    Check(await GatewayStatus(secret, certificate: "invalid") == 204, "Bad DER and untrusted user names give no identity");
+
+    var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = root.FullName });
+    builder.WebHost.UseUrls("http://127.0.0.1:0");
+    builder.Logging.ClearProviders();
+    builder.Services.AddSingleton(workspace);
+    builder.Services.AddSingleton(repository);
+    builder.Services.AddSingleton(solver);
+    builder.Services.AddSingleton(options);
+    builder.Services.AddSingleton<IJobIdentity, TestIdentity>();
+    await using var app = builder.Build();
+    // Simulate the transport and principal provided by IIS exclusively on this test host.
+    app.Use((HttpContext context, RequestDelegate next) =>
+    {
+        context.Request.Scheme = "https";
+        return next(context);
+    });
+    app.MapJobApi();
+    await app.StartAsync();
+
+    HttpClient Client(string? user, bool markWrites = true)
+    {
+        var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()), Timeout = TimeSpan.FromSeconds(15) };
+        if (user != null) client.DefaultRequestHeaders.Add("X-Test-Owner", user);
+        if (markWrites) client.DefaultRequestHeaders.Add("X-Clark-Request", "1");
+        return client;
+    }
+    using var first = Client("anna");
+    using var second = Client("boris");
+    using var anonymous = Client(null);
+    using var unmarked = Client("anna", false);
+
+    async Task<bool> CanSubmit() =>
+        (await first.GetFromJsonAsync<JsonElement>("/api/capabilities")).GetProperty("canSubmit").GetBoolean();
+    Check(!await CanSubmit(), "A stopped worker prevents submission");
+    repository.Heartbeat();
+    Check(await CanSubmit(), "LAN with a live worker accepts jobs");
+    options.Deployment = "internet";
+    Check(!await CanSubmit(), "An installed solver does not enable public submission");
+    await Rejected(first.PostAsync("/api/jobs", Upload()), "Public profile denies submissions");
+    options.Deployment = "lan";
+    await Rejected(anonymous.GetAsync("/api/jobs"), "No anonymous list access");
+    await Rejected(anonymous.PostAsync("/api/jobs", Upload()), "No anonymous submission");
+    await Rejected(unmarked.PostAsync("/api/jobs", Upload()), "Write requires X-Clark-Request");
+    await Rejected(first.PostAsync("/api/jobs", Upload(badHash: true)), "Checksum mismatch rejected");
+    await Rejected(first.PostAsync("/api/jobs", Upload(extra: "input3XX/../escape.txt")), "Parent traversal rejected");
+    await Rejected(first.PostAsync("/api/jobs", Upload(extra: "input3XX/GENERAL.txt")), "Duplicate Windows path rejected");
+    await Rejected(first.PostAsync("/api/jobs", Upload(extra: "input3XX/run.cmd")), "Executable payload rejected");
+    Check(repository.List("anna").Count == 0, "Invalid submissions never enter the queue");
+
+    var clientId = Guid.NewGuid().ToString();
+    var a = await Submit(first, clientId);
+    var retry = await Submit(first, clientId);
+    Check(a == retry && repository.List("anna").Count == 1, "Retry after a lost response does not duplicate work");
+    await Rejected(first.PostAsync("/api/jobs", Upload(clientId, extra: "input3XX/new.txt")),
+        "A reused key cannot replace the original input");
+    var b = await Submit(second, clientId);
+    var c = await Submit(first);
+    Check(a != b && b != c && c != a, "Identical task names and client keys are isolated by owner");
+    var list = await first.GetFromJsonAsync<JsonElement>("/api/jobs?limit=1&offset=1");
+    Check(list.GetArrayLength() == 1 && list[0].GetProperty("id").GetString() == a,
+        "Pagination selects only the requesting owner's jobs");
+    await Rejected(first.GetAsync($"/api/jobs/{a}/manifest"), "No results while queued");
+    await Rejected(first.PostAsync($"/api/jobs/{a}/receipt", null), "No receipt while queued");
+
+    var reopened = new JobRepository(database);
+    reopened.Initialize();
+    var job = reopened.ClaimNext("2.01.06")!;
+    Check(job.Id == a && job.Status == "RUNNING", "Persistent FIFO survives a database reopen");
+    Check(repository.ClaimNext("2.01.06") == null, "Another worker cannot claim a second running job");
+    var path = workspace.DirectoryFor(job);
+    Check(File.ReadAllText(Path.Combine(path, "input3XX", "xapLibFMM", "сталь.txt")) == "material",
+        "Nested material data restored byte for byte");
+    var output = Directory.CreateDirectory(Path.Combine(path, "output3XX")).FullName;
+    File.WriteAllText(Path.Combine(output, "_summary_out.txt"), "Задание: контроль\nФайлы результатов:\n");
+    File.WriteAllBytes(Path.Combine(output, "field.h5"), [0, 1, 255]);
+    await JobCompletion.CompleteAsync(repository, workspace, job, 0, false, "OK");
+    Check(repository.Get("anna", a)?.Status == "COMPLETED", "Zero exit and a fresh summary confirm success");
+    await Rejected(second.GetAsync($"/api/jobs/{a}/manifest"), "Cross-owner manifest rejected");
+    await Rejected(second.GetAsync($"/api/jobs/{a}/files/0"), "Cross-owner file rejected");
+    await Rejected(second.PostAsync($"/api/jobs/{a}/receipt", null), "Cross-owner receipt rejected");
+    await Rejected(first.GetAsync($"/api/jobs/{a}/files/99999"), "Unknown file index rejected");
+    await VerifyDownload(first, a, "COMPLETED");
+    Check(repository.Get("anna", a)?.ReceivedAt == null, "Reading files alone is not delivery confirmation");
+    using var ack = await first.PostAsync($"/api/jobs/{a}/receipt", null);
+    ack.EnsureSuccessStatusCode();
+    var confirmed = repository.Get("anna", a)?.ReceivedAt;
+    using var again = await first.PostAsync($"/api/jobs/{a}/receipt", null);
+    again.EnsureSuccessStatusCode();
+    Check(confirmed != null && confirmed == repository.Get("anna", a)?.ReceivedAt, "Receipt is idempotent");
+    await VerifyDownload(first, a, "COMPLETED");
+    Check(File.Exists(Path.Combine(output, "field.h5")), "Acknowledged files remain on the server");
+
+    var skipped = repository.ClaimNext("2.01.06")!;
+    Check(skipped.Id == b, "Global FIFO preserves ordering between users");
+    await JobCompletion.CompleteAsync(repository, workspace, skipped, 0, false, "No summary");
+    Check(repository.Get("boris", b)?.Status == "FAILED", "Exit 0 without a summary cannot mark a skipped job successful");
+    await VerifyDownload(second, b, "FAILED");
+    var stopped = repository.ClaimNext("2.01.06")!;
+    var partial = Directory.CreateDirectory(Path.Combine(workspace.DirectoryFor(stopped), "output3XX"));
+    File.WriteAllBytes(Path.Combine(partial.FullName, "field.h5"), [0, 2]);
+    await JobCompletion.CompleteAsync(repository, workspace, stopped, null, true, "Interrupted");
+    Check(repository.Get("anna", c)?.Status == "TERMINATED", "Interruption recorded outside the solver");
+    await VerifyDownload(first, c, "TERMINATED");
+    Check(repository.ClaimNext("2.01.06") == null, "No duplicate or pending items");
+    // A restart reconciles a previous RUNNING job without launching it again.
+    // The following two attempts exercise the real worker loop with a stub executable.
+    var abandoned = await Submit(first);
+    Check(repository.ClaimNext("2.01.06")?.Id == abandoned, "Simulated service interruption during an attempt");
+    var failed = await Submit(second);
+    var completed = await Submit(first);
+    var runner = new TestRunner(workspace);
+    using var worker = new JobWorker(reopened, workspace, solver, options, runner, NullLogger<JobWorker>.Instance);
+    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+    await worker.StartAsync(deadline.Token);
+    try
+    {
+        while (repository.Get("anna", completed)?.Status is "QUEUED" or "RUNNING")
+        {
+            if (worker.ExecuteTask is { IsCompleted: true } stoppedWorker) await stoppedWorker;
+            await Task.Delay(20, deadline.Token);
+        }
+    }
+    finally
+    {
+        await worker.StopAsync(CancellationToken.None);
+    }
+    Check(repository.Get("anna", abandoned)?.Status == "TERMINATED", "Interrupted job recovered without replay");
+    Check(repository.Get("boris", failed)?.Status == "FAILED", "Worker handles a launch failure");
+    Check(repository.Get("anna", completed)?.Status == "COMPLETED" &&
+          runner.Started.SequenceEqual(new[] { failed, completed }), "The next student can finish after a failed job");
+    await app.StopAsync();
+    if (OperatingSystem.IsWindows()) await VerifyWindowsRunner(solver);
+    else Console.WriteLine("SKIP Windows PowerShell and Win32 Job Object checks on this platform.");
+
+    async Task Rejected(Task<HttpResponseMessage> request, string title)
+    {
+        using var response = await request;
+        Check((int)response.StatusCode is >= 400 and < 500, $"{title} (HTTP {(int)response.StatusCode})");
+    }
+
+    async Task<string> Submit(HttpClient client, string? key = null)
+    {
+        using var response = await client.PostAsync("/api/jobs", Upload(key));
+        if (response.StatusCode is not (HttpStatusCode.Created or HttpStatusCode.OK))
+            throw new InvalidOperationException($"Submission rejected: {response.StatusCode} {await response.Content.ReadAsStringAsync()}");
+        return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+    }
+
+    async Task VerifyDownload(HttpClient client, string id, string status)
+    {
+        var manifest = await client.GetFromJsonAsync<JsonElement>($"/api/jobs/{id}/manifest");
+        Check(manifest.GetProperty("id").GetString() == id && manifest.GetProperty("status").GetString() == status,
+            $"Result identity and status for {status}");
+        var files = new Dictionary<string, byte[]>();
+        int index = 0;
+        foreach (var entry in manifest.GetProperty("files").EnumerateArray())
+        {
+            var bytes = await client.GetByteArrayAsync($"/api/jobs/{id}/files/{index++}");
+            if (bytes.LongLength != entry.GetProperty("size").GetInt64() ||
+                !string.Equals(Hash(bytes), entry.GetProperty("sha256").GetString(), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Received result does not match the manifest.");
+            files.Add(entry.GetProperty("path").GetString()!, bytes);
+        }
+        Check(files.ContainsKey("input3XX/general.txt") && files.ContainsKey("input3XX/xapLibFMM/сталь.txt") &&
+              (status == "FAILED" || files.ContainsKey("output3XX/field.h5")), $"Verified inputs and available files for {status}");
+        string report = Encoding.UTF8.GetString(files["output3XX/_summary_out.txt"]);
+        Check(report.Contains("STATUS = " + status, StringComparison.Ordinal), $"Report distinguishes {status}");
+    }
+}
+finally
+{
+    // The test owns this one temporary root. No installed CLARK data is touched.
+    // Windows may still be releasing the child process's working directory
+    // just after the Job Object reports exit. Surface persistent cleanup errors.
+    for (int attempt = 0; ; attempt++)
+    {
+        try
+        {
+            root.Delete(recursive: true);
+            break;
+        }
+        catch (IOException ex) when (OperatingSystem.IsWindows() &&
+            (ex.HResult & 0xffff) is 32 or 145 && attempt < 20)
+        {
+            await Task.Delay(150);
+        }
+    }
+}
+Console.WriteLine($"JobServer integration checks: {checks} passed.");
+
+async Task VerifyWindowsRunner(SolverDiscovery solver)
+{
+    var jobs = new JobWorkspace(Path.Combine(root.FullName, "Windows runner"));
+    jobs.Initialize();
+    var runner = new SolverRunner(solver, jobs);
+    JobRecord Prepare()
+    {
+        var job = jobs.NewJob(new JobOwner("anna", "G001"), Guid.NewGuid().ToString(), "Test");
+        jobs.Create(job);
+        Directory.CreateDirectory(Path.Combine(jobs.DirectoryFor(job), "input3XX"));
+        return job;
+    }
+
+    // Replace only the test installation's launcher. No MPI or installed CLARK is involved.
+    File.WriteAllText(solver.Launcher, """
+        param([string] $TaskListPath)
+        $ErrorActionPreference = 'Stop'
+        $directory = [IO.Path]::GetDirectoryName($TaskListPath)
+        $tasks = [IO.File]::ReadAllLines($TaskListPath)
+        if ($tasks.Length -ne 1 -or $tasks[0] -cne $directory) { throw 'Unexpected task list' }
+        if ($env:CLARK_NO_PAUSE -ne '1') { throw 'Missing unattended mode' }
+        [Console]::WriteLine("run=$env:CLARK_RESULT_RUN_ID")
+        if (![IO.File]::Exists((Join-Path $directory 'wait'))) { exit 17 }
+        $start = [Diagnostics.ProcessStartInfo]::new()
+        $start.FileName = Join-Path $PSHOME 'powershell.exe'
+        $start.Arguments = '-NoLogo -NoProfile -NonInteractive -Command "Start-Sleep -Seconds 60"'
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $child = [Diagnostics.Process]::Start($start)
+        $pidFile = Join-Path $directory 'child.pid'
+        [IO.File]::WriteAllText("$pidFile.tmp", [string] $child.Id)
+        [IO.File]::Move("$pidFile.tmp", $pidFile)
+        $child.WaitForExit()
+        """);
+
+    // Process scope only. Locally generated scripts can run on a default Windows CI host.
+    // Machine and user Group Policy still take precedence.
+    const string policy = "PSExecutionPolicyPreference";
+    var original = Environment.GetEnvironmentVariable(policy);
+    try
+    {
+        Environment.SetEnvironmentVariable(policy, "RemoteSigned");
+        var job = Prepare();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        int code = await runner.RunAsync(job, timeout.Token);
+        var log = File.ReadAllText(Path.Combine(jobs.DirectoryFor(job), "calculation.log"));
+        if (code != 17) throw new InvalidOperationException($"PowerShell exited with {code}. {log.Trim()}");
+        Check(log.Contains($"run={job.Id}", StringComparison.Ordinal),
+            "Windows PowerShell receives the task list and run ID, redirects output and returns its exit code");
+
+        var interrupt = Prepare();
+        string directory = jobs.DirectoryFor(interrupt);
+        File.WriteAllText(Path.Combine(directory, "wait"), "");
+        var marker = Path.Combine(directory, "child.pid");
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var pending = runner.RunAsync(interrupt, stop.Token);
+        Process child;
+        try
+        {
+            while (!File.Exists(marker) && !pending.IsCompleted) await Task.Delay(50);
+            if (pending.IsCompleted)
+                throw new InvalidOperationException("PowerShell exited before cancellation.");
+            child = Process.GetProcessById(int.Parse(File.ReadAllText(marker)));
+            Check(!child.HasExited && !stop.IsCancellationRequested, "PowerShell child is running before cancellation");
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            try { await pending; }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        }
+        using (child)
+        {
+            await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            Check(pending.IsCanceled && child.HasExited, "Cancelling the Win32 Job Object also stops the PowerShell child");
+        }
+    }
+    finally
+    {
+        Environment.SetEnvironmentVariable(policy, original);
+    }
+}
+
+static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+
+static MultipartFormDataContent Upload(string? clientId = null, bool badHash = false, string? extra = null)
+{
+    var input = new Dictionary<string, byte[]> {
+        ["input3XX/general.txt"] = "{}"u8.ToArray(),
+        ["input3XX/conrab.txt"] = "{}"u8.ToArray(),
+        ["input3XX/xapLibFMM/сталь.txt"] = "material"u8.ToArray()
+    };
+    if (extra != null) input[extra] = [1];
+    var files = input.Select(item => new {
+        path = item.Key, size = item.Value.Length, sha256 = badHash ? new string('0', 64) : Hash(item.Value)
+    }).ToArray();
+    var body = new MultipartFormDataContent();
+    var manifest = JsonSerializer.Serialize(new { clientId = clientId ?? Guid.NewGuid().ToString(), name = "Модель", files });
+    body.Add(new StringContent(manifest, Encoding.UTF8), "manifest");
+    int index = 0;
+    foreach (var bytes in input.Values)
+        body.Add(new ByteArrayContent(bytes), "files", $"file-{index++}");
+    return body;
+}
+
+sealed class TestIdentity : IJobIdentity
+{
+    public JobOwner? Resolve(HttpContext context) => context.Request.Headers["X-Test-Owner"].ToString() switch
+    {
+        "anna" => new JobOwner("anna", "G001"),
+        "boris" => new JobOwner("boris", "G002"),
+        _ => null
+    };
+}
+
+
+sealed class TestRunner(JobWorkspace workspace) : ISolverRunner
+{
+    public List<string> Started { get; } = [];
+
+    public Task<int> RunAsync(JobRecord job, CancellationToken token)
+    {
+        Started.Add(job.Id);
+        if (Started.Count == 1) throw new IOException("Simulated launch failure");
+        var directory = Directory.CreateDirectory(Path.Combine(workspace.DirectoryFor(job), "output3XX"));
+        File.WriteAllText(Path.Combine(directory.FullName, "_summary_out.txt"), "Задание: контроль\nФайлы результатов:\n");
+        return Task.FromResult(0);
+    }
+}

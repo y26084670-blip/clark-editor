@@ -1,0 +1,85 @@
+using Microsoft.Data.Sqlite;
+
+namespace Clark.JobServer;
+
+public sealed class JobWorker(JobRepository repository, JobWorkspace workspace, SolverDiscovery discovery,
+    JobServerOptions options, ISolverRunner runner, ILogger<JobWorker> logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        if (!options.Lan) return;
+
+        // Держим блокировку при восстановлении и до записи исхода последнего запуска.
+        using var owner = new FileStream(Path.Combine(workspace.Root, "worker.lock"),
+            FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        await JobRecovery.ReconcileAsync(repository, workspace, stoppingToken);
+        if (!options.AcceptJobs) return;
+
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+        var heartbeat = HeartbeatAsync(lifetime.Token);
+        try
+        {
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                var state = discovery.Read();
+                var job = state is { Available: true, Version: not null }
+                    ? repository.ClaimNext(state.Version) : null;
+                if (job is null)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(1), stoppingToken);
+                    continue;
+                }
+
+                await RunOneAsync(job, stoppingToken);
+            }
+        }
+        finally
+        {
+            await lifetime.CancelAsync();
+            await heartbeat;
+        }
+    }
+
+    private async Task RunOneAsync(JobRecord job, CancellationToken token)
+    {
+        int? exitCode = null;
+        bool terminated = false;
+        string message;
+        try
+        {
+            logger.LogInformation("Начало расчёта {JobId}", job.Id);
+            exitCode = await runner.RunAsync(job, token);
+            terminated = exitCode == unchecked((int)0xC000013A); // STATUS_CONTROL_C_EXIT
+            message = terminated ? "Выполнение прервано." : $"Код завершения Решателя: {exitCode}.";
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            terminated = true;
+            message = "Выполнение прервано при остановке службы.";
+            logger.LogWarning("Остановлено дерево процессов задания {JobId}", job.Id);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Ошибка выполнения задания {JobId}", job.Id);
+            message = "Не удалось выполнить расчёт. Подробности в журнале службы.";
+        }
+
+        // Финализация не отменяется вместе с расчётом. Если она не удалась,
+        // оставляем RUNNING для восстановления и не берём следующее задание.
+        await JobCompletion.CompleteAsync(repository, workspace, job, exitCode, terminated, message);
+    }
+
+    private async Task HeartbeatAsync(CancellationToken token)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(10));
+        try
+        {
+            do
+            {
+                try { repository.Heartbeat(); }
+                catch (SqliteException ex) { logger.LogError(ex, "Не удалось обновить состояние службы."); }
+            } while (await timer.WaitForNextTickAsync(token));
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+}

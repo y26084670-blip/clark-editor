@@ -1,0 +1,95 @@
+using System.Text.Json;
+
+namespace Clark.JobServer;
+
+public static class JobApi
+{
+    public static void MapJobApi(this WebApplication app)
+    {
+        var repo = app.Services.GetRequiredService<JobRepository>();
+        var workspace = app.Services.GetRequiredService<JobWorkspace>();
+        var options = app.Services.GetRequiredService<JobServerOptions>();
+        var solver = app.Services.GetRequiredService<SolverDiscovery>();
+        var identity = app.Services.GetRequiredService<IJobIdentity>();
+        var api = app.MapGroup("/api");
+        static IResult Error(int status, string message) => Results.Json(new { message }, statusCode: status);
+        api.AddEndpointFilter(async (context, next) =>
+        {
+            var http = context.HttpContext;
+            http.Response.Headers.CacheControl = "no-store";
+            http.Response.Headers.XContentTypeOptions = "nosniff";
+            var request = http.Request;
+            if (!request.IsHttps) return Error(403, "Требуется HTTPS.");
+            if (!HttpMethods.IsGet(request.Method) &&
+                (request.Headers["X-Clark-Request"] != "1" ||
+                 (request.Headers.TryGetValue("Sec-Fetch-Site", out var site) && site != "same-origin") ||
+                 (request.Headers.TryGetValue("Origin", out var origin) &&
+                  !string.Equals(origin, "https://" + request.Host.Value, StringComparison.OrdinalIgnoreCase))))
+                return Error(403, "Запрос отклонён.");
+            var owner = options.Lan ? identity.Resolve(http) : null;
+            if (owner == null && !request.Path.Equals("/api/capabilities"))
+                return Error(403, "Доступ к очереди не разрешён.");
+            http.Items[typeof(JobOwner)] = owner;
+            try { return await next(context); }
+            catch (Exception ex) when (ex is InvalidDataException or JsonException or BadHttpRequestException)
+            {
+                return Error(ex is BadHttpRequestException bad ? bad.StatusCode : 400,
+                    ex is InvalidDataException ? ex.Message : "Некорректный пакет данных.");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+            {
+                app.Logger.LogError(ex, "Job storage is unavailable");
+                return Error(503, "Файлы задания или очередь временно недоступны.");
+            }
+        });
+
+        static JobOwner Owner(HttpContext c) => (JobOwner)c.Items[typeof(JobOwner)]!;
+        object Public(JobRecord job) => new
+        {
+            job.Id, job.ClientId, job.Name, job.Status, job.SubmittedAt, job.StartedAt,
+            job.FinishedAt, job.ExitCode, job.Message, job.SolverVersion, job.ReceivedAt,
+            position = job.Status == "QUEUED" ? repo.QueuePosition(job.Id) : null
+        };
+
+        api.MapGet("/capabilities", (HttpContext http) =>
+        {
+            var state = solver.Read();
+            bool online = options.Lan && repo.IsWorkerOnline();
+            bool authorized = http.Items[typeof(JobOwner)] != null;
+            return Results.Json(new
+            {
+                deployment = options.Deployment, solverInstalled = state.Installed, solverVersion = state.Version,
+                solverAvailable = state.Available, queueAvailable = online, serverCalculationEnabled = options.AcceptJobs,
+                authorized, canSubmit = authorized && options.AcceptJobs && state.Available && online,
+                readyCount = authorized ? repo.ReadyCount(Owner(http).Id) : 0
+            });
+        });
+        api.MapGet("/jobs", (HttpContext http, int? limit, int? offset) =>
+        {
+            if (limit is < 1 or > 100 || offset is < 0) return Error(400, "Недопустимый диапазон заданий.");
+            return Results.Json(repo.List(Owner(http).Id, limit ?? 100, offset ?? 0).Select(Public).ToArray());
+        });
+        api.MapPost("/jobs", async (HttpContext http) =>
+        {
+            if (!options.AcceptJobs || !repo.IsWorkerOnline() || !solver.Read().Available)
+                return Error(503, "Сервер временно не принимает задания.");
+            var job = await JobUpload.Receive(http.Request, Owner(http), repo, workspace, http.RequestAborted);
+            return Results.Json(Public(job));
+        });
+        IResult Result(HttpContext http, string id, int? index)
+        {
+            var job = repo.Get(Owner(http).Id, id);
+            if (job == null) return Results.NotFound();
+            if (!ResultDownload.Finished(job.Status)) return Error(409, "Расчёт ещё не завершён.");
+            var root = workspace.DirectoryFor(job);
+            var manifest = ResultDownload.Read(root, job);
+            if (index == null) return Results.Json(manifest);
+            if (index < 0 || index >= manifest.Files.Length) return Results.NotFound();
+            return ResultDownload.Download(root, manifest.Files[index.Value]);
+        }
+        api.MapGet("/jobs/{id}/manifest", (HttpContext ctx, string id) => Result(ctx, id, null));
+        api.MapGet("/jobs/{id}/files/{index:int}", (HttpContext ctx, string id, int index) => Result(ctx, id, index));
+        api.MapPost("/jobs/{id}/receipt", (HttpContext ctx, string id) =>
+            repo.Receipt(Owner(ctx).Id, id) ? Results.NoContent() : Results.NotFound());
+    }
+}

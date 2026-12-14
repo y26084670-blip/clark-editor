@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Version>1.0.0</Version>
+    <RootNamespace>Clark.JobServer</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.0" />
+    <!-- Keep the autonomous Windows bundle flat for the installer. IIS uses the source project. -->
+    <None Include="../deployment/Install-CaddyJobServer.ps1;../deployment/Update-ClarkGui.ps1;../deployment/Caddyfile"
+          Link="%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+    <EmbeddedResource Include="Database.sql" LogicalName="Database.sql" />
+  </ItemGroup>
+</Project>

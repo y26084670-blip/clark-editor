@@ -1,0 +1,32 @@
+{
+	admin off
+	persist_config off
+	auto_https disable_redirects
+}
+
+https://__HOST__ {
+	# Authentication is only required by the queue. The API checks the chain,
+	# the issuer, revocation and the matching domain SID before granting access.
+	tls "__BASE__/caddy/server.pem" "__BASE__/caddy/server.key" {
+		client_auth {
+			mode request
+		}
+	}
+
+	header X-Content-Type-Options nosniff
+	@api path /api /api/*
+	handle @api {
+		reverse_proxy 127.0.0.1:5180 {
+			header_up X-Clark-Proxy "__SECRET__"
+			header_up X-Clark-Cert {http.request.tls.client.certificate_der_base64}
+		}
+	}
+
+	handle {
+		root * "__BASE__/www"
+		redir / /clark-editor/ 302
+		encode zstd gzip
+		header Cache-Control "no-cache"
+		file_server
+	}
+}
