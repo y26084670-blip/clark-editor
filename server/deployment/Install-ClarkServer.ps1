@@ -3,14 +3,16 @@
 <#
 .SYNOPSIS
 Первая установка из распакованного CLARK-Server.zip в Windows PowerShell 5.1 x64.
-Параметры домена и сертификаты передаются локально. Скачивания не требуются.
+Укажите -Workstations с таблицей доверенного класса или -Groups для домена.
+Сертификаты HTTPS хранятся на сервере. Скачивания не требуются.
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidatePattern('^[A-Za-z]$')][string] $Drive,
     [Parameter(Mandatory)][string] $DnsName,
     [Parameter(Mandatory)][string] $TlsDirectory,
-    [Parameter(Mandatory)][hashtable] $Groups
+    [Parameter(Mandatory, ParameterSetName='Workstation')][string] $Workstations,
+    [Parameter(Mandatory, ParameterSetName='Domain')][hashtable] $Groups
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -42,33 +44,41 @@ foreach ($file in 'server-bundle.json', 'JobServer/JobServer.exe', 'JobServer/Up
                   'Editor/index.html', 'Editor/clark-gui.json', 'Viewer/index.html', 'Viewer/clark-gui.json') {
     [void] (Get-BundlePath (Join-Path $bundle $file))
 }
-$root = Get-BundlePath (Join-Path $tls 'user-root.der')
-$bytes = [IO.File]::ReadAllBytes($root)
-if ([Security.Cryptography.X509Certificates.X509Certificate2]::GetCertContentType($bytes) -ne
-    [Security.Cryptography.X509Certificates.X509ContentType]::Cert) {
-    throw 'В user-root.der требуется один сертификат в формате DER.'
-}
-$cert = [Security.Cryptography.X509Certificates.X509Certificate2]::new($bytes)
-try {
-    if ([Convert]::ToBase64String($cert.RawData) -cne [Convert]::ToBase64String($bytes)) {
-        throw 'В user-root.der требуется один двоичный сертификат DER без дополнительных данных.'
-    }
-    $sha = [Security.Cryptography.SHA256]::Create()
-    try { $fingerprint = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '') }
-    finally { $sha.Dispose() }
-} finally { $cert.Dispose() }
-
-# Штатный установщик проверяет домен, хранилище доверенных корней, Решатель,
-# совместимость GUI и отсутствие прежней установки до создания служб.
+# Общие параметры для двух взаимоисключающих режимов очереди.
 $options = @{
     Drive            = $Drive
     DnsName          = $DnsName
-    Groups           = $Groups
     TlsCertificate   = Get-BundlePath (Join-Path $tls 'server.pem')
     TlsKey           = Get-BundlePath (Join-Path $tls 'server.key')
-    ClientRootSha256 = $fingerprint
     CaddyExe         = Get-BundlePath (Join-Path $bundle 'Caddy/caddy.exe')
     EditorDist       = Get-BundlePath (Join-Path $bundle 'Editor') -Directory
     ViewerDist       = Get-BundlePath (Join-Path $bundle 'Viewer') -Directory
+}
+if ($PSCmdlet.ParameterSetName -eq 'Workstation') {
+    $table = Get-BundlePath $Workstations
+    if ($table.StartsWith($bundle + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Храните настроенную таблицу рабочих мест вне распакованного комплекта.'
+    }
+    [void] (Get-BundlePath (Join-Path $bundle 'JobServer/Caddyfile.workstation'))
+    $options.Workstations = $table
+} else {
+    if (!$Groups.Count) { throw 'Укажите хотя бы одну доменную группу.' }
+    $root = Get-BundlePath (Join-Path $tls 'user-root.der')
+    $bytes = [IO.File]::ReadAllBytes($root)
+    if ([Security.Cryptography.X509Certificates.X509Certificate2]::GetCertContentType($bytes) -ne
+        [Security.Cryptography.X509Certificates.X509ContentType]::Cert) {
+        throw 'В user-root.der требуется один сертификат в формате DER.'
+    }
+    $cert = [Security.Cryptography.X509Certificates.X509Certificate2]::new($bytes)
+    try {
+        if ([Convert]::ToBase64String($cert.RawData) -cne [Convert]::ToBase64String($bytes)) {
+            throw 'В user-root.der требуется один двоичный сертификат DER без дополнительных данных.'
+        }
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { $fingerprint = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '') }
+        finally { $sha.Dispose() }
+    } finally { $cert.Dispose() }
+    $options.Groups = $Groups
+    $options.ClientRootSha256 = $fingerprint
 }
 & $install @options

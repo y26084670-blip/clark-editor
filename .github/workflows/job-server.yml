@@ -51,9 +51,13 @@ jobs:
           dotnet publish server/JobServer -c Release -r win-x64 --self-contained true -o "$env:RUNNER_TEMP\published"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           foreach ($file in 'JobServer.exe', 'web.config', 'appsettings.json', 'e_sqlite3.dll',
-                           'Install-CaddyJobServer.ps1', 'Caddyfile', 'Update-ClarkGui.ps1') {
+                           'Install-CaddyJobServer.ps1', 'Caddyfile', 'Update-ClarkGui.ps1',
+                           'Caddyfile.workstation', 'workstations.example.json') {
             if (!(Test-Path -LiteralPath "$env:RUNNER_TEMP\published\$file")) { throw "Missing $file" }
           }
+
+          & "$env:RUNNER_TEMP\published\JobServer.exe" --check-workstations "$env:RUNNER_TEMP\published\workstations.example.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           # Preserve redistribution notices for the two runtime packs in the publish output.
           $runtime = Get-Content "$env:RUNNER_TEMP\published\JobServer.runtimeconfig.json" -Raw | ConvertFrom-Json

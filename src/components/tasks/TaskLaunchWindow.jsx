@@ -16,6 +16,7 @@ import {
   parseMpiRanks, formatMpiRanks, readRuntimeSettings,
 } from "../../services/taskLaunchService.js";
 import { canSubmitToServer } from "../../services/solverAvailability.js";
+import { stationLabel } from "../../services/serverCapabilities.js";
 import { changeTaskList } from "../../services/taskListFile.js";
 import { readZoneReport } from "../../services/cloudExamples.js";
 import { TASK_DRAG_TYPE, createTaskQueueEntry, describeTaskQueue } from "../../services/taskQueueService.js";
@@ -63,7 +64,11 @@ export function TaskLaunchWindow(props) {
   const [mpiValue, setMpiValue] = createSignal("default");
   const [mpiEdited, setMpiEdited] = createSignal(false);
   const localReady = () => props.localSolver?.state === "ready";
-  const serverReady = () => typeof props.onServerSubmit === "function" && canSubmitToServer(props.serverCapabilities);
+  // Keep the original lesson until the user explicitly reopens the list, even across tabs.
+  const stationChanged = () => props.serverCapabilities?.authorized &&
+    props.launchStation !== props.serverCapabilities?.station?.context;
+  const stationWarning = "Рабочее место или занятие изменилось. Для отправки на сервер закройте и заново откройте список заданий.";
+  const serverReady = () => !stationChanged() && typeof props.onServerSubmit === "function" && canSubmitToServer(props.serverCapabilities);
   const preferredMode = () => serverReady() && (!localReady() || props.binding?.bindingState !== "bound") ? "server" : "solver";
   const [launchMode, setLaunchMode] = createSignal(preferredMode());
   const serverMode = () => launchMode() === "server";
@@ -124,6 +129,7 @@ export function TaskLaunchWindow(props) {
     if (includedDirty()) return "Сохраните изменения задания, включённого в список.";
     if (includedBlock()) return includedBlock();
     if (serverMode()) {
+      if (stationChanged()) return stationWarning;
       if (!serverReady()) return "Серверный расчёт недоступен.";
       if (enabledEntries().some(entry => !entry.rootHandle)) return "Каталог одного из заданий недоступен.";
       return "";
@@ -631,7 +637,9 @@ export function TaskLaunchWindow(props) {
     <Show when={props.open}>
     <FloatingWindow
       open={props.open}
-      title="Список заданий для расчета: сформируйте перетаскиванием из списков в проектах и запустите расчет"
+      title={props.serverCapabilities?.station
+        ? `Список заданий для расчета · ${stationLabel(props.serverCapabilities.station)}`
+        : "Список заданий для расчета: сформируйте перетаскиванием из списков в проектах и запустите расчет"}
       expandedRect={props.initialRect}
       minimizedTitle="Список заданий для расчета"
       minimizedWidth={400} minWidth={280} minHeight={360}
@@ -650,6 +658,7 @@ export function TaskLaunchWindow(props) {
       onClose={props.onClose}
     >
       <div class="task-launch-body">
+        <Show when={stationChanged()}><div class="task-launch-error" role="alert">{stationWarning}</div></Show>
         <Show when={error() || (nativeMode() && preparationError())}><div class="task-launch-error" role="alert">{error() || preparationError()}</div></Show>
         <Show when={notice()}><div class="task-launch-notice" role="status">{notice()}</div></Show>
         <Show when={selectedLaunchReason() && !locked() && enabledEntries().length && !error()

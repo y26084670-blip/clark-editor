@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "rooms": [
+    {
+      "room": "A101",
+      "lesson": "L01",
+      "group": "ЭМ-21",
+      "details": "Поле",
+      "stations": [
+        {
+          "name": "PC01",
+          "dns": "pc01.class.example"
+        },
+        {
+          "name": "PC02",
+          "ip": "192.0.2.12"
+        }
+      ]
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 # Карта файлов и компонентов web-gui
 
-Обновлено: 2026-12-14 13:03 UTC+3.
+Обновлено: 2026-12-14 14:20 UTC+3.
 
 ## Интерактивная сцена «Лошадь», 4.90.0
 
@@ -124,16 +124,17 @@
 | `docs/` | Человеческие точки входа и канонические AI-документы. |
 
 <a id="files-job-server"></a>
-### Очередь расчётов в доменной сети
+### Очередь расчётов в локальной сети
 
 [Сервер заданий](../server/JobServer/) запускается отдельно от Julia и OM.
 [Контракт](AI_JOB_SERVER.md) · [Установка и эксплуатация](../server/README.md)
 
 | Участок | Файлы в `server/JobServer/` |
 |---|---|
-| Точки входа `--caddy`, `--worker` и IIS, автономная сборка и конфигурация | `Program.cs`, `JobServer.csproj`, `appsettings.json` |
-| Проверка соединения с Caddy и персонального сертификата | `CaddyGateway.cs`, `DomainCertificate.cs` |
-| Группы, проверка установки и HTTP API | `WindowsIdentityService.cs`, `SolverDiscovery.cs`, `JobApi.cs` |
+| Запуск `--caddy`, `--worker` и IIS, проверка `--check-workstations`, сборка и конфигурация | `Program.cs`, `JobServer.csproj`, `appsettings.json` |
+| Проверка соединения с Caddy, режим доступа, личный сертификат для домена | `CaddyGateway.cs`, `DomainCertificate.cs` |
+| [Таблица рабочих мест](AI_JOB_SERVER.md#jobs-workstations), прямые запросы DNS и сопоставление адресов | [WorkstationDirectory.cs](../server/JobServer/WorkstationDirectory.cs) |
+| Владелец и контекст занятия, доменные группы, проверка установки и HTTP API | `WindowsIdentityService.cs`, `SolverDiscovery.cs`, `JobApi.cs` |
 | Проверка пакета и подготовка каталога | `JobUpload.cs`, `JobWorkspace.cs` |
 | SQLite и состояния задания | `Database.sql`, `JobRecord.cs`, `JobRepository.cs` |
 | Выбор и запуск задания, остановка процессов | `JobWorker.cs`, `SolverRunner.cs` |
@@ -144,11 +145,13 @@
 |---|---|
 | Упаковка CLARK Server для GitHub Releases, проверка Caddy и пакетов GUI | [`package_server.py`](../server/deployment/package_server.py) |
 | Первая установка из корня распакованного комплекта | [`Install-ClarkServer.ps1`](../server/deployment/Install-ClarkServer.ps1) |
-| Сайт Caddy, служба API и обработчик очереди | `Install-CaddyJobServer.ps1`, `Caddyfile` |
+| Сайт Caddy, служба API и обработчик очереди | `Install-CaddyJobServer.ps1`, `Caddyfile.workstation` для рабочих мест или `Caddyfile` для домена |
+| Образец для администратора вне веб-корня | [workstations.example.json](../server/deployment/workstations.example.json) |
 | Проверка и отдельное обновление GUI для Caddy | `Update-ClarkGui.ps1` |
 | Установка варианта IIS | `Install-JobServer.ps1` |
 
 [Интеграционный тест](../server/JobServer.Tests/Program.cs),
+[проверки таблицы и DNS](../server/JobServer.Tests/WorkstationDirectoryTests.cs),
 [проверки сертификатов](../server/JobServer.Tests/DomainCertificateTests.cs),
 [обновления GUI](../server/JobServer.Tests/Test-GuiUpdate.ps1),
 [упаковки](../server/JobServer.Tests/test_server_package.py),
@@ -216,9 +219,9 @@
 | Доступ и обнаружение | `src/components/tasks/TaskAccessDialog.jsx`, `src/services/projectDiskAccessService.js`, `taskAccessService.js`, `solverAvailability.js` | Общий доступ к диску, проверка локальной установки, [связывание](AI_CLARK_INTEGRATION.md#catalog-binding) и выбор доступных вариантов расчёта. |
 | Список | `src/services/taskListFile.js`, `taskQueueService.js`, `src/tabs/Tasks.jsx` | Формат `clark.tasks.txt`, исходный каталог списка и строки из соседних каталогов. |
 | Локальный запуск | `src/services/taskLaunchService.js` | Запросы к Windows-обработчику `clark://` и чтение ответов. |
-| Профиль публикации | `scripts/build.mjs`, `scripts/release-lan.cmd`, `src/services/serverCapabilities.js`, `src/App.jsx` | [Профиль сборки](AI_BUILD_AND_RUNTIME.md#lan-jobs-build), состояние службы, число готовых результатов. |
+| Профиль публикации | `scripts/build.mjs`, `scripts/release-lan.cmd`, `src/services/serverCapabilities.js`, `src/App.jsx` | [Профиль сборки](AI_BUILD_AND_RUNTIME.md#lan-jobs-build), режим доступа, рабочее место, состояние службы, число готовых результатов. |
 | Серверная отправка | `src/services/taskPackageService.js`, `serverJobService.js` | Снимок входов, контрольные суммы, [запросы к очереди и повтор отправки](AI_CLARK_INTEGRATION.md#lan-jobs). |
-| Получение | `src/components/tasks/ServerJobsWindow.jsx`, `.css`, `src/services/resultTransferService.js` | [Список пользователя](AI_UI_CONTRACTS.md#lan-jobs-ui), проверка копии, возобновление и подтверждение получения. |
+| Получение | `src/components/tasks/ServerJobsWindow.jsx`, `.css`, `src/services/resultTransferService.js` | [Задания места или пользователя](AI_UI_CONTRACTS.md#lan-jobs-ui), проверка копии, возобновление и подтверждение получения. |
 | Значки итогов | `src/services/taskStatusService.js`, `taskStatusMonitor.js`, `src/components/tasks/TaskStatusCells.jsx`, `.css` | [Заголовок локальной сводки](AI_CLARK_INTEGRATION.md#task-summaries), обновление индикаторов, причины ошибок и остановок. |
 | Окно запуска | `src/components/tasks/TaskLaunchWindow.jsx` | Представление списка и операций; предметный файловый контракт остаётся у сервиса. |
 | Редактор OM | `src/components/tasks/OMClientWindow.jsx`, `.css`; подключение — `src/tabs/Tasks.jsx`/`.css` | Немодальное окно загруженного задания; данные модели и обмена, пресеты, защита черновика при загрузке другой задачи. `App.jsx` уступает ему Ctrl+S при фокусе внутри окна. [UI](AI_UI_CONTRACTS.md#om-client-editor). |

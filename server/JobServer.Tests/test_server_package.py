@@ -25,7 +25,8 @@ class ServerPackage(unittest.TestCase):
         self.out = self.root / "out"
         for name in bundle.REQUIRED:
             (self.job / name).write_bytes(b"fixture")
-        for name in ("Caddyfile", "Install-CaddyJobServer.ps1", "Update-ClarkGui.ps1"):
+        for name in ("Caddyfile", "Install-CaddyJobServer.ps1", "Update-ClarkGui.ps1",
+                     "Caddyfile.workstation", "workstations.example.json"):
             shutil.copyfile(bundle.SERVER / "deployment" / name, self.job / name)
         shutil.copyfile(bundle.SERVER / "JobServer/appsettings.json", self.job / "appsettings.json")
         (self.job / "JobServer.deps.json").write_text('{"libraries":{"JobServer/1.0.0":{}}}')
@@ -72,8 +73,12 @@ class ServerPackage(unittest.TestCase):
             for name in ("Install-ClarkServer.ps1", "JobServer/JobServer.exe",
                          "JobServer/Install-CaddyJobServer.ps1", "JobServer/Update-ClarkGui.ps1",
                          "Editor/index.html", "Viewer/index.html", "Caddy/caddy.exe", "Caddy/LICENSE",
+                         "JobServer/Caddyfile.workstation", "workstations.example.json",
                          "Editor/примеры/Пример 1/general.txt", "README.md"):
                 self.assertGreater(z.getinfo(name).file_size, 0)
+            self.assertFalse(any(name.endswith("/workstations.json") for name in z.namelist()))
+            self.assertEqual(z.read("workstations.example.json"),
+                             (bundle.SERVER / "deployment/workstations.example.json").read_bytes())
             self.assertIn("Install-ClarkServer.ps1", z.read("START.txt").decode("utf-8-sig"))
             self.assertEqual(json.loads(z.read("server-bundle.json"))["tag"], "server-2-1")
             self.assertEqual(json.loads(z.read("Editor/clark-deployment.json")), {"deployment": "internet"})
@@ -101,6 +106,14 @@ class ServerPackage(unittest.TestCase):
 
     def test_no_machine_configuration(self):
         (self.job / "appsettings.json").write_text('{"Caddy":{"ProxySecret":"fixture"}}')
+        self.rejected()
+
+    def test_no_live_station_table(self):
+        (self.job / "workstations.json").write_text("{}")
+        self.rejected()
+
+    def test_no_local_station_configuration_in_example(self):
+        (self.job / "workstations.example.json").write_text("{}")
         self.rejected()
 
     def test_missing_runtime(self):

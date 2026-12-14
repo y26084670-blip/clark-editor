@@ -58,11 +58,32 @@ export default function App() {
   const [serverCapabilities, setServerCapabilities] = createSignal(null);
   const [serverJobsContext, setServerJobsContext] = createSignal(null);
   let capabilities;
+  let session = new AbortController();
   onMount(() => {
-    capabilities = watchServerCapabilities(setServerCapabilities);
-    onCleanup(() => capabilities.stop());
+    capabilities = watchServerCapabilities(next => {
+      const previous = serverCapabilities();
+      if ((previous?.authorized || serverJobsContext()) &&
+          (previous?.station?.context !== next.station?.context || (next.apiAvailable && !next.authorized))) {
+        const message = !next.apiAvailable ? "Служба серверных расчётов недоступна."
+          : next.authorized ? "Рабочее место или занятие изменилось. Откройте список заново."
+          : "Доступ к серверным расчётам закрыт. Обратитесь к администратору.";
+        session.abort(new Error(message));
+        session = new AbortController();
+        closeServerJobs(message);
+      }
+      setServerCapabilities(next);
+    });
+    onCleanup(() => { capabilities.stop(); session.abort(); });
   });
-  function closeServerJobs() {
+  async function submitJobs(entries) {
+    try {
+      return await submitServerJobs(entries, {
+        stationContext: serverCapabilities()?.station?.context, signal: session.signal,
+      });
+    } finally { void capabilities?.refresh(); }
+  }
+  function closeServerJobs(message) {
+    if (message) serverJobsContext()?.reportError(message);
     setServerJobsContext(null);
     void capabilities?.refresh();
   }
@@ -540,7 +561,7 @@ export default function App() {
       component: (props) => (
         <Tasks
           serverCapabilities={serverCapabilities()}
-          onServerSubmit={submitServerJobs}
+          onServerSubmit={submitJobs}
           onOpenServerJobs={setServerJobsContext}
           helpOpen={generalInformationOpen()}
           onTaskActionsChange={setTaskActions}

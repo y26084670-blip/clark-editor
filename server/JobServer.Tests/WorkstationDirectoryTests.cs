@@ -1,0 +1,149 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using Clark.JobServer;
+
+public static class WorkstationDirectoryTests
+{
+    public static async Task Run()
+    {
+        var root = Directory.CreateTempSubdirectory("clark-workstations-");
+        try { await RunIn(Path.Combine(root.FullName, "workstations.json")); }
+        finally { root.Delete(recursive: true); }
+    }
+
+    private static async Task RunIn(string path)
+    {
+        var seat = IPAddress.Parse("192.0.2.10");
+        var other = IPAddress.Parse("192.0.2.11");
+        var next = IPAddress.Parse("192.0.2.12");
+        var ipv6 = IPAddress.Parse("2001:db8::1");
+        const string example = """
+            {"schemaVersion":1,"rooms":[
+              {"room":"A101","lesson":"L01","group":"ЭМ-21","details":"Поле","stations":[
+                {"name":"Pc01","dns":"Pc01.Class.Example"},
+                {"name":"PC02","ip":"192.0.2.11"},
+                {"name":"PC03","dns":"offline.class.example"}]},
+              {"room":"A102","stations":[{"name":"PC01","ip":"2001:db8::1"}]}
+            ]}
+            """;
+
+        static void Check(bool success, string label)
+        {
+            if (!success) throw new InvalidOperationException(label);
+            Console.WriteLine($"PASS workstation: {label}");
+        }
+
+        void Invalid(string data, string label)
+        {
+            File.WriteAllText(path, data);
+            try { WorkstationDirectory.ValidateFile(path); }
+            catch (InvalidDataException ex) when (ex.Message.Length > 0) { Check(true, label); return; }
+            throw new InvalidOperationException($"Unexpectedly accepted {label}");
+        }
+
+        long ms = 0;
+        int calls = 0;
+        var answers = new Dictionary<string, IPAddress[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["pc01.class.example"] = [seat, seat.MapToIPv6()]
+        };
+        Task<IPAddress[]> Lookup(string name, CancellationToken _)
+        {
+            Interlocked.Increment(ref calls);
+            return answers.TryGetValue(name, out var values)
+                ? Task.FromResult(values)
+                : Task.FromException<IPAddress[]>(new SocketException((int)SocketError.HostNotFound));
+        }
+
+        var directory = new WorkstationDirectory(path, Lookup, () => ms);
+        Task<StationInfo?> Identify(IPAddress ip) => directory.ResolveAsync(ip, CancellationToken.None);
+        Check(await Identify(seat) == null, "missing file grants nothing");
+        File.WriteAllText(path, example, Encoding.UTF8);
+        WorkstationDirectory.ValidateFile(path);
+        Check(calls == 0, "offline validation does not resolve DNS");
+        var requests = await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => Identify(seat)));
+        Check(requests.All(x => x == new StationInfo("A101", "Pc01", "L01", "ЭМ-21", "Поле")) && calls == 2,
+            "one DNS refresh, display names and lesson metadata preserved");
+        Check(await Identify(seat.MapToIPv6()) == requests[0], "IPv4 peer mapped to IPv6");
+        Check((await Identify(other))?.Name == "PC02", "static station survives an unrelated lookup failure");
+        Check(await Identify(ipv6) == new StationInfo("A102", "PC01", "main", null, null),
+            "IPv6, default lesson, same station name in another room");
+        Check(await Identify(next) == null && calls == 2, "unknown peer triggers no extra lookups");
+        answers["pc01.class.example"] = [next, ipv6];
+        ms = 29_999;
+        Check((await Identify(seat))?.Name == "Pc01" && calls == 2, "bounded DNS cache");
+        ms = 30_000;
+        Check(await Identify(seat) == null && (await Identify(next))?.Name == "Pc01" && calls == 4,
+            "changed assignment replaces previous address at expiry");
+        Check(await Identify(ipv6) == null, "ambiguous DNS and static assignment denied");
+        answers["offline.class.example"] = [next.MapToIPv6()];
+        ms += 30_000;
+        Check(await Identify(next) == null && (await Identify(other))?.Name == "PC02",
+            "ambiguous DNS and DNS assignment denied without disabling unrelated seats");
+        answers.Remove("offline.class.example");
+        ms += 30_000;
+        Check((await Identify(next))?.Name == "Pc01", "resolved ambiguity restores the unshared address");
+        answers.Clear();
+        ms += 30_000;
+        Check(await Identify(next) == null, "DNS failure cannot extend an expired mapping");
+
+        // A hot replacement with the same length and timestamp must take effect on the next request.
+        var timestamp = File.GetLastWriteTimeUtc(path);
+        File.WriteAllText(path + ".new", example.Replace("L01", "L02"), Encoding.UTF8);
+        File.SetLastWriteTimeUtc(path + ".new", timestamp);
+        File.Move(path + ".new", path, true);
+        Check((await Identify(other))?.Lesson == "L02", "same-size atomic replacement changes the lesson");
+        File.WriteAllText(path, "{");
+        Check(await Identify(other) == null, "malformed update invalidates an existing assignment");
+        File.WriteAllText(path, example);
+        Check((await Identify(other))?.Lesson == "L01", "restoring the table restores access");
+        File.Delete(path);
+        Check(await Identify(other) == null, "file removal invalidates an existing assignment");
+        File.WriteAllText(path, example);
+        using (var locked = File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            Check(await Identify(other) == null, "an unreadable table grants nothing");
+
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var complete = new TaskCompletionSource<IPAddress[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waiting = new WorkstationDirectory(path, (_, _) =>
+        {
+            started.TrySetResult();
+            return complete.Task;
+        }, () => ms);
+        var pending = waiting.ResolveAsync(other, CancellationToken.None);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        File.WriteAllText(path, example.Replace("L01", "L03"));
+        complete.SetResult([seat]);
+        Check(await pending == null &&
+            (await waiting.ResolveAsync(other, CancellationToken.None))?.Lesson == "L03",
+            "table change during lookup denies old snapshot and reloads");
+        var stalled = new WorkstationDirectory(path, (_, _) => new TaskCompletionSource<IPAddress[]>().Task, () => ms);
+        Check((await stalled.ResolveAsync(other, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(6)))?.Name == "PC02"
+            && await stalled.ResolveAsync(seat, CancellationToken.None) == null, "DNS timeout is bounded and fail-closed");
+
+        Invalid("", "empty table");
+        Invalid(example.Replace("\"rooms\"", "\"rooms\":[],\"rooms\""), "duplicate JSON property");
+        Invalid(example.Replace("\"room\"", "\"Room\""), "unknown property");
+        Invalid(example.Replace("\"schemaVersion\":1", "\"schemaVersion\":2"), "unsupported schema");
+        Invalid(example.Replace("A102", "a101"), "duplicate room, case insensitive");
+        Invalid(example.Replace("PC02", "pC01"), "duplicate station, case insensitive");
+        Invalid(example.Replace("offline.class.example", "pc01.class.example."), "duplicate host name");
+        Invalid(example.Replace("2001:db8::1", "::ffff:192.0.2.11"), "duplicate mapped address");
+        Invalid(example.Replace("A101", "../A101"), "invalid room code");
+        Invalid(example.Replace("L01", "-lesson"), "invalid lesson code");
+        Invalid(example.Replace("Pc01", new string('A', 33)), "station name too long");
+        Invalid(example.Replace("Pc01.Class.Example", "192.0.2.3"), "address in DNS field");
+        Invalid(example.Replace("Pc01.Class.Example", "-bad.example"), "invalid DNS label");
+        Invalid(example.Replace("192.0.2.11", "192.0.2.11:443"), "IP with port");
+        Invalid(example.Replace("192.0.2.11", "192.0.2.011"), "ambiguous IPv4 octets");
+        Invalid(example.Replace("192.0.2.11", "0.0.0.0"), "unspecified address");
+        Invalid(example.Replace("2001:db8::1", "ff02::1"), "multicast address");
+        Invalid(example.Replace("2001:db8::1", "fe80::a%1"), "scoped address");
+        Invalid(example.Replace("\"ip\":\"192.0.2.11\"", "\"dns\":\"test\",\"ip\":\"192.0.2.11\""),
+            "both address modes for one seat");
+        Invalid(example.Replace(",\"ip\":\"192.0.2.11\"", ""), "missing address");
+        Invalid(example.Replace("\"details\":\"Поле\"", "\"details\":45"), "non-text metadata");
+        Invalid(new string(' ', 1_048_577), "oversize file");
+    }
+}

@@ -21,6 +21,7 @@
 }
 .server-jobs-window :is(header, footer, .server-jobs-controls) > button:last-child { margin-left: auto; }
 .server-jobs-window h2 { margin: 0; font-size: 20px; outline: none; }
+.server-jobs-station { color: #a8d7ff; overflow-wrap: anywhere; }
 .server-jobs-window p { margin: 0; overflow-wrap: anywhere; }
 .server-jobs-window .is-error { color: #ffb5af; }
 .server-jobs-window :is(button, select) {

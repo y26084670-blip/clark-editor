@@ -26,6 +26,7 @@ void Check(bool valid, string description)
 try
 {
     DomainCertificateTests.Run();
+    await WorkstationDirectoryTests.Run();
     var options = new JobServerOptions { Deployment = "lan", ServerCalculationEnabled = true };
     var workspace = new JobWorkspace(Path.Combine(root.FullName, "clark.jobs"));
     workspace.Initialize();
@@ -218,8 +219,139 @@ try
     Check(repository.Get("anna", completed)?.Status == "COMPLETED" &&
           runner.Started.SequenceEqual(new[] { failed, completed }), "The next student can finish after a failed job");
     await app.StopAsync();
+    await VerifyStationHost();
     if (OperatingSystem.IsWindows()) await VerifyWindowsRunner(solver);
     else Console.WriteLine("SKIP Windows PowerShell and Win32 Job Object checks on this platform.");
+
+    async Task VerifyStationHost()
+    {
+        var config = new ConfigurationManager
+        {
+            ["Caddy:ProxySecret"] = secret, ["Caddy:AccessMode"] = "workstation", ["AllowedHosts"] = site
+        };
+        var file = Path.Combine(root.FullName, "workstations.json");
+        void Lesson(string code, string group = "Студенты")
+        {
+            var stations = new object[] { new { name = "PC01", dns = "ws01.example" },
+                                          new { name = "PC02", ip = "192.0.2.2" } };
+            var room = new { room = "A101", lesson = code, group, details = "Пример", stations };
+            JobWorkspace.WriteJson(file, new { schemaVersion = 1, rooms = new[] { room } });
+        }
+        Lesson("L01");
+        var directory = new WorkstationDirectory(file, (name, token) =>
+            Task.FromResult(new[] { IPAddress.Parse("192.0.2.1") }), () => Environment.TickCount64);
+        var proxy = new CaddyGateway(options, config, directory);
+        var host = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = root.FullName });
+        host.WebHost.UseUrls("http://127.0.0.1:0");
+        host.Logging.ClearProviders();
+        host.Services.AddSingleton(workspace);
+        host.Services.AddSingleton(repository);
+        host.Services.AddSingleton(solver);
+        host.Services.AddSingleton(options);
+        host.Services.AddSingleton<IJobIdentity>(proxy);
+        await using var api = host.Build();
+        api.Use(proxy.InvokeAsync);
+        api.MapJobApi();
+        await api.StartAsync();
+        repository.Heartbeat();
+
+        HttpClient Station(string? address, bool trusted = true)
+        {
+            var client = new HttpClient { BaseAddress = new Uri(api.Urls.Single()) };
+            var h = client.DefaultRequestHeaders;
+            h.Host = site;
+            h.Add("X-Forwarded-Proto", "https");
+            if (trusted) h.Add("X-Clark-Proxy", secret);
+            if (address != null) h.Add("X-Clark-Peer", address);
+            h.Add("X-Clark-Request", "1");
+            // Client-supplied names, forwarded addresses and certificate data never choose a workstation.
+            h.Add("X-Forwarded-For", "192.0.2.1");
+            h.Add("X-Clark-Cert", "bad");
+            h.Add("X-Remote-User", "PC01");
+            return client;
+        }
+        static Task<JsonElement> Caps(HttpClient client) => client.GetFromJsonAsync<JsonElement>("/api/capabilities");
+        static string Bind(HttpClient client, JsonElement caps)
+        {
+            var tag = caps.GetProperty("station").GetProperty("context").GetString()!;
+            client.DefaultRequestHeaders.Remove("X-Clark-Context");
+            client.DefaultRequestHeaders.Add("X-Clark-Context", tag);
+            return tag;
+        }
+        using var untrusted = Station("192.0.2.1", false);
+        await Rejected(untrusted.GetAsync("/api/capabilities"), "Peer address alone never replaces gateway validation");
+        foreach (var address in new[] { null, "bad", "192.0.2.3", "192.0.2.1,192.0.2.2" })
+        {
+            using var unknown = Station(address);
+            var unbound = await Caps(unknown);
+            Check(!unbound.GetProperty("authorized").GetBoolean() &&
+                unbound.GetProperty("station").ValueKind == JsonValueKind.Null &&
+                unbound.GetProperty("accessMode").GetString() == "workstation",
+                "Unrecognized peers have public capabilities only");
+            await Rejected(unknown.GetAsync("/api/jobs"), "No job list without a matched workstation");
+        }
+
+        using var pc = Station("192.0.2.1");
+        using var other = Station("192.0.2.2");
+        var info = await Caps(pc);
+        var seat = info.GetProperty("station");
+        Check(info.GetProperty("canSubmit").GetBoolean() && seat.GetProperty("name").GetString() == "PC01" &&
+              seat.GetProperty("room").GetString() == "A101" && seat.GetProperty("lesson").GetString() == "L01" &&
+              !seat.TryGetProperty("group", out _) && !seat.TryGetProperty("details", out _),
+              "DNS station recognized without exposing administrator notes");
+        Check((await pc.PostAsync("/api/jobs", Upload())).StatusCode == HttpStatusCode.Conflict,
+            "An unbound client cannot submit for a workstation");
+        var original = Bind(pc, info);
+        Check(original.Length == 64 && original != Bind(other, await Caps(other)), "Distinct fixed IP workstation");
+        var attempt = Guid.NewGuid().ToString();
+        var id = await Submit(pc, attempt);
+        Check(await Submit(pc, attempt) == id, "Safe retry in the same lesson");
+        Check((await other.GetFromJsonAsync<JsonElement>("/api/jobs")).GetArrayLength() == 0,
+              "Another workstation in the same lesson cannot list the job");
+        var active = repository.ClaimNext("2.01.06")!;
+        Check(active.Id == id && active.GroupCode == "R-A101", "Workstation shares the existing queue");
+        var snapshot = Path.Combine(workspace.DirectoryFor(active), "station.json");
+        Lesson("l01", "Изменено");
+        Check(Bind(pc, await Caps(pc)) == original, "Display case and group labels do not change ownership");
+        // Finish a running task after the next class takes over.
+        Lesson("L02");
+        var next = await Caps(pc);
+        Check(next.GetProperty("station").GetProperty("lesson").GetString() == "L02", "Reload without restart");
+        using var stale = await pc.GetAsync("/api/jobs");
+        Check(stale.StatusCode == HttpStatusCode.Conflict &&
+              (await stale.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString() == "context_changed" &&
+              (await pc.PostAsync("/api/jobs", Upload())).StatusCode == HttpStatusCode.Conflict,
+              "Old tab cannot list or submit for the next class");
+        await JobCompletion.CompleteAsync(repository, workspace, active, 1, false, "Test");
+        var captured = JsonSerializer.Deserialize<StationInfo>(File.ReadAllText(snapshot), JobWorkspace.Json);
+        Check(captured is { Group: "Студенты", Lesson: "L01", Name: "PC01", Details: "Пример" },
+              "Original station and lesson metadata survive completion");
+        Check(Bind(pc, next) != original, "New lesson has a new scope");
+        Check((await other.GetAsync("/api/jobs")).StatusCode == HttpStatusCode.Conflict,
+              "Lesson change invalidates every station in the room");
+        Bind(other, await Caps(other));
+        foreach (var client in new[] { pc, other })
+        {
+            Check((await client.GetFromJsonAsync<JsonElement>("/api/jobs")).GetArrayLength() == 0 &&
+                  (await Caps(client)).GetProperty("readyCount").GetInt32() == 0, "Private job list and ready count");
+            await Rejected(client.GetAsync($"/api/jobs/{id}/manifest"), "Private manifest");
+            await Rejected(client.GetAsync($"/api/jobs/{id}/files/0"), "Private file");
+            await Rejected(client.PostAsync($"/api/jobs/{id}/receipt", null), "Private receipt");
+        }
+        Check(await Submit(pc, attempt) != id, "Same client ID in a new lesson is independent");
+        Lesson("L01");
+        Check(Bind(pc, await Caps(pc)) == original, "Admin can resume a lesson");
+        var delivery = await pc.GetStringAsync($"/api/jobs/{id}/manifest");
+        Check(!delivery.Contains("station.json") && !delivery.Contains("Студенты"),
+              "Station metadata remains outside delivery");
+        Check((await pc.PostAsync($"/api/jobs/{id}/receipt", null)).IsSuccessStatusCode,
+              "Original station can confirm receipt");
+        File.WriteAllText(file, "{}");
+        Check(!(await Caps(pc)).GetProperty("authorized").GetBoolean() &&
+              (await pc.GetAsync("/api/jobs")).StatusCode == HttpStatusCode.Forbidden,
+              "Invalid live table closes access instead of reverting to domain mode");
+        await api.StopAsync();
+    }
 
     async Task Rejected(Task<HttpResponseMessage> request, string title)
     {

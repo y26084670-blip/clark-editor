@@ -14,20 +14,28 @@ public sealed class CaddyGateway : IJobIdentity
     private readonly string rootSha256;
     private readonly string host;
 
-    public CaddyGateway(JobServerOptions options, IConfiguration config)
+    private readonly WorkstationDirectory? stations;
+    public string AccessMode { get; }
+
+    public CaddyGateway(JobServerOptions options, IConfiguration config, WorkstationDirectory? directory = null)
     {
         this.options = options;
         host = config["AllowedHosts"] ?? "";
         rootSha256 = config["Caddy:ClientRootSha256"] ?? "";
+        AccessMode = config["Caddy:AccessMode"] ?? "domain";
+        if (AccessMode == "workstation")
+            stations = directory ?? new WorkstationDirectory(Path.Combine(AppContext.BaseDirectory, "workstations.json"));
+        else if (AccessMode != "domain" || !Regex.IsMatch(rootSha256, @"\A[0-9A-Fa-f]{64}\z"))
+            throw new InvalidOperationException("Set Caddy access mode and the domain client CA SHA-256 if applicable.");
         string key = config["Caddy:ProxySecret"] ?? "";
         if (!options.Lan || Uri.CheckHostName(host) != UriHostNameType.Dns ||
-            !Regex.IsMatch(key, @"\A[0-9A-Fa-f]{64}\z") || !Regex.IsMatch(rootSha256, @"\A[0-9A-Fa-f]{64}\z"))
-            throw new InvalidOperationException("Set LAN, one DNS host, Caddy proxy secret and client CA SHA-256.");
+            !Regex.IsMatch(key, @"\A[0-9A-Fa-f]{64}\z"))
+            throw new InvalidOperationException("Set LAN, one DNS host and Caddy proxy secret.");
         secret = Encoding.ASCII.GetBytes(key);
     }
 
-    // Only the dedicated HTTPS site may supply the TLS certificate. Caddy replaces
-    // both headers on every request. Never take a name, SID or group from HTTP.
+    // Only the local, authenticated proxy supplies a certificate or the TCP peer.
+    // Caddy overwrites its mode-specific header. Never use X-Forwarded-For for a station.
     public async Task InvokeAsync(HttpContext context, RequestDelegate next)
     {
         var request = context.Request;
@@ -43,11 +51,22 @@ public sealed class CaddyGateway : IJobIdentity
             return;
         }
         request.Scheme = "https";
+        if (stations != null)
+        {
+            var peers = request.Headers["X-Clark-Peer"];
+            request.Headers.Remove("X-Clark-Peer");
+            request.Headers.Remove("X-Clark-Cert");
+            if (peers.Count == 1 && IPAddress.TryParse(peers[0], out var peer) &&
+                await stations.ResolveAsync(peer, context.RequestAborted) is { } station)
+                context.Items[typeof(StationInfo)] = station;
+        }
         await next(context);
     }
 
     public JobOwner? Resolve(HttpContext context)
     {
+        if (stations != null)
+            return context.Items[typeof(StationInfo)] is StationInfo station ? JobOwner.ForStation(station) : null;
         var cert = context.Request.Headers["X-Clark-Cert"];
         if (cert.Count != 1 || cert[0] is not { Length: > 0 and <= 24000 } encoded) return null;
         try

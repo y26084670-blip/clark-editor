@@ -4,9 +4,22 @@ using System.Text.RegularExpressions;
 
 namespace Clark.JobServer;
 
-public sealed record JobOwner(string Id, string GroupCode);
+public sealed record JobOwner(string Id, string GroupCode, StationInfo? Station = null)
+{
+    // A public change detector for stale tabs. Only the server determines the actual owner.
+    public string? Context { get; } = Station == null ? null : Convert.ToHexString(
+        System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Id)));
+
+    public static JobOwner ForStation(StationInfo place)
+    {
+        // IDs cannot contain ":" and never overlap Windows SIDs. DNS, IP and notes may change.
+        string key = $"station:{place.Room}:{place.Name}:{place.Lesson}".ToUpperInvariant();
+        return new(key, "R-" + place.Room.ToUpperInvariant(), place);
+    }
+}
 public interface IJobIdentity
 {
+    string AccessMode => "domain";
     JobOwner? Resolve(HttpContext context);
 }
 

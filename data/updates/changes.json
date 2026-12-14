@@ -95,6 +95,16 @@
   ],
   "entries": [
     {
+      "id": "workstations-20261214",
+      "revision": 1,
+      "release": "editor-5.1.0",
+      "date": "2026-12-14",
+      "category": "interface",
+      "title": "Серверные расчёты в учебном классе",
+      "summary": "Если администратор настроил доступ по рабочему месту, проверьте аудиторию, номер ПК и занятие. Получите результаты до конца занятия через кнопку «Расчёты рабочего места».",
+      "detailsUrl": "user-guide/user.html#server-jobs"
+    },
+    {
       "id": "server-circuit-20261212",
       "revision": 1,
       "release": "server-client-models-20261212",

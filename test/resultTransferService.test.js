@@ -40,10 +40,11 @@ function fixture(t, status = "COMPLETED") {
   const values = [`STATUS = ${status}`, "hello", "world", "1234567890"];
   const files = values.map((value, i) => ({ path: labels[i], size: Buffer.byteLength(value),
     sha256: createHash("sha256").update(value).digest("hex") }));
-  const state = { job, values, files, catalog: disk(), calls: [], badReceipt: false };
+  const state = { job, values, files, catalog: disk(), calls: [], contexts: [], badReceipt: false };
   const original = globalThis.fetch;
   globalThis.fetch = async (path, options) => {
     assert.equal(options.headers.get("X-Clark-Request"), "1");
+    state.contexts.push(options.headers.get("X-Clark-Context"));
     assert.ok(path.startsWith("/api/jobs/" + job.id + "/"));
     const action = path.split("/").at(-1);
     state.calls.push(action);
@@ -64,7 +65,7 @@ function fixture(t, status = "COMPLETED") {
     return response;
   };
   t.after(() => { globalThis.fetch = original; });
-  state.receive = () => receiveServerResult(job, state.catalog);
+  state.receive = options => receiveServerResult(job, state.catalog, options);
   state.copies = () => state.catalog.children.get("Серверные расчёты").children;
   return state;
 }
@@ -76,6 +77,7 @@ for (const status of ["COMPLETED", "FAILED", "TERMINATED"]) {
     const first = await f.receive();
     assert.equal(first.warning, "");
     assert.deepEqual(f.calls, ["manifest", "1", "2", "3", "0", "receipt"]);
+    assert.ok(f.contexts.every(context => context === null));
     assert.equal(first.path.split("/")[1].length, 120);
     const copy = [...f.copies().values()][0];
     const output = copy.children.get("output3XX");
@@ -87,6 +89,42 @@ for (const status of ["COMPLETED", "FAILED", "TERMINATED"]) {
     assert.equal(f.copies().size, 2);
   });
 }
+
+test("manifest, all result files and receipt carry the same lesson context", async t => {
+  const f = fixture(t);
+  const stationContext = "FA".repeat(32);
+  const result = await f.receive({ stationContext });
+  assert.equal(result.warning, "");
+  assert.deepEqual(f.calls, ["manifest", "1", "2", "3", "0", "receipt"]);
+  assert.deepEqual(f.contexts, f.calls.map(() => stationContext));
+});
+
+test("a lesson change during a file transfer prevents further files and the receipt", async t => {
+  const f = fixture(t);
+  const controller = new AbortController();
+  const fetchResult = globalThis.fetch;
+  globalThis.fetch = async (path, options) => {
+    assert.equal(options.signal, controller.signal);
+    const response = await fetchResult(path, options);
+    if (path.endsWith("/files/1")) controller.abort(new Error("Занятие изменилось"));
+    return response;
+  };
+  await assert.rejects(f.receive({ stationContext: "1".repeat(64), signal: controller.signal }), /Занятие изменилось/);
+  assert.deepEqual(f.calls, ["manifest", "1"]);
+  const copy = [...f.copies().values()][0];
+  assert.ok(!copy.children.has("output3XX"));
+});
+
+test("a stale context reported by the server interrupts downloads even at receipt time", async t => {
+  const f = fixture(t);
+  const fetchResult = globalThis.fetch;
+  globalThis.fetch = async (path, options) => path.endsWith("/receipt")
+    ? Response.json({ code: "context_changed", message: "Занятие изменилось" }, { status: 409 })
+    : fetchResult(path, options);
+  await assert.rejects(f.receive({ stationContext: "B".repeat(64) }),
+    { status: 409, contextChanged: true, message: "Занятие изменилось" });
+  assert.deepEqual(f.calls, ["manifest", "1", "2", "3", "0"]);
+});
 
 test("mismatched hash leaves no summary and sends no receipt, retry verifies earlier files", async t => {
   const f = fixture(t);

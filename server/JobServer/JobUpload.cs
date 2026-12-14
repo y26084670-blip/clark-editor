@@ -82,6 +82,8 @@ public static class JobUpload
                 await target.FlushAsync(token);
             }
             JobWorkspace.WriteJson(Path.Combine(root, "upload.json"), info);
+            // Keep the admission-time snapshot private, separate from mutable job state and delivery files.
+            if (owner.Station != null) JobWorkspace.WriteJson(Path.Combine(root, "station.json"), owner.Station);
             JobWorkspace.WriteJson(Path.Combine(root, "job.json"), candidate);
             // Publication in SQLite is the last step. A partial upload can never run.
             if (repo.Enqueue(candidate)) return candidate;

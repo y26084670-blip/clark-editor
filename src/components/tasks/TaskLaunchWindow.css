@@ -5,6 +5,7 @@
 
 .task-launch-window .floating-window-title {
     white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 .task-launch-window .floating-window-actions button {

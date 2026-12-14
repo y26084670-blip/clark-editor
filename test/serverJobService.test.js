@@ -31,6 +31,7 @@ test("only enabled tasks are posted as independent multipart requests in list or
     assert.equal(options.mode, "same-origin");
     assert.equal(options.redirect, "error");
     assert.equal(options.headers.get("X-Clark-Request"), "1");
+    assert.equal(options.headers.has("X-Clark-Context"), false);
     assert.equal(options.headers.has("content-type"), false);
     const manifest = JSON.parse(options.body.get("manifest"));
     const files = options.body.getAll("files");
@@ -77,6 +78,66 @@ test("an edited task starts a new submission after a partial failure", async t =
   await assert.rejects(submitServerJobs([task("changed")]), /0 из 1.*нет места/);
   await submitServerJobs([task("changed", "2")]);
   assert.notEqual(ids[0], ids[1]);
+});
+
+test("a new lesson or domain login never inherits a workstation's partial upload", async t => {
+  const first = "A".repeat(64), next = "B".repeat(64);
+  const requests = [];
+  server(t, async (path, { headers, body }) => {
+    const context = headers.get("X-Clark-Context");
+    if (!body) {
+      assert.equal(path, "/api/jobs?limit=50&offset=50");
+      assert.equal(context, first);
+      return Response.json([]);
+    }
+    const { name, clientId } = JSON.parse(body.get("manifest"));
+    requests.push({ context, name, clientId });
+    if (requests.length === 2) throw new TypeError("разрыв связи");
+    return accepted(requests.length, clientId);
+  });
+  await listServerJobs({ limit: 50, offset: 50, stationContext: first });
+  const entries = [task("Lesson-A"), task("Lesson-B")];
+  await assert.rejects(submitServerJobs(entries, { stationContext: first }), /1 из 2/);
+  assert.match(await submitServerJobs(entries, { stationContext: next }), /Расчёты рабочего места/);
+  assert.match(await submitServerJobs(entries), /Мои серверные расчёты/);
+  await submitServerJobs(entries, { stationContext: first });
+  assert.deepEqual(requests.map(r => r.context), [first, first, next, next, null, null, first]);
+  assert.deepEqual(requests.map(r => r.name), ["Lesson-A", "Lesson-B", "Lesson-A", "Lesson-B", "Lesson-A", "Lesson-B", "Lesson-B"]);
+  assert.equal(new Set(requests.map(r => r.clientId)).size, 6);
+  assert.equal(requests[1].clientId, requests[6].clientId);
+});
+
+test("a capability change interrupts a running submission without sending the next job", async t => {
+  const controller = new AbortController();
+  let count = 0;
+  server(t, async (_path, { signal }) => {
+    assert.equal(signal, controller.signal);
+    count++;
+    controller.abort(new Error("Занятие изменилось"));
+    return accepted("job");
+  });
+  await assert.rejects(submitServerJobs([task("First"), task("Next")], {
+    stationContext: "C".repeat(64), signal: controller.signal,
+  }), /Занятие изменилось/);
+  assert.equal(count, 1);
+});
+
+test("a stale workstation gets no retry prompt, ordinary 409 conflicts keep their reason", async t => {
+  const options = { stationContext: "9".repeat(64) };
+  let conflict = { code: "context_changed", message: "Рабочее место или занятие изменилось." };
+  server(t, async () => Response.json(conflict, { status: 409 }));
+  await assert.rejects(listServerJobs(options), { status: 409, contextChanged: true });
+  await assert.rejects(submitServerJobs([task("Stale")], options), { message: conflict.message, contextChanged: true });
+  conflict = { message: "Задание изменено." };
+  await assert.rejects(listServerJobs(options), { status: 409, contextChanged: false });
+  await assert.rejects(submitServerJobs([task("Conflict")], options), /Задание изменено. Повторите отправку/);
+});
+
+test("a removed workstation immediately loses queue access without a domain login prompt", async t => {
+  const options = { stationContext: "6".repeat(64) };
+  server(t, async () => new Response(null, { status: 401 }));
+  await assert.rejects(listServerJobs(options), { contextChanged: true, message: "Рабочее место не определено." });
+  await assert.rejects(listServerJobs(), { contextChanged: false, message: "Требуется вход в домен Windows." });
 });
 
 test("session retry after a reload reuses the saved ID", async t => {

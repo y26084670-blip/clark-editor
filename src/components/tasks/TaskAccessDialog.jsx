@@ -26,7 +26,15 @@ export function TaskAccessDialog(props) {
   });
   return <dialog ref={dialog} class="task-access-dialog" aria-labelledby="task-access-title"
     onCancel={event => { event.preventDefault(); if (!props.busy) props.onClose(); }}>
-    <h2 id="task-access-title">Доступ к проектам</h2>
+    <h2 id="task-access-title">Доступ к проектам
+      <Show when={props.serverCapabilities?.accessMode === "workstation"}>
+        <span class="task-access-station" role="status">
+          <Show when={props.serverCapabilities.station} fallback="Рабочее место не определено">
+            {station => `Аудитория ${station().room} · Место ${station().name}`}
+          </Show>
+        </span>
+      </Show>
+    </h2>
     <div class="task-access-row">
       <button ref={picker} type="button" onClick={props.onPick} disabled={props.busy || props.picked}>Выбрать диск с проектами</button>
       <p class="task-access-location">Выбрано каталогов: {props.count}</p>

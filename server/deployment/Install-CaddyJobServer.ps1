@@ -2,12 +2,13 @@
 #Requires -RunAsAdministrator
 <#
 .SYNOPSIS
-Создаёт новый сервер CLARK с Caddy в домене Windows.
+Создаёт новый сервер CLARK с Caddy для доверенного класса или домена Windows.
 .DESCRIPTION
 Запускать из распакованного автономного комплекта win-x64 в Windows PowerShell
-5.1 x64. Нужны доверенные выпуски GUI 5.x, Caddy, сертификат узла с цепочкой
-и ключ в PEM, SHA-256 корня пользовательских сертификатов AD CS, установленный
-на том же диске Решатель. Доступ к исходному ключу ограничьте заранее.
+5.1 x64. Нужны выпуски GUI 5.x (Editor от 5.1 для рабочих мест), Caddy, сертификат узла с цепочкой
+и ключ в PEM, установленный на том же диске Решатель. Доступ к ключу ограничьте заранее.
+Для рабочих мест передайте -Workstations с путём к таблице администратора.
+Для домена нужны -Groups и -ClientRootSha256 с отпечатком корня AD CS.
 При наличии CLARK-Server или служб установка отменяется. После сбоя проверьте
 созданные каталоги, службы и права вручную. Очередь установщик не удаляет.
 #>
@@ -18,8 +19,9 @@ param(
     [Parameter(Mandatory)][string] $CaddyExe,
     [Parameter(Mandatory)][string] $TlsCertificate,
     [Parameter(Mandatory)][string] $TlsKey,
-    [Parameter(Mandatory)][ValidatePattern('^[a-fA-F0-9]{64}$')][string] $ClientRootSha256,
-    [Parameter(Mandatory)][hashtable] $Groups,
+    [Parameter(Mandatory, ParameterSetName='Domain')][ValidatePattern('^[a-fA-F0-9]{64}$')][string] $ClientRootSha256,
+    [Parameter(Mandatory, ParameterSetName='Domain')][hashtable] $Groups,
+    [Parameter(Mandatory, ParameterSetName='Workstation')][string] $Workstations,
     [Parameter(Mandatory)][string] $EditorDist,
     [Parameter(Mandatory)][string] $ViewerDist
 )
@@ -30,16 +32,26 @@ if ($PSVersionTable.PSEdition -ne 'Desktop' -or -not [Environment]::Is64BitProce
     throw 'Требуется Windows PowerShell 5.1 x64.'
 }
 
-function Get-PlainPath([string] $Path, [switch] $Directory) {
+$byStation = $PSCmdlet.ParameterSetName -eq 'Workstation'
+$templateName = if ($byStation) { 'Caddyfile.workstation' } else { 'Caddyfile' }
+
+function Get-PlainPath {
+    param([string] $Path, [switch] $Directory)
     $item = Get-Item -LiteralPath $Path -Force
     if ($item.PSProvider.Name -ne 'FileSystem' -or $item.PSIsContainer -ne $Directory.IsPresent -or
-        ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        (!$Directory -and $item.LinkType -eq 'HardLink')) {
         throw "Недопустимый путь или ссылка: $Path"
+    }
+    for ($node = $item; $null -ne $node; $node = [IO.Directory]::GetParent($node.FullName)) {
+        if ($node.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "В пути обнаружена ссылка: $($node.FullName)"
+        }
     }
     return $item.FullName
 }
 
-function Get-GuiFolder([string] $Path, [string] $Component) {
+function Get-GuiFolder {
+    param([string] $Path, [string] $Component)
     $folder = Get-PlainPath $Path -Directory
     $index = Get-PlainPath "$folder\index.html"
     $manifest = Get-PlainPath "$folder\clark-gui.json"
@@ -50,13 +62,18 @@ function Get-GuiFolder([string] $Path, [string] $Component) {
         $gui.base -isnot [string] -or $gui.base -cne "/clark-$Component/") {
         throw "Ожидается сборка $Component 5.x для /clark-$Component/."
     }
-    if ($base.StartsWith($folder.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) -or
-        $TlsKey.StartsWith($folder.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
-        throw 'Храните сервер и закрытый ключ вне публикуемых каталогов.'
+    if ($byStation -and $Component -ceq 'editor' -and $gui.version -cmatch '^5\.0\.') {
+        throw 'Для рабочих мест нужен Editor версии 5.1.0 или новее в линейке 5.x.'
+    }
+    $prefix = $folder.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+    if ($base.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -or
+        $TlsKey.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -or
+        ($byStation -and $Workstations.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase))) {
+        throw 'Храните сервер, закрытый ключ и таблицу рабочих мест вне публикуемых каталогов.'
     }
     if (Get-ChildItem -LiteralPath $folder -Recurse -Force | Where-Object {
         ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-        $_.Name -in @('Caddyfile', 'appsettings.json', 'web.config', '.git') -or
+        $_.Name -in @('Caddyfile', 'Caddyfile.workstation', 'workstations.json', 'appsettings.json', 'web.config', '.git') -or
         $_.Extension -in @('.pem', '.key', '.pfx', '.p12')
     } | Select-Object -First 1) { throw "В $folder обнаружена ссылка или служебный файл." }
     return $folder
@@ -102,12 +119,17 @@ foreach ($endpoint in $listeners) {
 if ([Uri]::CheckHostName($DnsName) -ne [UriHostNameType]::Dns -or $DnsName -notmatch '^[A-Za-z0-9.-]+$') {
     throw 'Укажите DNS-имя узла без протокола и порта.'
 }
-if ($Groups.Count -eq 0) { throw 'Укажите доменные группы для доступа к расчётам.' }
-foreach ($key in $Groups.Keys) {
-    if ($key -cnotmatch '^G[A-Za-z0-9_-]{1,30}$' -or $Groups[$key] -notmatch '^[^\\]+\\[^\\]+$') {
-        throw "Неверное соответствие группы $key. Пример: G1 = SCHOOL\Class1"
+if ($byStation) {
+    $Workstations = Get-PlainPath $Workstations
+    $Groups = @{}
+} else {
+    if ($Groups.Count -eq 0) { throw 'Укажите доменные группы для доступа к расчётам.' }
+    foreach ($key in $Groups.Keys) {
+        if ($key -cnotmatch '^G[A-Za-z0-9_-]{1,30}$' -or $Groups[$key] -notmatch '^[^\\]+\\[^\\]+$') {
+            throw "Неверное соответствие группы $key. Пример: G1 = SCHOOL\Class1"
+        }
+        [void] [Security.Principal.NTAccount]::new($Groups[$key]).Translate([Security.Principal.SecurityIdentifier])
     }
-    [void] [Security.Principal.NTAccount]::new($Groups[$key]).Translate([Security.Principal.SecurityIdentifier])
 }
 
 $CaddyExe = Get-PlainPath $CaddyExe
@@ -124,22 +146,24 @@ try {
     }
 } finally { $cert.Dispose() }
 
-$hash = [Security.Cryptography.SHA256]::Create()
-try {
-    $found = Get-ChildItem Cert:\LocalMachine\Root | Where-Object {
-        [BitConverter]::ToString($hash.ComputeHash($_.RawData)).Replace('-', '') -eq $ClientRootSha256
-    } | Select-Object -First 1
-    if (-not $found) { throw 'Корень AD CS с заданным SHA-256 отсутствует в Cert:\LocalMachine\Root.' }
-} finally { $hash.Dispose() }
+if (!$byStation) {
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try {
+        $found = Get-ChildItem Cert:\LocalMachine\Root | Where-Object {
+            [BitConverter]::ToString($hash.ComputeHash($_.RawData)).Replace('-', '') -eq $ClientRootSha256
+        } | Select-Object -First 1
+        if (-not $found) { throw 'Корень AD CS с заданным SHA-256 отсутствует в Cert:\LocalMachine\Root.' }
+    } finally { $hash.Dispose() }
+}
 
 $EditorDist = Get-GuiFolder $EditorDist 'editor'
 $ViewerDist = Get-GuiFolder $ViewerDist 'viewer'
 foreach ($file in 'JobServer.exe', 'JobServer.dll', 'JobServer.deps.json', 'JobServer.runtimeconfig.json',
                   'coreclr.dll', 'hostfxr.dll', 'hostpolicy.dll', 'e_sqlite3.dll', 'appsettings.json',
-                  'Caddyfile', 'Update-ClarkGui.ps1') {
+                  $templateName, 'Update-ClarkGui.ps1') {
     [void] (Get-PlainPath "$PSScriptRoot\$file")
 }
-$template = [IO.File]::ReadAllText("$PSScriptRoot\Caddyfile")
+$template = [IO.File]::ReadAllText("$PSScriptRoot\$templateName")
 foreach ($placeholder in '__HOST__', '__BASE__', '__SECRET__') {
     if (-not $template.Contains($placeholder)) { throw "В шаблоне Caddyfile отсутствует $placeholder." }
 }
@@ -155,6 +179,16 @@ if (-not $mpi.StartsWith("$solver\", [StringComparison]::OrdinalIgnoreCase) -or 
     throw 'В config\runtime.json укажите комплектный mpiexec и положительное mpiRanks.'
 }
 [void] (Get-PlainPath $mpi)
+
+if ($byStation) {
+    # Фиксируем проверенное содержимое, пока другой процесс не может изменить таблицу.
+    $lock = [IO.File]::Open($Workstations, 'Open', 'Read', 'Read')
+    try {
+        & "$PSScriptRoot\JobServer.exe" --check-workstations $Workstations
+        if ($LASTEXITCODE -ne 0) { throw 'Проверьте таблицу рабочих мест. Установка отменена.' }
+        $tableBytes = [IO.File]::ReadAllBytes($Workstations)
+    } finally { $lock.Dispose() }
+}
 
 # Каталог с первого момента доступен только SYSTEM и администраторам.
 $baseAcl = [Security.AccessControl.DirectorySecurity]::new()
@@ -196,10 +230,14 @@ $settings.JobServer.Groups = $Groups
 $settings | Add-Member -NotePropertyName AllowedHosts -NotePropertyValue $DnsName -Force
 $settings.PSObject.Properties.Remove('Caddy')
 [IO.File]::WriteAllText("$worker\appsettings.json", ($settings | ConvertTo-Json -Depth 8), $utf8)
-$settings | Add-Member -NotePropertyName Caddy -NotePropertyValue @{
-    ProxySecret = $secret
-    ClientRootSha256 = $ClientRootSha256
+$gateway = @{ ProxySecret = $secret }
+if ($byStation) {
+    $gateway.AccessMode = 'workstation'
+    [IO.File]::WriteAllBytes("$web\workstations.json", $tableBytes)
+} else {
+    $gateway.ClientRootSha256 = $ClientRootSha256
 }
+$settings | Add-Member -NotePropertyName Caddy -NotePropertyValue $gateway
 [IO.File]::WriteAllText("$web\appsettings.json", ($settings | ConvertTo-Json -Depth 8), $utf8)
 
 Copy-Item -LiteralPath $CaddyExe -Destination "$caddy\caddy.exe"
@@ -243,3 +281,4 @@ foreach ($name in $services.Keys) {
 Write-Host "Editor: https://$DnsName/clark-editor/"
 Write-Host "Viewer: https://$DnsName/clark-viewer/"
 Write-Host "Очередь и результаты: $jobs"
+if ($byStation) { Write-Host "Действующая таблица рабочих мест: $web\workstations.json" }

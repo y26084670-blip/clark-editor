@@ -1,6 +1,7 @@
 import { For, Show, createEffect, createSignal, createUniqueId, on, onCleanup } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { listServerJobs } from "../../services/serverJobService.js";
+import { serverJobsTitle, stationLabel } from "../../services/serverCapabilities.js";
 import { receiveServerResult } from "../../services/resultTransferService.js";
 import "./ServerJobsWindow.css";
 
@@ -22,11 +23,11 @@ function errorText(error) {
   return error?.message && !(error instanceof TypeError) ? error.message : "Нет связи с сервером. Повторите попытку.";
 }
 
-async function allReady(signal) {
+async function allReady(signal, stationContext) {
   // Новые задания сдвигают страницы. Одно задание принимаем только один раз.
   const ready = new Map();
   for (let offset = 0; ; offset += pageSize) {
-    const page = await listServerJobs({ limit: pageSize, offset, signal });
+    const page = await listServerJobs({ limit: pageSize, offset, signal, stationContext });
     for (const job of page) if (terminal(job) && !job.receivedAt) ready.set(job.id, job);
     if (page.length < pageSize) return [...ready.values()];
   }
@@ -46,6 +47,7 @@ export function ServerJobsWindow(props) {
   const [notice, setNotice] = createSignal("");
   const [warning, setWarning] = createSignal("");
   const [catalogName, setCatalogName] = createSignal("");
+  const station = () => props.context?.station;
   const catalogs = () => props.context?.catalogs ?? [];
   const catalog = () => catalogs().find(item => item.name === catalogName())?.handle;
   const busy = () => receiving() || loading();
@@ -60,7 +62,7 @@ export function ServerJobsWindow(props) {
     if (!background) setLoading(true);
     try {
       // Запасная строка нужна, чтобы не открывать пустую следующую страницу.
-      const page = await listServerJobs({ limit: pageSize + 1, offset: start, signal });
+      const page = await listServerJobs({ limit: pageSize + 1, offset: start, signal, stationContext: station()?.context });
       if (signal.aborted) return;
       if (start !== offset()) table.scrollTop = 0;
       setOffset(start);
@@ -68,7 +70,9 @@ export function ServerJobsWindow(props) {
       setJobs(reconcile(page.slice(0, pageSize)));
       setLoadError("");
     } catch (error) {
-      if (!signal.aborted) setLoadError("Не удалось обновить список. " + errorText(error));
+      if (signal.aborted) return;
+      if (error.contextChanged) props.onClose(errorText(error));
+      else setLoadError("Не удалось обновить список. " + errorText(error));
     } finally {
       if (!signal.aborted) { pageRequest = null; setLoading(false); }
     }
@@ -96,6 +100,9 @@ export function ServerJobsWindow(props) {
       pageRequest = null;
       controller.abort();
       dialog.close();
+      setJobs([]);
+      setResults(reconcile({}));
+      setLoadError(""); setNotice(""); setWarning("");
     });
   }));
 
@@ -105,18 +112,19 @@ export function ServerJobsWindow(props) {
     pageRequest?.abort();
     pageRequest = null;
     const { signal } = controller;
+    const stationContext = station()?.context;
     const refresh = props.context?.refresh;
     setReceiving(true);
     setNotice("Проверка готовых результатов…"); setWarning("");
     let saved = 0, failed = 0, pending = 0;
     try {
-      const tasks = job ? [job] : await allReady(signal);
+      const tasks = job ? [job] : await allReady(signal, stationContext);
       for (const task of tasks) {
         if (signal.aborted) return;
         setNotice(`Получение ${saved + failed + 1} из ${tasks.length} — ${task.name}`);
         setResults(task.id, { progress: true });
         try {
-          const result = await receiveServerResult(task, target);
+          const result = await receiveServerResult(task, target, { stationContext, signal });
           if (signal.aborted) return;
           const path = target.name + "/" + result.path;
           setResults(task.id, { progress: false, path, warning: result.warning, error: "" });
@@ -124,6 +132,7 @@ export function ServerJobsWindow(props) {
           if (result.warning) pending++;
         } catch (error) {
           if (signal.aborted) return;
+          if (error.contextChanged) throw error;
           setResults(task.id, { progress: false, error: errorText(error) });
           failed++;
         }
@@ -139,10 +148,12 @@ export function ServerJobsWindow(props) {
       ].filter(Boolean).join(" "));
       if (saved && refresh) {
         try { await refresh(); }
-        catch { setWarning(value => [value, "Обновите список проектов на диске."].filter(Boolean).join(" ")); }
+        catch { if (!signal.aborted) setWarning(value => [value, "Обновите список проектов на диске."].filter(Boolean).join(" ")); }
       }
     } catch (error) {
-      if (!signal.aborted) { setNotice(""); setWarning(errorText(error)); }
+      if (signal.aborted) return;
+      if (error.contextChanged) props.onClose(errorText(error));
+      else { setNotice(""); setWarning(errorText(error)); }
     } finally {
       if (!signal.aborted) { setReceiving(false); void load(); }
     }
@@ -155,7 +166,8 @@ export function ServerJobsWindow(props) {
   return <dialog ref={dialog} class="server-jobs-window" aria-labelledby={titleId}
     onCancel={event => { event.preventDefault(); close(); }}>
     <header>
-      <h2 id={titleId} ref={heading} tabIndex={-1}>Мои серверные расчёты</h2>
+      <h2 id={titleId} ref={heading} tabIndex={-1}>{serverJobsTitle(station())}</h2>
+      <Show when={station()}>{value => <span class="server-jobs-station">{stationLabel(value())}</span>}</Show>
       <button type="button" disabled={busy()} onClick={() => void load()}>Обновить</button>
     </header>
     <div class="server-jobs-controls">

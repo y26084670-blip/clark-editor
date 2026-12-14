@@ -1,30 +1,38 @@
 import { createTaskPackage, sha256 } from "./taskPackageService.js";
+import { serverJobsTitle } from "./serverCapabilities.js";
 
 const pending = new Map();
 let submitting = false;
 
-export async function serverRequest(path, options = {}) {
+export async function serverRequest(path, { stationContext, ...options } = {}) {
   const target = new URL(path, "https://local.invalid");
   if (target.origin !== "https://local.invalid" || !/^\/api\/jobs(?:\/|$)/u.test(target.pathname)) {
     throw new Error("Неизвестный адрес службы заданий.");
   }
   const headers = new Headers(options.headers);
   headers.set("X-Clark-Request", "1");
+  if (stationContext) headers.set("X-Clark-Context", stationContext);
   const response = await fetch(target.pathname + target.search, {
     ...options, headers, mode: "same-origin", credentials: "same-origin", cache: "no-store", redirect: "error",
   });
   if (!response.ok) {
     const detail = await response.json().catch(() => null);
-    const reason = { 401: "Требуется вход в домен Windows.", 403: "Нет доступа к заданиям сервера.",
+    const reason = { 401: stationContext ? "Рабочее место не определено." : "Требуется вход в домен Windows.",
+      403: "Нет доступа к заданиям сервера.",
       413: "Размер задания превышает ограничение сервера." }[response.status];
-    throw new Error(detail?.message || reason || `Ошибка службы заданий (HTTP ${response.status}).`);
+    const failure = new Error(detail?.message || reason || `Ошибка службы заданий (HTTP ${response.status}).`);
+    failure.status = response.status;
+    // Removing a seat from the classroom mapping also ends the current session.
+    failure.contextChanged = (response.status === 409 && detail?.code === "context_changed")
+      || (Boolean(stationContext) && [401, 403].includes(response.status));
+    throw failure;
   }
   return response;
 }
 
-export async function listServerJobs({ limit = 100, offset = 0, signal } = {}) {
+export async function listServerJobs({ limit = 100, offset = 0, signal, stationContext } = {}) {
   const query = new URLSearchParams({ limit, offset });
-  const response = await serverRequest(`/api/jobs?${query}`, { signal });
+  const response = await serverRequest(`/api/jobs?${query}`, { signal, stationContext });
   const jobs = await response.json();
   if (!Array.isArray(jobs)) throw new Error("Сервер не вернул список заданий.");
   return jobs;
@@ -43,10 +51,14 @@ function pendingRequest(key) {
   return request;
 }
 
-async function sendTask(entry) {
+async function sendTask(entry, stationContext, signal) {
+  signal?.throwIfAborted();
   const { name, files, blobs } = await createTaskPackage(entry);
-  const fingerprint = JSON.stringify([entry.rootHandle.name, entry.taskPath, files]);
-  const key = "clark.pending-upload." + await sha256(new Blob([fingerprint]));
+  // Keep the old retry key for domain installations. A new lesson gets its own client IDs.
+  const fingerprint = [entry.rootHandle.name, entry.taskPath, files];
+  if (stationContext) fingerprint.push(stationContext);
+  const key = "clark.pending-upload." + await sha256(new Blob([JSON.stringify(fingerprint)]));
+  signal?.throwIfAborted();
   const request = pendingRequest(key);
   if (request.confirmed) return key;
   const manifest = JSON.stringify({ clientId: request.clientId, name, files });
@@ -56,8 +68,9 @@ async function sendTask(entry) {
   const body = new FormData();
   body.append("manifest", manifest);
   blobs.forEach((blob, index) => body.append("files", blob, `${index}.bin`));
-  const result = await serverRequest("/api/jobs", { method: "POST", body });
+  const result = await serverRequest("/api/jobs", { method: "POST", body, stationContext, signal });
   const job = await result.json();
+  signal?.throwIfAborted();
   if (!job?.id || !job.status || (job.clientId && job.clientId !== request.clientId)) {
     throw new Error("Сервер не подтвердил приём задания.");
   }
@@ -65,7 +78,7 @@ async function sendTask(entry) {
   return key;
 }
 
-export async function submitServerJobs(entries) {
+export async function submitServerJobs(entries, { stationContext, signal } = {}) {
   if (submitting) throw new Error("Дождитесь завершения предыдущей отправки.");
   const selected = entries.filter(entry => entry.enabled);
   if (!selected.length) throw new Error("Включите хотя бы одно задание.");
@@ -74,8 +87,10 @@ export async function submitServerJobs(entries) {
   try {
     for (const entry of selected) {
       try {
-        confirmed.push(await sendTask(entry));
+        confirmed.push(await sendTask(entry, stationContext, signal));
       } catch (error) {
+        signal?.throwIfAborted();
+        if (error.contextChanged) throw error;
         const path = entry.displayPath ?? entry.taskPath;
         throw new Error(`Сервер подтвердил ${confirmed.length} из ${selected.length}. «${path}» — ${error.message} Повторите отправку списка.`, { cause: error });
       }
@@ -84,7 +99,7 @@ export async function submitServerJobs(entries) {
       pending.delete(key);
       try { globalThis.sessionStorage?.removeItem(key); } catch { /* Storage may be disabled. */ }
     }
-    return `Сервер принял заданий — ${confirmed.length}. Состояние доступно в окне «Мои серверные расчёты».`;
+    return `Сервер принял заданий — ${confirmed.length}. Состояние доступно в окне «${serverJobsTitle(stationContext)}».`;
   } finally {
     submitting = false;
   }

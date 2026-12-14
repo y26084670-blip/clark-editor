@@ -140,7 +140,7 @@ async function chooseCopy(catalog, job, manifest) {
   }
 }
 
-async function downloadFile(copy, state, record, endpoint) {
+async function downloadFile(copy, state, record, endpoint, options) {
   let folder = copy.directory;
   for (const part of record.parts.slice(0, -1)) folder = await folder.getDirectoryHandle(part, { create: true });
   const name = record.parts.at(-1);
@@ -161,12 +161,13 @@ async function downloadFile(copy, state, record, endpoint) {
   await writeMarker(copy.marker, { ...state, pending: { path: record.path, stamp: before.lastModified } });
   const writer = await handle.createWritable({ mode: "exclusive" });
   try {
-    const response = await serverRequest(endpoint + "/files/" + record.index);
+    const response = await serverRequest(endpoint + "/files/" + record.index, options);
     if (!await verifyStream(response.body, record, writer)) {
       throw new Error(`Не совпадает размер или контрольная сумма «${record.path}».`);
     }
     const current = await handle.getFile();
     if (current.size || current.lastModified !== before.lastModified) throw new Error("Файл назначения изменён.");
+    options.signal?.throwIfAborted();
     await writer.close();
   } catch (error) {
     await writer.abort().catch(() => {});
@@ -174,25 +175,28 @@ async function downloadFile(copy, state, record, endpoint) {
   }
 }
 
-async function receive(job, catalog) {
+async function receive(job, catalog, options) {
   const endpoint = "/api/jobs/" + job.id;
-  const response = await serverRequest(endpoint + "/manifest");
+  const response = await serverRequest(endpoint + "/manifest", options);
   const manifest = validateManifest(job, await response.json());
+  options.signal?.throwIfAborted();
   const copy = await chooseCopy(catalog, job, manifest);
   const state = { id: job.id, fingerprint: manifest.fingerprint, phase: "receiving" };
   for (const record of manifest.ordered) {
-    if (!copy.verified.has(record.path)) await downloadFile(copy, state, record, endpoint);
+    options.signal?.throwIfAborted();
+    if (!copy.verified.has(record.path)) await downloadFile(copy, state, record, endpoint, options);
   }
   await writeMarker(copy.marker, { ...state, phase: "stored" });
   try {
-    await serverRequest(endpoint + "/receipt", { method: "POST" });
-  } catch {
+    await serverRequest(endpoint + "/receipt", { method: "POST", ...options });
+  } catch (error) {
+    if (error.contextChanged) throw error;
     return { path: copy.path, warning: "Файлы сохранены. Сервер не подтвердил получение. Повторите получение для отправки подтверждения." };
   }
   return { path: copy.path, warning: "" };
 }
 
-export async function receiveServerResult(job, catalogHandle) {
+export async function receiveServerResult(job, catalogHandle, { stationContext, signal } = {}) {
   if (!/^[0-9a-f]{32}$/u.test(job?.id) || !TERMINAL.includes(job.status)) {
     throw new Error("Результат расчёта ещё не доступен.");
   }
@@ -203,10 +207,11 @@ export async function receiveServerResult(job, catalogHandle) {
         await catalogHandle.requestPermission?.(permission) !== "granted") {
       throw new Error("Разрешите запись в выбранный каталог и повторите получение.");
     }
-    const run = () => receive(job, catalogHandle);
+    const run = () => receive(job, catalogHandle, { stationContext, signal });
     const locks = globalThis.navigator?.locks;
     return await (locks ? locks.request("clark.receive/" + job.id, run) : run());
   } catch (error) {
+    if (error.contextChanged) throw error;
     if (["NotAllowedError", "SecurityError", "NoModificationAllowedError"].includes(error.name)) {
       throw new Error("Нет доступа к каталогу или файл занят. Проверьте права на запись.", { cause: error });
     }

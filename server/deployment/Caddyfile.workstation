@@ -1,0 +1,28 @@
+{
+	admin off
+	persist_config off
+	auto_https disable_redirects
+}
+
+https://__HOST__ {
+	# The trusted classroom connects directly. A client certificate is not requested.
+	tls "__BASE__/caddy/server.pem" "__BASE__/caddy/server.key"
+
+	header X-Content-Type-Options nosniff
+	@api path /api /api/*
+	handle @api {
+		reverse_proxy 127.0.0.1:5180 {
+			header_up X-Clark-Proxy "__SECRET__"
+			header_up -X-Clark-Cert
+			header_up X-Clark-Peer {http.request.remote.host}
+		}
+	}
+
+	handle {
+		root * "__BASE__/www"
+		redir / /clark-editor/ 302
+		encode zstd gzip
+		header Cache-Control "no-cache"
+		file_server
+	}
+}

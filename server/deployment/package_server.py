@@ -19,7 +19,8 @@ CADDY_URL = (f"https://github.com/caddyserver/caddy/releases/download/v{CADDY}/"
 REQUIRED = {
     "JobServer.exe", "JobServer.dll", "JobServer.deps.json", "JobServer.runtimeconfig.json",
     "e_sqlite3.dll", "coreclr.dll", "hostfxr.dll", "hostpolicy.dll", "appsettings.json",
-    "Caddyfile", "Install-CaddyJobServer.ps1", "Update-ClarkGui.ps1",
+    "Caddyfile", "Caddyfile.workstation", "workstations.example.json",
+    "Install-CaddyJobServer.ps1", "Update-ClarkGui.ps1",
 }
 ARCHIVE = "CLARK-Server.zip"
 OWNER = "y26084670-blip"
@@ -67,12 +68,12 @@ def fetch_inputs(dest, editor_version):
     for product in ("editor", "viewer"):
         manifest = dest / f"{product}.json"
         url = f"https://{OWNER}.github.io/clark-{product}/clark-release.json"
-        for attempt in range(13):
+        for attempt in range(29):
             download(f"{url}?bundle={time.time_ns()}", manifest, 16384)
             info = read_release(product, manifest)
             if product != "editor" or info["version"] == editor_version:
                 break
-            if attempt == 12:
+            if attempt == 28:
                 raise ValueError(f"Editor {editor_version} not published on Pages yet")
             time.sleep(15)
         name = info["file"]
@@ -135,7 +136,8 @@ def add_job_server(out, published):
     expected = json.loads((SERVER / "JobServer/appsettings.json").read_bytes())
     require(settings == expected and not settings["JobServer"]["Groups"] and "Caddy" not in settings,
             "Not a clean publish")
-    for name in ("Install-CaddyJobServer.ps1", "Update-ClarkGui.ps1", "Caddyfile"):
+    for name in ("Install-CaddyJobServer.ps1", "Update-ClarkGui.ps1", "Caddyfile",
+                 "Caddyfile.workstation", "workstations.example.json"):
         # Git checkouts on the build and packaging hosts may use different line endings.
         require((published / name).read_text(encoding="utf-8-sig")
                 == (SERVER / "deployment" / name).read_text(encoding="utf-8-sig"),
@@ -158,12 +160,13 @@ def add_job_server(out, published):
 
 def add_instructions(out, commit):
     out.write(SERVER / "deployment/Install-ClarkServer.ps1", "Install-ClarkServer.ps1")
+    out.write(SERVER / "deployment/workstations.example.json", "workstations.example.json")
     guide = (SERVER / "README.md").read_text(encoding="utf-8")
     quick = ("CLARK Server для Windows x64. Первая установка\n\n"
              "Шаг 1 завершён после проверки SHA-256 и распаковки архива. "
              "Далее выполните шаги 2–4.\n"
              "Подробности, настройка сертификатов и обновление GUI описаны в README.md.\n"
-             "Замените диск, имя узла и группу в примерах своими значениями.\n\n")
+             "Укажите свой диск, имя узла и рабочие места. Пример таблицы — workstations.example.json.\n\n")
     quick += guide[guide.index('<a id="prepare">'):guide.index('<a id="github-build">')]
     quick = re.sub(r'<a id="[^"]+"></a>\n|^```\w*\n', '', quick, flags=re.M)
     quick = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", quick).replace("`", "").replace("**", "")
@@ -205,7 +208,7 @@ def package(published, inputs, output, tag, commit, editor_version):
              f"Editor {meta['editor']['version']} · Viewer {meta['viewer']['version']}\n\n"
              f"Скачайте **{ARCHIVE}** и файл SHA-256. Распакуйте в короткий путь "
              "`D:\\Install\\Server` и откройте `START.txt`. "
-             "Для первой установки нужны домен Windows, сертификаты и отдельно установленный Решатель. "
+             "Для класса подготовьте таблицу рабочих мест, сертификат HTTPS и отдельно установленный Решатель. "
              "Для установки из комплекта не требуется загрузка из интернета.\n\n"
              f"[Инструкция](https://github.com/{OWNER}/clark-editor/blob/{commit}/server/README.md)"
              f"\n\nSHA-256 `{digest}`\n")

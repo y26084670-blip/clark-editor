@@ -27,8 +27,18 @@ public static class JobApi
                   !string.Equals(origin, "https://" + request.Host.Value, StringComparison.OrdinalIgnoreCase))))
                 return Error(403, "Запрос отклонён.");
             var owner = options.Lan ? identity.Resolve(http) : null;
-            if (owner == null && !request.Path.Equals("/api/capabilities"))
-                return Error(403, "Доступ к очереди не разрешён.");
+            if (!request.Path.Equals("/api/capabilities"))
+            {
+                if (owner == null) return Error(403, "Доступ к очереди не разрешён.");
+                // A stale tab must not send a new job or fetch files on behalf of the next class.
+                var hasContext = request.Headers.TryGetValue("X-Clark-Context", out var supplied);
+                if (owner.Context == null ? hasContext : supplied.Count != 1 || supplied[0] != owner.Context)
+                    return Results.Json(new
+                    {
+                        code = "context_changed",
+                        message = "Рабочее место или занятие изменилось. Обновите список заданий."
+                    }, statusCode: 409);
+            }
             http.Items[typeof(JobOwner)] = owner;
             try { return await next(context); }
             catch (Exception ex) when (ex is InvalidDataException or JsonException or BadHttpRequestException)
@@ -55,9 +65,13 @@ public static class JobApi
         {
             var state = solver.Read();
             bool online = options.Lan && repo.IsWorkerOnline();
-            bool authorized = http.Items[typeof(JobOwner)] != null;
+            var owner = http.Items[typeof(JobOwner)] as JobOwner;
+            bool authorized = owner != null;
             return Results.Json(new
             {
+                accessMode = identity.AccessMode,
+                station = owner?.Station is { } place
+                    ? new { place.Room, place.Name, place.Lesson, context = owner.Context } : null,
                 deployment = options.Deployment, solverInstalled = state.Installed, solverVersion = state.Version,
                 solverAvailable = state.Available, queueAvailable = online, serverCalculationEnabled = options.AcceptJobs,
                 authorized, canSubmit = authorized && options.AcceptJobs && state.Available && online,

@@ -13,6 +13,22 @@ async function readJson(path, request) {
 const offline = Object.freeze({ deployment: "lan", apiAvailable: false, solverInstalled: null, solverAvailable: false,
   queueAvailable: false, authorized: false, canSubmit: false, readyCount: 0 });
 
+function readStation(value) {
+  const code = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/u;
+  if (!value || ![value.room, value.name, value.lesson].every(part => typeof part === "string" && code.test(part))
+    || typeof value.context !== "string" || !/^[0-9A-F]{64}$/u.test(value.context)) return null;
+  const { room, name, lesson, context } = value;
+  return { room, name, lesson, context };
+}
+
+export function stationLabel(station) {
+  return `${station.room} · ${station.name} · Занятие ${station.lesson}`;
+}
+
+export function serverJobsTitle(workstation) {
+  return workstation ? "Расчёты рабочего места" : "Мои серверные расчёты";
+}
+
 export async function readDeployment(request = fetch, base = import.meta.env?.BASE_URL ?? "/") {
   try {
     const profile = await readJson(base + "clark-deployment.json", request);
@@ -25,10 +41,15 @@ export async function readServerCapabilities(deployment, request = fetch) {
   try {
     const reply = await readJson("/api/capabilities", request);
     if (reply?.deployment !== "lan" || ![true, false, null].includes(reply.solverInstalled)) return offline;
-    const authorized = reply.authorized === true;
+    // Older servers only support domain accounts. Unknown modes cannot grant queue access.
+    const accessMode = reply.accessMode === undefined ? "domain" : reply.accessMode;
+    const station = accessMode === "workstation" && reply.authorized === true ? readStation(reply.station) : null;
+    const authorized = accessMode === "domain" ? reply.authorized === true : station !== null;
     return {
       ...offline,
       apiAvailable: true,
+      accessMode,
+      station,
       solverInstalled: reply.solverInstalled,
       solverVersion: typeof reply.solverVersion === "string" ? reply.solverVersion : null,
       solverAvailable: reply.solverAvailable === true,

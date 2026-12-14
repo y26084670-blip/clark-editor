@@ -47,6 +47,7 @@ import {
 import { TaskAccessDialog } from "../components/tasks/TaskAccessDialog.jsx";
 import { pickProjectDisk, prepareCatalogBinding, readCatalogBindingResult } from "../services/taskAccessService.js";
 import { inspectLocalSolver, canOpenTaskList, canSubmitToServer } from "../services/solverAvailability.js";
+import { serverJobsTitle } from "../services/serverCapabilities.js";
 import { saveProjectDisk, saveTaskQueueCatalog } from "../services/projectDiskAccessService.js";
 
 import { installTaskPanelResize } from "../services/taskPanelResize.js";
@@ -64,6 +65,7 @@ export function Tasks(props) {
   const [localSolver, setLocalSolver] = createSignal(null);
   const localReady = () => localSolver()?.state === "ready";
   const server = () => typeof props.onServerSubmit === "function" ? props.serverCapabilities : null;
+  const workstation = () => props.serverCapabilities?.accessMode === "workstation";
   let diskProbeRevision = 0;
   function selectProjectDisk(disk, installation = null) {
     const revision = ++diskProbeRevision;
@@ -112,6 +114,7 @@ export function Tasks(props) {
   const [taskResultsText, setTaskResultsText] = createSignal("");
   const [demoLoading, setDemoLoading] = createSignal(false);
   const [taskLaunchOpen, setTaskLaunchOpen] = createSignal(false);
+  const [launchStation, setLaunchStation] = createSignal();
   const [taskLaunchRoot, setTaskLaunchRoot] = createSignal(null);
   const [taskLaunchBinding, setTaskLaunchBinding] = createSignal(null);
   const [taskLaunchRect, setTaskLaunchRect] = createSignal(null);
@@ -509,6 +512,7 @@ export function Tasks(props) {
       setTaskLaunchRoot(rootHandle());
       setTaskLaunchBinding(workspaceBinding());
     }
+    setLaunchStation(server()?.station?.context);
     setTaskLaunchRect(taskQueueWindowRect(taskPanels));
     setTaskLaunchOpen(true);
     // При доступной очереди настройки ПК запрашиваются только при выборе локального режима.
@@ -1180,13 +1184,15 @@ export function Tasks(props) {
           <Show when={props.serverCapabilities?.deployment === "lan" && props.onOpenServerJobs}>
             <button type="button" class="task-server-jobs-button" style={{ "grid-column": "1 / -1" }}
               disabled={navigationBlocked() || !props.serverCapabilities.authorized}
-              title={props.serverCapabilities.authorized ? undefined : props.serverCapabilities.apiAvailable
-                ? "Нет доступа к заданиям. Проверьте права доменной учётной записи у администратора."
-                : "Служба серверных расчётов недоступна."}
+              title={props.serverCapabilities.authorized ? undefined : !props.serverCapabilities.apiAvailable
+                ? "Служба серверных расчётов недоступна."
+                : workstation() ? "Рабочее место не определено. Обратитесь к администратору."
+                : "Нет доступа к заданиям. Проверьте права доменной учётной записи у администратора."}
               onClick={() => props.onOpenServerJobs({
+                station: props.serverCapabilities.station, reportError: showTaskError,
                 diskHandle: diskHandle(), rootHandle: rootHandle(), catalogs: catalogs(),
                 refresh: () => refreshDirectoryLists(true),
-              })}>Мои серверные расчёты<Show when={props.serverCapabilities?.readyCount > 0}>
+              })}>{serverJobsTitle(workstation())}<Show when={props.serverCapabilities?.readyCount > 0}>
                 <span role="status"> · Готово к получению — {props.serverCapabilities.readyCount}</span>
               </Show></button>
           </Show>
@@ -1234,6 +1240,7 @@ export function Tasks(props) {
         onNavigate={navigateQueuedTask}
         onQueueChange={root => saveTaskQueueCatalog(diskHandle(), root.name)}
         localSolver={localSolver()} serverCapabilities={server()}
+        launchStation={launchStation()}
         onServerSubmit={props.onServerSubmit} onLocalSettings={requestLocalSettings}
         binding={taskLaunchBinding()}
         settingsRequest={settingsRequest()}

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readDeployment, readServerCapabilities } from "../src/services/serverCapabilities.js";
+import { readDeployment, readServerCapabilities, serverJobsTitle, stationLabel } from "../src/services/serverCapabilities.js";
 import { canOpenTaskList, canSubmitToServer } from "../src/services/solverAvailability.js";
 
 test("Internet builds cannot enable remote jobs even with the solver installed", async () => {
@@ -31,8 +31,42 @@ test("LAN permission, availability and existing results are independent", async 
     queueAvailable: true, serverCalculationEnabled: true, authorized: true, canSubmit: true, readyCount: 3 };
   for (const key of ["solverInstalled","solverAvailable","queueAvailable","serverCalculationEnabled","authorized","canSubmit",null]) {
     const response = await readServerCapabilities("lan", async () => Response.json(key ? { ...full, [key]: false } : full));
+    assert.equal(response.accessMode, "domain");
+    assert.equal(response.station, null);
     assert.equal(canSubmitToServer(response), key === null);
     assert.equal(response.readyCount, key === "authorized" ? 0 : 3);
+  }
+});
+
+test("workstation access requires a confirmed seat and lesson, while local launch stays independent", async () => {
+  const station = { room: "A101", name: "PC-01", lesson: "L_01", context: "AB".repeat(32) };
+  const read = overrides => readServerCapabilities("lan", async () => Response.json({
+    deployment: "lan", solverInstalled: true, solverAvailable: true, serverCalculationEnabled: true,
+    queueAvailable: true, authorized: true, accessMode: "workstation", station, canSubmit: true, readyCount: 2,
+    ...overrides,
+  }));
+  const confirmed = await read();
+  assert.equal(confirmed.accessMode, "workstation");
+  assert.deepEqual(confirmed.station, station);
+  assert.equal(confirmed.readyCount, 2);
+  assert.equal(canSubmitToServer(confirmed), true);
+  assert.equal(stationLabel(confirmed.station), "A101 · PC-01 · Занятие L_01");
+  assert.equal(serverJobsTitle(true), "Расчёты рабочего места");
+  const domain = await read({ accessMode: "domain" });
+  assert.equal(domain.station, null);
+  assert.equal(canSubmitToServer(domain), true);
+  assert.equal(serverJobsTitle(false), "Мои серверные расчёты");
+  for (const overrides of [
+    { authorized: false }, { accessMode: "unknown" }, { station: null }, { station: { ...station, context: "short" } },
+    { station: { ...station, name: "PC/01" } }, { station: { ...station, lesson: "" } },
+    { station: { ...station, room: "a".repeat(33) } },
+  ]) {
+    const denied = await read(overrides);
+    assert.equal(denied.station, null);
+    assert.equal(denied.authorized, false);
+    assert.equal(denied.readyCount, 0);
+    assert.equal(canSubmitToServer(denied), false);
+    assert.equal(canOpenTaskList({ state: "ready" }, denied), true);
   }
 });
 

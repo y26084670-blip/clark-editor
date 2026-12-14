@@ -2,6 +2,24 @@ using Clark.JobServer;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Server.IIS;
 
+// Read-only preflight for the installer and for the administrator before replacing a live table.
+if (args.FirstOrDefault() == "--check-workstations")
+{
+    try
+    {
+        if (args.Length != 2) throw new InvalidDataException("Укажите один файл таблицы рабочих мест.");
+        WorkstationDirectory.ValidateFile(args[1]);
+        Console.WriteLine("Структура таблицы рабочих мест проверена. Адреса DNS проверяются при работе API.");
+    }
+    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+        or System.Text.Json.JsonException or ArgumentException or NotSupportedException)
+    {
+        Console.Error.WriteLine($"Ошибка таблицы рабочих мест: {ex.Message}");
+        Environment.ExitCode = 2;
+    }
+    return;
+}
+
 bool worker = args.Contains("--worker", StringComparer.Ordinal);
 bool caddy = args.Contains("--caddy", StringComparer.Ordinal);
 if (caddy && worker) throw new InvalidOperationException("Run the API and worker in separate processes.");
