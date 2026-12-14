@@ -1,6 +1,6 @@
 # Карта файлов и компонентов web-gui
 
-Обновлено: 2026-12-14 11:58 UTC+3.
+Обновлено: 2026-12-14 13:03 UTC+3.
 
 ## Интерактивная сцена «Лошадь», 4.90.0
 
@@ -120,7 +120,7 @@
 | `deploy/caddy/` | Отдельная статическая публикация Editor через Caddy без очереди. |
 | `test/` | Node.js-тесты функций и контрактные проверки исходного текста. |
 | `server/` | [Служба очереди, тесты и установка](#files-job-server). |
-| `.github/workflows/` | Сборка GUI, публикация GitHub Pages и отдельная сборка JobServer. |
+| `.github/workflows/` | Сборка GUI, публикация GitHub Pages и отдельный [выпуск CLARK Server](AI_BUILD_AND_RUNTIME.md#build-server-bundle). |
 | `docs/` | Человеческие точки входа и канонические AI-документы. |
 
 <a id="files-job-server"></a>
@@ -142,13 +142,17 @@
 
 | Развёртывание | Файлы в [server/deployment/](../server/deployment/) |
 |---|---|
+| Упаковка CLARK Server для GitHub Releases, проверка Caddy и пакетов GUI | [`package_server.py`](../server/deployment/package_server.py) |
+| Первая установка из корня распакованного комплекта | [`Install-ClarkServer.ps1`](../server/deployment/Install-ClarkServer.ps1) |
 | Сайт Caddy, служба API и обработчик очереди | `Install-CaddyJobServer.ps1`, `Caddyfile` |
 | Проверка и отдельное обновление GUI для Caddy | `Update-ClarkGui.ps1` |
 | Установка варианта IIS | `Install-JobServer.ps1` |
 
 [Интеграционный тест](../server/JobServer.Tests/Program.cs),
 [проверки сертификатов](../server/JobServer.Tests/DomainCertificateTests.cs),
-[обновления GUI](../server/JobServer.Tests/Test-GuiUpdate.ps1) и
+[обновления GUI](../server/JobServer.Tests/Test-GuiUpdate.ps1),
+[упаковки](../server/JobServer.Tests/test_server_package.py),
+[установщика комплекта](../server/JobServer.Tests/Test-ServerInstaller.ps1) и
 [процесс CI](../.github/workflows/job-server.yml) описаны в [методике приёмки](AI_VERIFICATION.md#verification-job-server).
 
 ## 3. Модель данных и сериализация

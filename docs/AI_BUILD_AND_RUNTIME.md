@@ -1,6 +1,6 @@
 # Сборка и выполнение E3D Editor
 
-Обновлено: 2026-12-14 12:02 UTC+3.
+Обновлено: 2026-12-14 13:03 UTC+3.
 
 ## Общий модуль записи действий
 
@@ -167,11 +167,38 @@ scripts/release-lan.cmd
 и доступа к NuGet. Проект подключает файлы из соседнего каталога `deployment/`
 и кладёт их рядом с `JobServer.exe`. Переносите весь результат `dotnet publish`.
 
-[Сценарий GitHub Actions](../.github/workflows/job-server.yml) проверяет
-[очередь и обновление GUI](AI_VERIFICATION.md#verification-job-server) в Linux
-и Windows. После изменений сервера в `main` или ручного запуска для `main`
-он публикует артефакт `CLARK-JobServer`. Сервер, Caddy, GUI и Решатель
-устанавливаются из отдельных комплектов. В сборку Pages сервер не входит.
+<a id="build-server-bundle"></a>
+## Выпуск комплекта CLARK Server
+
+[Установка из архива](../server/README.md#download-server) ·
+[Запуск на GitHub](../server/README.md#github-build) ·
+[Проверки](AI_VERIFICATION.md#verification-server-bundle)
+
+[CLARK job server](../.github/workflows/job-server.yml) выпускает комплект
+при изменении `server/**` или самого workflow в `main`, а также по
+`workflow_dispatch` для `main`. Проверки pull request ничего не публикуют.
+Выпуск состоит из трёх этапов.
+
+1. В Linux и Windows проверяются [очередь и обновление GUI](AI_VERIFICATION.md#verification-job-server).
+   Windows формирует автономную сборку службы. Артефакт Actions `CLARK-JobServer`
+   с этой сборкой можно скачать отдельно в течение срока хранения.
+2. После успешных проверок на обеих ОС задание Ubuntu объединяет артефакт с Caddy
+   и выпущенными GUI. [Сценарий упаковки](../server/deployment/package_server.py)
+   использует Python 3.11+. Версия Editor берётся из [package.json](../package.json)
+   выбранного коммита, версия Viewer — из [манифеста Pages](https://y26084670-blip.github.io/clark-viewer/clark-release.json).
+   Для каждого GUI проверяются размер и SHA-256 по манифесту, пути и версия.
+   Для Caddy 2.11.9 Windows amd64 контрольная сумма SHA-256 закреплена в сценарии.
+   При смене Caddy обновляйте одновременно версию и проверенную сумму.
+3. Последний шаг публикует в [GitHub Releases](https://github.com/y26084670-blip/clark-editor/releases?q=CLARK+Server)
+   `CLARK-Server.zip` и `CLARK-Server.zip.sha256`. Тег `server-<run_number>-<run_attempt>`
+   идентифицирует комплект. Флаг `--latest=false` сохраняет статус последнего выпуска GUI.
+   Версии компонентов указаны в `server-bundle.json`.
+
+Публикация GUI сама по себе не создаёт новый серверный комплект. Для выпуска
+с обновлёнными интерфейсами дождитесь выхода обоих GUI в Releases и обновления
+их манифестов. Затем вручную запустите `CLARK job server` для `main`.
+Выпуск комплекта не меняет теги `gui-v*`, установленное ПО и очередь.
+Решатель, сертификаты и конфигурацию домена предоставляет администратор.
 
 <a id="lan-jobs-build"></a>
 ## Профиль публикации и серверные расчёты
@@ -192,7 +219,12 @@ scripts/release-lan.cmd
 `internet`. Внутри ZIP нет ни самого архива, ни `clark-release.json`.
 Журнал `updates.json` для панели «Что нового» здесь не используется.
 
-Загрузите `CLARK-Editor.zip` и `CLARK-Viewer.zip` из GitHub Releases
+При [установке комплекта](../server/README.md#install-caddy) сценарий
+[`Install-ClarkServer.ps1`](../server/deployment/Install-ClarkServer.ps1)
+из корня архива определяет пути к Caddy и обоим GUI и вызывает установщик службы.
+
+При [раздельной установке](../server/README.md#build-job-server) загрузите
+`CLARK-Editor.zip` и `CLARK-Viewer.zip` из GitHub Releases
 [Editor](https://github.com/y26084670-blip/clark-editor/releases) и
 [Viewer](https://github.com/y26084670-blip/clark-viewer/releases). Выбирайте тег
 `gui-v<версия>` из поля `version` соответствующего приложения. Проверьте размер и SHA-256 по соответствующим `clark-release.json`
@@ -354,7 +386,7 @@ GitHub собирает только отправленное содержимо
 Сборка не меняет номер автоматически. При повторной публикации документации
 Pages получает свежую справку, а архив GUI в Releases и его SHA-256 сохраняются.
 Обновление на сервере класса по номеру версии получит такую правку справки
-со следующим выпуском GUI. [Поставка JobServer](#build-job-server) собирается отдельно.
+со следующим выпуском GUI. [Комплект CLARK Server](#build-server-bundle) выпускается отдельно.
 
 ### 3. Локальная контрольная сборка
 

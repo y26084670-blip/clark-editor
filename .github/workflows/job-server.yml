@@ -28,6 +28,9 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - name: Test server packaging with offline fixtures
+        if: runner.os == 'Linux'
+        run: python3 server/JobServer.Tests/test_server_package.py
       - name: Test HTTP API, queue, recovery and delivery
         run: dotnet run --project server/JobServer.Tests --configuration Release
       - name: Check GUI upgrades and rollback using local fixtures
@@ -38,6 +41,7 @@ jobs:
         shell: powershell
         run: |
           ./server/JobServer.Tests/Test-GuiUpdate.ps1
+          ./server/JobServer.Tests/Test-ServerInstaller.ps1
           Get-ChildItem server/deployment/*.ps1 | ForEach-Object {
             $errors = $null
             [void] [System.Management.Automation.Language.Parser]::ParseFile(
@@ -51,6 +55,16 @@ jobs:
             if (!(Test-Path -LiteralPath "$env:RUNNER_TEMP\published\$file")) { throw "Missing $file" }
           }
 
+          # Preserve redistribution notices for the two runtime packs in the publish output.
+          $runtime = Get-Content "$env:RUNNER_TEMP\published\JobServer.runtimeconfig.json" -Raw | ConvertFrom-Json
+          $cache = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { "$env:USERPROFILE\.nuget\packages" }
+          foreach ($fw in $runtime.runtimeOptions.includedFrameworks) {
+            $id = $fw.name.ToLowerInvariant()
+            $src = Join-Path $cache "$id.runtime.win-x64\$($fw.version)"
+            $dst = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\published\Notices\$id" -Force
+            Copy-Item "$src\LICENSE.txt","$src\THIRD-PARTY-NOTICES.txt" -Destination $dst.FullName
+          }
+
       - name: Package autonomous JobServer for the administrator
         if: runner.os == 'Windows' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
@@ -58,3 +72,40 @@ jobs:
           name: CLARK-JobServer
           path: ${{ runner.temp }}/published/
           if-no-files-found: error
+
+  release:
+    name: Build and publish CLARK Server
+    needs: integration
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      TAG: server-${{ github.run_number }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: server
+      - uses: actions/download-artifact@v4
+        with:
+          name: CLARK-JobServer
+          path: ${{ runner.temp }}/published
+      - name: Assemble verified standalone Windows distribution
+        run: |
+          python3 server/deployment/package_server.py \
+            --published "$RUNNER_TEMP/published" --output "$RUNNER_TEMP/release" \
+            --tag "$TAG" --commit "$GITHUB_SHA"
+      - name: Publish archive and checksum without changing the latest GUI release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/release"
+          sha256sum --check CLARK-Server.zip.sha256
+          gh release create "$TAG" CLARK-Server.zip CLARK-Server.zip.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+            --title "CLARK Server · Windows x64 · $TAG" --notes-file notes.md
+          echo "[CLARK Server · $TAG]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG)" >> "$GITHUB_STEP_SUMMARY"
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"

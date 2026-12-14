@@ -1,0 +1,124 @@
+"""Offline checks for the Windows server distribution. No network or domain required."""
+import contextlib
+import io
+import json
+from pathlib import Path
+import shutil
+import stat
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+from zipfile import ZipFile, ZipInfo
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "deployment"))
+import package_server as bundle
+
+
+class ServerPackage(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.job = self.root / "published"
+        self.job.mkdir()
+        self.out = self.root / "out"
+        for name in bundle.REQUIRED:
+            (self.job / name).write_bytes(b"fixture")
+        for name in ("Caddyfile", "Install-CaddyJobServer.ps1", "Update-ClarkGui.ps1"):
+            shutil.copyfile(bundle.SERVER / "deployment" / name, self.job / name)
+        shutil.copyfile(bundle.SERVER / "JobServer/appsettings.json", self.job / "appsettings.json")
+        (self.job / "JobServer.deps.json").write_text('{"libraries":{"JobServer/1.0.0":{}}}')
+        with ZipFile(self.root / "caddy.zip", "w") as z:
+            z.writestr("caddy.exe", "fixture")
+            z.writestr("LICENSE", "notice")
+        digest = patch.object(bundle, "CADDY_SHA256", bundle.sha256(self.root / "caddy.zip"))
+        digest.start()
+        self.addCleanup(digest.stop)
+        self.gui("editor")
+        self.gui("viewer")
+
+    def gui(self, product, *, extra=(), profile="internet", installed="5.0.0", **changes):
+        name = f"CLARK-{product.capitalize()}.zip"
+        info = dict(component=product, version="5.0.0", base=f"/clark-{product}/")
+        zip_path = self.root / name
+        with ZipFile(zip_path, "w") as z:
+            z.writestr("index.html", "GUI")
+            z.writestr("clark-gui.json", json.dumps(dict(info, version=installed)))
+            z.writestr("примеры/Пример 1/general.txt", "данные")
+            if product == "editor":
+                z.writestr("clark-deployment.json", json.dumps(dict(deployment=profile)))
+            for path in extra:
+                z.writestr(path, b"x")
+        info.update(file=name, sha256=bundle.sha256(zip_path), bytes=zip_path.stat().st_size)
+        info.update(changes)
+        (self.root / f"{product}.json").write_text(json.dumps(info))
+
+    def build(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            bundle.package(self.job, self.root, self.out, "server-2-1", "a" * 40, "5.0.0")
+
+    def rejected(self):
+        with self.assertRaises((ValueError, KeyError, FileNotFoundError)):
+            self.build()
+        self.assertFalse((self.out / bundle.ARCHIVE).exists())
+
+    def test_ready_to_extract(self):
+        self.build()
+        archive = self.out / bundle.ARCHIVE
+        self.assertEqual((self.out / (bundle.ARCHIVE + ".sha256")).read_text().split(),
+                         [bundle.sha256(archive), bundle.ARCHIVE])
+        with ZipFile(archive) as z:
+            for name in ("Install-ClarkServer.ps1", "JobServer/JobServer.exe",
+                         "JobServer/Install-CaddyJobServer.ps1", "JobServer/Update-ClarkGui.ps1",
+                         "Editor/index.html", "Viewer/index.html", "Caddy/caddy.exe", "Caddy/LICENSE",
+                         "Editor/примеры/Пример 1/general.txt", "README.md"):
+                self.assertGreater(z.getinfo(name).file_size, 0)
+            self.assertIn("Install-ClarkServer.ps1", z.read("START.txt").decode("utf-8-sig"))
+            self.assertEqual(json.loads(z.read("server-bundle.json"))["tag"], "server-2-1")
+            self.assertEqual(json.loads(z.read("Editor/clark-deployment.json")), {"deployment": "internet"})
+
+    def test_changed_caddy(self):
+        (self.root / "caddy.zip").write_bytes(b"damaged")
+        self.rejected()
+
+    def test_mismatched_release(self):
+        for changes in (dict(sha256="0" * 64), dict(bytes=1), dict(installed="5.0.1"),
+                        dict(file="../other.zip"), dict(version="5.0.1"), dict(profile="lan"),
+                        dict(base="/"), dict(version="5.1.0/unsafe")):
+            with self.subTest(changes=changes):
+                self.gui("editor", **changes)
+                self.rejected()
+
+    def test_windows_names_and_private_files(self):
+        link = ZipInfo("link")
+        link.external_attr = (stat.S_IFLNK | 0o777) << 16
+        for path in ("../escape", "/absolute", "a:b", "a\\b", "aux.dat", "a./data", "INDEX.html",
+                     "INDEX.html/child", "dir/server.key", "web.config", "dir/appsettings.json", link):
+            with self.subTest(path=path):
+                self.gui("viewer", extra=[path])
+                self.rejected()
+
+    def test_no_machine_configuration(self):
+        (self.job / "appsettings.json").write_text('{"Caddy":{"ProxySecret":"fixture"}}')
+        self.rejected()
+
+    def test_missing_runtime(self):
+        (self.job / "coreclr.dll").unlink()
+        self.rejected()
+
+    def test_foreign_file_in_job_server(self):
+        (self.job / "queue.sqlite").touch()
+        self.rejected()
+
+    def test_failed_build_keeps_previous_archive(self):
+        self.build()
+        previous = (self.out / bundle.ARCHIVE).read_bytes()
+        self.gui("viewer", sha256="0" * 64)
+        with self.assertRaises(ValueError):
+            self.build()
+        self.assertEqual((self.out / bundle.ARCHIVE).read_bytes(), previous)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
