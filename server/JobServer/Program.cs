@@ -2,6 +2,28 @@ using Clark.JobServer;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Server.IIS;
 
+// The pending version of JobServer checks the live queue before its own installation.
+// Never load the host, create a database or reconcile unfinished jobs in this mode.
+if (args.FirstOrDefault() == "--check-idle")
+{
+    try
+    {
+        if (args.Length != 2 || !Path.IsPathFullyQualified(args[1]))
+            throw new InvalidDataException("Укажите полный путь к существующей базе queue.sqlite.");
+        bool idle = JobRepository.IsQueueIdle(args[1]);
+        Console.WriteLine(idle ? "Очередь свободна."
+            : "Есть ожидающие или выполняющиеся задания. Обновление отложено.");
+        Environment.ExitCode = idle ? 0 : 3;
+    }
+    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+        or Microsoft.Data.Sqlite.SqliteException or ArgumentException or NotSupportedException)
+    {
+        Console.Error.WriteLine($"Ошибка проверки очереди: {ex.Message}");
+        Environment.ExitCode = 2;
+    }
+    return;
+}
+
 // Read-only preflight for the installer and for the administrator before replacing a live table.
 if (args.FirstOrDefault() == "--check-workstations")
 {

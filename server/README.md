@@ -1,102 +1,129 @@
 # CLARK Server. Сборка и развёртывание в локальной сети
 
-Обновлено: 2026-12-14 14:16 UTC+3.
+Обновлено: 2026-12-14 17:56 UTC+3.
 
-**Для доверенной сети учебного класса** установите [CLARK-Server.zip](https://github.com/y26084670-blip/clark-editor/releases?q=CLARK+Server)
-по шагам 1–4. Режим рабочих мест доступен с JobServer 1.1.0 и Editor 5.1.0.
-В комплект для Windows x64 входят JobServer с библиотеками .NET и SQLite, Caddy,
-Editor, Viewer, установщик и сценарий обновления GUI. Решатель распространяется отдельно.
+**Установка и обновление на Windows x64** выполняются одной командой
+`.\Install-ClarkServer.ps1`. Для первой установки пройдите [шаги 1–4](#download-server).
+Для работающего сервера см. [повторный запуск](#server-update).
+В комплект входят Caddy, JobServer 1.2.0 с библиотеками .NET и SQLite,
+Editor и Viewer. Решатель администратор устанавливает отдельно.
 
-Администратор задаёт рабочие места на сервере. На учебных ПК достаточно браузера
-и доступа к проектам. Домен Windows, персональные сертификаты, файлы идентификации
+В доверенной сети учебного класса администратор задаёт рабочие места на сервере.
+На учебных ПК достаточно браузера и доступа к проектам. Домен Windows, персональные сертификаты, файлы идентификации
 и вход в CLARK для этого режима не требуются. Кому доступны результаты, зависит
 от рабочего места и занятия. Если нужна привязка к человеку, выберите
 [доменный режим Caddy](#domain-caddy) или [IIS](#install-iis).
 
 [Рабочие места и смена занятия](#workstations) · [HTTPS](#certificates) ·
-[Сформировать архив на GitHub](#github-build) · [Обновление GUI](#gui-update) ·
+[Сформировать архив на GitHub](#github-build) · [Расписание](#schedule) ·
+[Обновление GUI](#gui-update) · [Из распакованного архива](#unpacked) ·
 [Отдельные пакеты](#build-job-server) · [Диагностика](#diagnostics)
 
 <a id="download-server"></a>
-## 1. Скачать и распаковать комплект
+## 1. Скачать установщик
 
-1. На любом ПК с интернетом откройте нужный выпуск **CLARK Server** с тегом
-   `server-…`. В **Assets** скачайте `CLARK-Server.zip` и `CLARK-Server.zip.sha256`.
-   Вход в GitHub для публичного выпуска не нужен. Архивы `Source code` содержат исходники.
-2. Перенесите оба файла на сервер в `D:\Install`. Выберите короткий путь на NTFS,
-   закройте учащимся доступ на запись. Проверьте сумму до распаковки.
-3. В PowerShell выполните команды ниже. Папка `D:\Install\Server` должна быть новой.
-   Для другого диска замените `D:` во всех примерах.
+Создайте на сервере защищённую папку `D:\ClarkServerInstall` на локальном диске
+NTFS. Права записи оставьте администраторам и системе. В примерах используется
+`D:`. Установщик определит диск по своему расположению. На этом же диске будут
+находиться Решатель `D:\clark.app` и работающий сервер `D:\CLARK-Server`.
 
-```powershell
-Set-Location D:\Install
-$expected = (Get-Content .\CLARK-Server.zip.sha256 -Raw).Trim().Split(' ')[0]
-if ((Get-FileHash .\CLARK-Server.zip -Algorithm SHA256).Hash -ne $expected) {
-    throw 'Контрольная сумма CLARK-Server.zip не совпала'
-}
-if (Test-Path .\Server) { throw 'Выберите новую папку для распаковки' }
-Expand-Archive .\CLARK-Server.zip -DestinationPath .\Server
-```
+Сохраните в `D:\ClarkServerInstall` установщик и образцы для своего класса.
+Загрузки из [актуального выпуска](https://github.com/y26084670-blip/clark-editor/releases/tag/server-current)
+доступны без входа в GitHub. Адреса постоянные.
 
-В корне распакованного комплекта лежат `Install-ClarkServer.ps1`, `START.txt`,
-`README.md`, `workstations.example.json` и `server-bundle.json` с версиями компонентов.
-Не меняйте содержимое
-подпапок `JobServer`, `Caddy`, `Editor` и `Viewer`. На сервере не нужны Git,
-GitHub Desktop, VS Code, Visual Studio, Node.js, IIS и отдельная установка .NET.
+- **Установщик**
+  <https://github.com/y26084670-blip/clark-editor/releases/download/server-current/Install-ClarkServer.ps1>
+- **Образец настроек установки**
+  <https://github.com/y26084670-blip/clark-editor/releases/download/server-current/server-install.example.json>
+- **Образец таблицы рабочих мест**
+  <https://github.com/y26084670-blip/clark-editor/releases/download/server-current/workstations.example.json>
+
+Если сервер выходит в интернет, архив и контрольную сумму он загрузит сам.
+**Для установки без интернета** скачайте на другом ПК ещё два файла
+и перенесите их в ту же папку рядом с установщиком. Распаковывать архив не нужно.
+
+- **Комплект для Windows x64**
+  <https://github.com/y26084670-blip/clark-editor/releases/download/server-current/CLARK-Server.zip>
+- **Контрольная сумма SHA-256**
+  <https://github.com/y26084670-blip/clark-editor/releases/download/server-current/CLARK-Server.zip.sha256>
+
+Для готовой поставки на сервере не нужны Git, Node.js, IIS и отдельная установка .NET.
+Перед запуском проверьте источник скрипта. Если Windows заблокировала полученный
+из интернета файл, снимите блокировку в его свойствах только после проверки.
 
 <a id="prepare"></a>
-## 2. Подготовить сервер и таблицу рабочих мест
+## 2. Подготовить сервер и задать параметры
 
-1. Получите у администратора `ClarkInstaller.exe`, запустите и выберите корень
-   стационарного диска NTFS `D:\`. Проверьте небольшой расчёт в установленном Решателе.
-   В `D:\clark.app\config\runtime.json` нужны положительное число процессов
-   `mpiRanks` и комплектный `"mpiexec": "mpi\\bin\\mpiexec.exe"`.
-2. Назначьте серверу имя, например `clark.school.local`. Оно должно разрешаться
-   на учебных ПК. Разрешите HTTPS из сети класса на TCP 443. На сервере должны
-   быть свободны порты 443 и 5180. Порт 5180 используется только локально.
-3. В защищённой папке `D:\Install\tls` подготовьте [сертификат сайта](#certificates)
+1. Получите у администратора `ClarkInstaller.exe`, установите Решатель на диск
+   `D:` и выполните пробный расчёт. В `D:\clark.app\config\runtime.json` нужны
+   положительное число процессов `mpiRanks` и комплектный `"mpiexec": "mpi\\bin\\mpiexec.exe"`.
+   Закройте учащимся доступ на запись в `D:\clark.app`.
+2. Назначьте серверу имя, например `clark.school.local`. Проверьте, что это имя
+   разрешается на самом сервере и на учебных ПК. Разрешите HTTPS из сети класса
+   на TCP 443. Для первой установки освободите порты 443 и 5180. Порт 5180 используется только локально.
+3. Подготовьте в `D:\ClarkServerInstall\tls` [сертификат сайта](#certificates)
    `server.pem` с цепочкой доверия и закрытый ключ `server.key`. Сертификат должен
    соответствовать имени сайта и быть доверенным на сервере и учебных ПК.
-4. Скопируйте `D:\Install\Server\workstations.example.json` в `D:\Install\workstations.json`.
-   В копии укажите аудиторию, занятие и список ПК. Для каждого места задайте
-   отображаемое имя `name` и один способ определения адреса — сетевое имя `dns`
-   либо фиксированный `ip`. Замените учебные значения своими, сохраните файл в UTF-8.
-   Формат и смена занятия описаны в [разделе «Рабочие места и занятия»](#workstations).
+4. Для доверенной сети скопируйте `workstations.example.json` в `workstations.json`
+   и замените данные примера. В [таблице рабочих мест](#workstations) укажите
+   аудиторию и занятие. Для каждого места задайте имя и одно из полей `dns` или `ip`.
+   Caddy должен видеть отдельный адрес каждого ПК. Общий NAT или прокси,
+   скрывающий адреса, для этого режима не подходит.
+5. Если хотите заранее задать параметры установки, скопируйте
+   `server-install.example.json` в `server-install.json` и подставьте имя узла.
+   Сохраните оба настроенных JSON-файла в UTF-8 рядом с установщиком.
 
-Проверьте, что Caddy видит отдельный адрес каждого ПК. Общий NAT или прокси,
-скрывающий адреса, для этого режима не подходит. Все, кто работает на одном
-месте в рамках одного занятия, видят его серверные задания. Для следующей
-группы смените `lesson`. Доступ к внешнему интернету для установки не требуется.
+Пример `server-install.json` для класса с доступом к интернету.
+
+```json
+{
+  "dnsName": "clark.school.local",
+  "accessMode": "workstation",
+  "workstations": "workstations.json",
+  "tlsDirectory": "tls",
+  "autoUpdateGui": true,
+  "updateTime": "03:00",
+  "autoUpdateServer": false
+}
+```
+
+Без `server-install.json` при первом запуске установщик запросит имя узла
+и режим доступа, затем запишет настройки. В файле параметров для `workstation`
+достаточно задать `dnsName` без протокола и порта. Остальные значения по умолчанию
+совпадают с примером. Пути задавайте относительно папки установщика.
+Ключи и пароли в JSON не помещайте.
+Для доменной привязки вместо пункта 4 выполните [настройку домена](#domain-caddy).
+
+В примере ежедневно в 03:00 проверяется наличие обновлений Editor и Viewer.
+При наличии новых версий обе сборки обновляются.
+Обновление всей поставки запускает администратор. Для изолированного сервера
+задайте `autoUpdateGui` и `autoUpdateServer` равными `false`. Подробности
+приведены в разделе [расписание](#schedule).
 
 <a id="install-caddy"></a>
-## 3. Установить и запустить службы
+## 3. Установить сервер
 
-**Только для первой установки.** Установщик создаст `D:\CLARK-Server` на том же
-логическом диске, где лежит `D:\clark.app`. Не создавайте этот каталог заранее.
-Ограничьте запись в `D:\clark.app` для учащихся. Установщик не переносит существующий
-узел и очередь. Обновление GUI не меняет режим доступа.
-
-В **Windows PowerShell 5.1 x64 от имени администратора** подставьте своё имя узла,
-диск и пути. Редактировать файлы пакета не требуется.
+Откройте **Windows PowerShell 5.1 x64 от имени администратора** и выполните
+две команды.
 
 ```powershell
-Set-Location D:\Install\Server
-$settings = @{
-    Drive        = 'D'
-    DnsName      = 'clark.school.local'
-    TlsDirectory = 'D:\Install\tls'
-    Workstations = 'D:\Install\workstations.json'
-}
-.\Install-ClarkServer.ps1 @settings
+Set-Location D:\ClarkServerInstall
+.\Install-ClarkServer.ps1
+```
+
+Без интернета вместо второй команды выполните `.\Install-ClarkServer.ps1 -Offline`.
+Установщик сверит SHA-256 архива, проверит параметры, установит службы
+с автозапуском и задаст профиль `lan` для Editor. Он проверит работу сайта
+по HTTPS и готовность очереди. Сверьте адреса сайта и
+убедитесь, что все три службы находятся в состоянии `Running`.
+
+```powershell
 Get-Service -Name ClarkCaddy, ClarkJobApi, ClarkJobWorker
 ```
 
-[Установщик](deployment/Install-ClarkServer.ps1) проверит таблицу, скопирует её
-в `D:\CLARK-Server\web\workstations.json`, задаст профиль `lan` для Editor
-и включит автозапуск. У всех трёх служб должно быть состояние `Running`.
-После установки изменения [вносите в рабочую таблицу](#workstations) в `web`.
-При ошибке сохраните сообщение, проверьте каталоги, права и службы.
-Не удаляйте каталог заданий.
+В режиме рабочих мест редактируйте [действующую таблицу](#workstations)
+`D:\CLARK-Server\web\workstations.json`. Перед сменой группы задайте новый
+`lesson`. Пока он совпадает, все работающие на одном месте видят общие задания.
 
 <a id="first-job"></a>
 ## 4. Проверить работу с ПК учащегося
@@ -121,19 +148,65 @@ Get-Service -Name ClarkCaddy, ClarkJobApi, ClarkJobWorker
 [Инструкция учащемуся](https://y26084670-blip.github.io/clark-editor/user-guide/user.html#server-jobs)
 объясняет, как повторно получить результаты и запустить расчёт на своём ПК.
 
+<a id="server-update"></a>
+## Обновить или восстановить сервер
+
+Повторите [команду из шага 3](#install-caddy) на том же диске. Для перехода
+с прежней установки Caddy скачайте [новый установщик](#download-server)
+в `D:\ClarkServerInstall`. Существующие каталоги и службы оставьте на месте.
+Если каталог или имена служб заняты другой установкой, сценарий остановится.
+
+В сетевом режиме установщик оставляет проверенный архив и сумму рядом со скриптом.
+При следующем подключении к GitHub он сверяет архив с опубликованной суммой.
+Совпадающий архив повторно не загружается. Для автономного обновления замените
+архив и файл SHA-256 в `D:\ClarkServerInstall` комплектом из `server-current`
+и снова укажите `-Offline`. Когда такой комплект уже установлен, обычный запуск
+проверит службы без переустановки.
+
+Обычный запуск на действующем узле сохраняет очередь, результаты, рабочую
+таблицу и занятие, сертификаты, настройки доступа и расписание. Повторно
+заполнять `server-install.json` не требуется. Уже установленные более свежие
+версии GUI сохраняются. Решатель обновляется отдельно.
+
+Перед заменой программ установщик проверяет общую очередь. При ожидающем
+или выполняющемся задании он отложит обновление с кодом выхода `3`.
+Повторите команду после освобождения очереди. Если очередь занята, а служба
+`ClarkJobWorker` остановлена или отсутствует, укажите `-Repair`. Установщик
+попытается восстановить обработку заданий прежним комплектом, отложит замену
+файлов и вернёт `3`. Для этого нужны исправные файлы прежнего обработчика.
+
+Во время замены сайт кратковременно
+недоступен. После успешной замены повторите [проверку с учебного ПК](#first-job).
+
+Предыдущий комплект сохраняется в `D:\CLARK-Server\bak-<код>`. Защитите его так же,
+как рабочую установку. Он содержит ключ сайта и настройки доступа. Очередь
+и результаты остаются в `jobs`. При неудачном переключении установщик попытается
+вернуть прежний комплект. Если сервер успел принять новые задания, откат может
+быть отложен. Сохраните журнал из `D:\ClarkServerInstall\logs`, проверьте состояние
+служб и очереди. Не останавливайте обработчик текущего расчёта.
+
+| Параметр `Install-ClarkServer.ps1` | Когда применять |
+|---|---|
+| `-CheckOnly` | Проверить комплект и условия установки без записи настроек, обновления локального архива и изменения служб. |
+| `-Offline` | Проверить и использовать архив и SHA-256 рядом с установщиком. |
+| `-Repair` | Восстановить программные файлы и недостающие службы распознанной установки. |
+| `-ApplyConfig` | Явно применить подготовленные параметры, сертификат и настройки доступа. Предварительно перенесите актуальные данные из действующей таблицы в указанную копию. |
+| `-NonInteractive` | Запустить без диалога. При первой установке заранее заполните `server-install.json`. |
+
 <a id="github-build"></a>
 ## Как сформировать новый архив на GitHub
 
-Этот раздел нужен при выпуске нового комплекта. Для установки готового архива
+Этот раздел нужен при выпуске нового комплекта. Для установки готового комплекта
 достаточно [шагов 1–4](#download-server).
 
 1. С правом записи откройте [Actions → CLARK job server](https://github.com/y26084670-blip/clark-editor/actions/workflows/job-server.yml).
 2. Нажмите **Run workflow**, выберите ветку `main` и подтвердите **Run workflow**.
 3. Откройте запущенную сборку. Дождитесь успешных проверок Linux и Windows,
    упаковки комплекта и публикации. Ссылка на выпуск появится в итогах запуска.
-4. В **Releases → CLARK Server → Assets** скачайте `CLARK-Server.zip` и сумму SHA-256.
-   Номер в теге `server-<номер запуска>-<попытка>` однозначно задаёт выпуск комплекта.
-   Версии его компонентов указаны отдельно.
+4. Откройте [выпуск server-current](https://github.com/y26084670-blip/clark-editor/releases/tag/server-current)
+   и проверьте [постоянные адреса](#download-server). С каждой публикацией файлы
+   этого выпуска обновляются под теми же именами. Для идентификации комплекта используйте SHA-256 архива,
+   время `builtAt` в UTC, поле `commit` и версии компонентов в `server-bundle.json` внутри ZIP.
 
 При изменении `server/` или `.github/workflows/job-server.yml` в `main` сборка
 запускается автоматически. Проверка pull request не публикует дистрибутив.
@@ -143,9 +216,38 @@ Get-Service -Name ClarkCaddy, ClarkJobApi, ClarkJobWorker
 получение и проверку Caddy и двух опубликованных GUI, формирование ZIP и SHA-256.
 
 Для комплекта с обновлёнными GUI дождитесь их публикации и повторите ручной запуск.
-Выпуск архива не меняет уже работающий сервер. Для обновления только Editor
+Обновление на узле начнётся только при ручном запуске установщика или по расписанию. Для обновления только Editor
 и Viewer используйте [Update-ClarkGui.ps1](#gui-update), который обращается
 к интернету. Новые версии Caddy, JobServer и Решателя этот сценарий не ставит.
+
+<a id="unpacked"></a>
+## Установка из распакованного архива с параметрами
+
+Для прежнего способа установки скачайте [архив и сумму](#download-server)
+в `D:\ClarkServerInstall`. Выполните в Windows PowerShell 5.1 x64 от
+администратора приведённые ниже команды. Каждая распаковка использует
+отдельный каталог. Файлы настроек, сертификаты и таблицу оставьте вне него.
+Параметры передаются явно, интернет не требуется. Этот способ оставляет
+расписание без изменений.
+
+```powershell
+Set-Location D:\ClarkServerInstall
+$expected = (Get-Content .\CLARK-Server.zip.sha256 -Raw).Trim().Split(' ')[0]
+if ((Get-FileHash .\CLARK-Server.zip -Algorithm SHA256).Hash -ne $expected) {
+    throw 'Контрольная сумма CLARK-Server.zip не совпала'
+}
+$bundle = Join-Path $PWD ('s-' + [guid]::NewGuid().ToString('N').Substring(0,8))
+Expand-Archive .\CLARK-Server.zip -DestinationPath $bundle -ErrorAction Stop
+$settings = @{
+    Drive        = 'D'
+    DnsName      = 'clark.school.local'
+    TlsDirectory = 'D:\ClarkServerInstall\tls'
+    Workstations = 'D:\ClarkServerInstall\workstations.json'
+}
+& "$bundle\Install-ClarkServer.ps1" @settings
+```
+
+Сверьте состояние служб и выполните [шаг 4](#first-job).
 
 <a id="build-job-server"></a>
 ## Отдельные пакеты и самостоятельная сборка JobServer
@@ -155,7 +257,7 @@ Get-Service -Name ClarkCaddy, ClarkJobApi, ClarkJobWorker
 **Только служба.** Войдите в GitHub и откройте успешный запуск
 [CLARK job server](https://github.com/y26084670-blip/clark-editor/actions/workflows/job-server.yml)
 для `main`. В разделе **Artifacts** скачайте `CLARK-JobServer.zip` и распакуйте в
-`D:\Install\JobServer`. Срок хранения этого артефакта ограничен. В нём нет
+`D:\ClarkServerInstall\JobServer`. Срок хранения этого артефакта ограничен. В нём нет
 исполняемого файла Caddy и интерфейсов. Получить новую копию можно повторным
 [запуском workflow](#github-build).
 
@@ -171,21 +273,21 @@ dotnet publish server/JobServer/JobServer.csproj -c Release -r win-x64 --self-co
 ```
 
 Перенесите **всё содержимое** `D:\Build\CLARK-JobServer` в
-`D:\Install\JobServer` на сервере. Рядом с `JobServer.exe` должны лежать
+`D:\ClarkServerInstall\JobServer` на сервере. Рядом с `JobServer.exe` должны лежать
 библиотеки .NET и SQLite, `appsettings.json`, `Caddyfile`, `Caddyfile.workstation`,
 `workstations.example.json`, `Install-CaddyJobServer.ps1` и `Update-ClarkGui.ps1`.
 На сервере с этим комплектом не нужны IIS, .NET SDK, Git и Node.js.
 
 Для раздельной установки выполните [шаг 2](#prepare). Пример таблицы возьмите из
-`D:\Install\JobServer`. Распакуйте [Caddy для Windows x64](https://caddyserver.com/download)
-в `D:\Install`. Скачайте готовые GUI 5.x или [соберите их из исходников](#build-gui).
+`D:\ClarkServerInstall\JobServer`. Распакуйте [Caddy для Windows x64](https://caddyserver.com/download)
+в `D:\ClarkServerInstall`. Скачайте готовые GUI 5.x или [соберите их из исходников](#build-gui).
 Для рабочих мест используйте Editor 5.x начиная с версии 5.1.0. Для Viewer
 и доменного режима подходят все версии 5.x.
 
 | Пакет из GitHub Releases | Версия, размер и SHA-256 | Куда распаковать |
 |---|---|---|
-| [CLARK-Editor.zip](https://github.com/y26084670-blip/clark-editor/releases) | [Манифест Editor](https://y26084670-blip.github.io/clark-editor/clark-release.json) | `D:\Install\Editor` |
-| [CLARK-Viewer.zip](https://github.com/y26084670-blip/clark-viewer/releases) | [Манифест Viewer](https://y26084670-blip.github.io/clark-viewer/clark-release.json) | `D:\Install\Viewer` |
+| [CLARK-Editor.zip](https://github.com/y26084670-blip/clark-editor/releases) | [Манифест Editor](https://y26084670-blip.github.io/clark-editor/clark-release.json) | `D:\ClarkServerInstall\Editor` |
+| [CLARK-Viewer.zip](https://github.com/y26084670-blip/clark-viewer/releases) | [Манифест Viewer](https://y26084670-blip.github.io/clark-viewer/clark-release.json) | `D:\ClarkServerInstall\Viewer` |
 
 Для каждого приложения выберите тег `gui-v<версия>` из поля `version` его
 манифеста. До распаковки сверьте размер и SHA-256 архива с полями `bytes`
@@ -195,16 +297,16 @@ dotnet publish server/JobServer/JobServer.csproj -c Release -r win-x64 --self-co
 следующий сценарий с вашими параметрами. Затем перейдите к [шагу 4](#first-job).
 
 ```powershell
-Set-Location D:\Install\JobServer
+Set-Location D:\ClarkServerInstall\JobServer
 $settings = @{
     Drive            = 'D'
     DnsName          = 'clark.school.local'
-    CaddyExe         = 'D:\Install\caddy.exe'
-    TlsCertificate   = 'D:\Install\tls\server.pem'
-    TlsKey           = 'D:\Install\tls\server.key'
-    Workstations     = 'D:\Install\workstations.json'
-    EditorDist       = 'D:\Install\Editor'
-    ViewerDist       = 'D:\Install\Viewer'
+    CaddyExe         = 'D:\ClarkServerInstall\caddy.exe'
+    TlsCertificate   = 'D:\ClarkServerInstall\tls\server.pem'
+    TlsKey           = 'D:\ClarkServerInstall\tls\server.key'
+    Workstations     = 'D:\ClarkServerInstall\workstations.json'
+    EditorDist       = 'D:\ClarkServerInstall\Editor'
+    ViewerDist       = 'D:\ClarkServerInstall\Viewer'
 }
 .\Install-CaddyJobServer.ps1 @settings
 Get-Service -Name ClarkCaddy, ClarkJobApi, ClarkJobWorker
@@ -229,8 +331,8 @@ npm.cmd ci
 npm.cmd run build:pages
 ```
 
-Перенесите содержимое `D:\Build\clark-editor\dist` в `D:\Install\Editor`,
-а `D:\Build\clark-viewer\dist` в `D:\Install\Viewer` на сервере. В `clark-gui.json`
+Перенесите содержимое `D:\Build\clark-editor\dist` в `D:\ClarkServerInstall\Editor`,
+а `D:\Build\clark-viewer\dist` в `D:\ClarkServerInstall\Viewer` на сервере. В `clark-gui.json`
 проверьте `base` — `/clark-editor/` и `/clark-viewer/` соответственно.
 Профиль `lan` установщик задаёт сам в копии Editor на сайте.
 
@@ -288,17 +390,17 @@ npm.cmd run build:pages
 ### Сменить занятие без остановки служб
 
 1. В конце занятия предложите учащимся получить результаты. Скопируйте
-   `D:\CLARK-Server\web\workstations.json` в `D:\Install\next.json` и в копии
+   `D:\CLARK-Server\web\workstations.json` в `D:\ClarkServerInstall\next.json` и в копии
    поменяйте `lesson` нужной аудитории на новый уникальный код, например `L02`.
    Обновите группу и описание. Рабочие места остальных аудиторий оставьте без изменений.
 2. В PowerShell от администратора проверьте структуру таблицы и замените файл
    целиком. В примере все пути на одном диске. При успехе `next.json` станет
-   рабочей таблицей, прежняя версия останется в `D:\Install` с расширением `.bak`.
+   рабочей таблицей, прежняя версия останется в `D:\ClarkServerInstall` с расширением `.bak`.
 
    ```powershell
    $live = 'D:\CLARK-Server\web\workstations.json'
-   $next = 'D:\Install\next.json'
-   $backup = "D:\Install\workstations-$([guid]::NewGuid()).bak"
+   $next = 'D:\ClarkServerInstall\next.json'
+   $backup = "D:\ClarkServerInstall\workstations-$([guid]::NewGuid()).bak"
    & 'D:\CLARK-Server\web\JobServer.exe' --check-workstations $next
    if ($LASTEXITCODE -eq 0) {
        [IO.File]::Replace($next, $live, $backup)
@@ -318,7 +420,7 @@ npm.cmd run build:pages
 <a id="certificates"></a>
 ## Сертификат сайта для обоих вариантов Caddy
 
-Подготовьте `D:\Install\tls` вне комплекта и общедоступных каталогов.
+Подготовьте `D:\ClarkServerInstall\tls` вне комплекта и общедоступных каталогов.
 Ограничьте доступ к папке и закрытому ключу. Для серверного HTTPS нужны два файла.
 
 - `server.pem` — цепочка сертификатов PEM, первым идёт сертификат сайта на имя узла в DNS.
@@ -346,7 +448,7 @@ npm.cmd run build:pages
    Службе API нужны доступ к контроллеру домена,
    сведениям о группах для S4U и точкам проверки отзыва. Для `ClientRootSha256`
    экспортируйте корневой сертификат пользовательской цепочки в **двоичном DER**
-   без закрытого ключа в `D:\Install\tls\user-root.der`. Убедитесь у администратора УЦ, что это нужный корень.
+   без закрытого ключа в `D:\ClarkServerInstall\tls\user-root.der`. Убедитесь у администратора УЦ, что это нужный корень.
 3. На учебных ПК настройте автоматическую выдачу сертификата в личное хранилище
    пользователя и политику [AutoSelectCertificateForUrls](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/AutoSelectCertificateForUrls)
    браузера Edge или аналогичную политику Chrome. Ограничьте правило именем сервера
@@ -357,18 +459,35 @@ npm.cmd run build:pages
    {"pattern":"https://clark.school.local","filter":{"ISSUER":{"CN":"School User CA"}}}
    ```
 
-4. В [шаге 3](#install-caddy) замените параметр `Workstations` на
-   `Groups = @{ G1 = 'SCHOOL\Class1' }`. [Установщик](deployment/Install-ClarkServer.ps1)
-   сам вычислит SHA-256 файла `user-root.der`. При [раздельной установке](#build-job-server)
+4. Задайте доменную конфигурацию в `server-install.json` и используйте
+   [тот же запуск](#install-caddy). Укажите `groups` и исключите `workstations`.
+   В строках JSON обратный слеш записывают дважды.
+
+   ```json
+   {
+     "dnsName": "clark.school.local",
+     "accessMode": "domain",
+     "groups": {"G1": "SCHOOL\\Class1"},
+     "tlsDirectory": "tls",
+     "autoUpdateGui": true,
+     "updateTime": "03:00",
+     "autoUpdateServer": false
+   }
+   ```
+
+   [Установщик](deployment/Install-ClarkServer.ps1) сам вычислит SHA-256 файла
+   `user-root.der`. При [запуске из распакованного архива](#unpacked) замените
+   `Workstations` на `Groups = @{ G1 = 'SCHOOL\Class1' }`.
+   При [раздельной установке](#build-job-server)
    в таблице `$settings` для `Install-CaddyJobServer.ps1` замените строку
    `Workstations = …` двумя строками.
 
    ```text
    Groups           = @{ G1 = 'SCHOOL\Class1' }
-   ClientRootSha256 = (Get-FileHash 'D:\Install\tls\user-root.der' -Algorithm SHA256).Hash
+   ClientRootSha256 = (Get-FileHash 'D:\ClarkServerInstall\tls\user-root.der' -Algorithm SHA256).Hash
    ```
 
-Задайте в `Groups` пары «код группы — имя в домене». Код начинается с заглавной
+Задайте в `groups` (в параметрах PowerShell — `Groups`) пары «код группы — имя в домене». Код начинается с заглавной
 `G`, далее 1–30 латинских букв, цифр, дефисов или знаков подчёркивания. Если
 пользователь входит в несколько групп, JobServer берёт первую по порядку
 сортировки кодов с учётом регистра. Владелец задания определяется по SID.
@@ -378,11 +497,40 @@ npm.cmd run build:pages
 и доступ только к заданиям этого пользователя. Без личного сертификата доступны
 оба интерфейса и локальный расчёт. Доступ к очереди закрыт.
 
+<a id="schedule"></a>
+## Расписание обновлений
+
+При первой установке через `server-install.json` или явном применении настроек
+`-ApplyConfig` установщик настраивает ежедневные задачи в Планировщике Windows.
+Они выполняются от имени `SYSTEM`. Время задаётся по часам сервера в формате
+`ЧЧ:ММ`. Значение `false` отключает соответствующую задачу, созданную установщиком.
+На расписание, заведённое вручную, изменение параметров не действует.
+
+- `autoUpdateGui` включает задачу `CLARK GUI` в указанное `updateTime`
+  (по умолчанию `03:00`). Обновляются только Editor и Viewer.
+- `autoUpdateServer` включает задачу `CLARK Server` через 30 минут после `updateTime`.
+  Она запускает `D:\CLARK-Server\maintenance\Install-ClarkServer.ps1 -NonInteractive`
+  для обновления всей поставки.
+  По умолчанию выключена. Если очередь занята, следующая попытка пройдёт
+  при очередном запуске задачи. Её журнал сохраняется в `maintenance\logs`.
+
+Выбирайте время вне занятий. Для обоих вариантов разрешите исходящий HTTPS к
+`github.com`, `release-assets.githubusercontent.com` и `objects.githubusercontent.com`,
+для GUI также к `y26084670-blip.github.io`. Сумма SHA-256 позволяет проверить
+архив относительно опубликованных данных. Отдельной цифровой подписи у файлов
+с контрольными суммами нет. Включайте автоматическое обновление, если доверяете
+источнику поставки и подключению HTTPS.
+
+Если получено предупреждение о расписании, проверьте задачи в Планировщике,
+в том числе созданные ранее вручную. Ошибка настройки расписания не отменяет
+выполненную установку. Для проверки запустите задачу вне занятий и посмотрите
+результат последнего запуска.
+
 <a id="gui-update"></a>
 ## Обновление Editor и Viewer на узле Caddy
 
 Установщик помещает [Update-ClarkGui.ps1](deployment/Update-ClarkGui.ps1) в закрытый для записи
-учащимися каталог `D:\CLARK-Server`. При первоначальной установке расписания нет.
+учащимися каталог `D:\CLARK-Server`. Для автоматической проверки см. [расписание](#schedule).
 Запустите Windows PowerShell 5.1 x64 от имени администратора. Первая команда только
 сравнивает версии. Вторая применяет доступное обновление GUI 5.x.
 
@@ -394,21 +542,6 @@ D:\CLARK-Server\Update-ClarkGui.ps1 -Drive D -Apply
 Сценарий получает два манифеста с GitHub Pages и проверяет номер версии каждого
 приложения. Если версия хотя бы одного приложения выросла, а другая не уменьшилась,
 он получает обе сборки из GitHub Releases.
-
-Разрешите исходящий HTTPS к `y26084670-blip.github.io`, `github.com`,
-`release-assets.githubusercontent.com` и `objects.githubusercontent.com`. Контрольные
-суммы выявляют повреждение или подмену архива относительно манифеста. Отдельной
-цифровой подписи у манифеста нет. Используйте автоматическую установку, если
-доверяете публикации этих репозиториев и соединению HTTPS.
-
-Для автоматического обновления создайте в Планировщике Windows задание
-`CLARK GUI` с ежедневным запуском вне занятий. Выберите учётную запись
-администратора узла с правом изменения каталога сайта, запуск независимо от входа
-пользователя и выполнение с наивысшими правами. Задайте программу
-`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` и аргументы
-`-NoProfile -NonInteractive -File D:\CLARK-Server\Update-ClarkGui.ps1 -Drive D -Apply`.
-Сначала выполните пробный запуск из Планировщика и проверьте его результат.
-Для одной проверки версий уберите `-Apply`.
 
 Оба архива проверяются до замены. При ошибке сети или несовпадении SHA-256
 действующий сайт сохраняется. Копия Editor получает профиль `lan`. Сценарий
@@ -567,6 +700,10 @@ Invoke-RestMethod -Uri "$site/api/capabilities" -UseDefaultCredentials
 
 | Признак | Что проверить |
 |---|---|
+| Код выхода `3` при обновлении | Дождитесь окончания всех заданий, включая ожидающие. Не останавливайте `ClarkJobWorker` вручную. |
+| Не совпадает SHA-256 | Заново получите архив вместе с файлом суммы из одного [выпуска](#download-server). Не используйте непроверенную копию. |
+| Проверка HTTPS на сервере завершилась ошибкой | Проверьте, что имя из `dnsName` разрешается в адрес этого сервера, сайт отвечает по HTTPS, сертификату доверяет сам узел, `/api/capabilities` возвращает `deployment = lan` и работающую очередь. |
+| Служба отсутствует | Проверьте расположение рабочей установки и запустите `-Repair` для распознанного узла Caddy. Сохраните `jobs`. |
 | Вместо JSON пришла HTML-страница | Открыт ли сайт JobServer, обслуживается ли `/api` по адресу Editor. Одна статическая публикация API не предоставляет. |
 | Caddy открывает GUI, но `/api/capabilities` возвращает 502 | Проверьте службу `ClarkJobApi`, локальный порт 5180 и конфигурацию Caddy. |
 | `workstation`, `authorized = false` | Проверьте рабочую копию `web\workstations.json`, её синтаксис и права чтения. Проверьте адрес ПК с сервера, разрешение DNS, общие адреса и дубли. При отсутствии или ошибке таблицы очередь недоступна. |
@@ -582,7 +719,7 @@ Invoke-RestMethod -Uri "$site/api/capabilities" -UseDefaultCredentials
 | Получение прервалось | Проверьте права на запись и свободное место на клиенте. Повторите получение в тот же каталог. Editor проверит сохранённые файлы и дозагрузит недостающие, если копия не изменена. |
 
 **Граница проверки.** На рабочем узле остаётся проверить установленный Решатель
-с MS-MPI, реальные сетевые адреса ПК и смену занятия. В доменном режиме
+с MS-MPI, реальные сетевые адреса ПК, смену занятия, повторную установку, расписание и откат. В доменном режиме
 отдельно проверяют личные сертификаты и доступ API к данным Active Directory.
 [Методика](../docs/AI_VERIFICATION.md#verification-job-server) ·
 [технический контракт](../docs/AI_JOB_SERVER.md).

@@ -2,20 +2,36 @@
 #Requires -RunAsAdministrator
 <#
 .SYNOPSIS
-Первая установка из распакованного CLARK-Server.zip в Windows PowerShell 5.1 x64.
-Укажите -Workstations с таблицей доверенного класса или -Groups для домена.
-Сертификаты HTTPS хранятся на сервере. Скачивания не требуются.
+Установка или обновление CLARK Server с Caddy в Windows PowerShell 5.1 x64.
+.DESCRIPTION
+Запускайте из защищённого каталога на диске с clark.app. Настройки первой
+установки берутся из server-install.json. Действующие настройки сохраняются
+до явного -ApplyConfig. -CheckOnly не меняет установку. -Offline использует
+CLARK-Server.zip и CLARK-Server.zip.sha256 рядом со сценарием. -Repair
+проверяет и восстанавливает установленный сервер. -NonInteractive запрещает
+вопросы. Код 3 означает отложенное обновление из-за занятой очереди.
+С -Drive используется прежняя команда из распакованного комплекта без сети.
 #>
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName='Automatic')]
 param(
-    [Parameter(Mandatory)][ValidatePattern('^[A-Za-z]$')][string] $Drive,
-    [Parameter(Mandatory)][string] $DnsName,
-    [Parameter(Mandatory)][string] $TlsDirectory,
+    [Parameter(ParameterSetName='Automatic')][switch] $Offline,
+    [Parameter(ParameterSetName='Automatic')][switch] $NonInteractive,
+    [switch] $CheckOnly,
+    [switch] $Repair,
+    [switch] $ApplyConfig,
+    [Parameter(Mandatory, ParameterSetName='Workstation')]
+    [Parameter(Mandatory, ParameterSetName='Domain')][ValidatePattern('^[A-Za-z]$')][string] $Drive,
+    [Parameter(Mandatory, ParameterSetName='Workstation')]
+    [Parameter(Mandatory, ParameterSetName='Domain')][string] $DnsName,
+    [Parameter(Mandatory, ParameterSetName='Workstation')]
+    [Parameter(Mandatory, ParameterSetName='Domain')][string] $TlsDirectory,
     [Parameter(Mandatory, ParameterSetName='Workstation')][string] $Workstations,
     [Parameter(Mandatory, ParameterSetName='Domain')][hashtable] $Groups
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Net.Http
+Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 function Get-BundlePath([string] $Path, [switch] $Directory) {
     $item = Get-Item -LiteralPath $Path -Force
@@ -23,7 +39,6 @@ function Get-BundlePath([string] $Path, [switch] $Directory) {
         (!$Directory -and ($item.Length -eq 0 -or $item.LinkType -eq 'HardLink'))) {
         throw "Ожидается обычный каталог или непустой файл: $Path"
     }
-    # Проверяем также родительские каталоги, включая точки соединения NTFS.
     for ($node = $item; $null -ne $node; $node = [IO.Directory]::GetParent($node.FullName)) {
         if ($node.Attributes -band [IO.FileAttributes]::ReparsePoint) {
             throw "В пути обнаружена ссылка: $($node.FullName)"
@@ -32,53 +47,528 @@ function Get-BundlePath([string] $Path, [switch] $Directory) {
     return $item.FullName
 }
 
-$bundle = Get-BundlePath $PSScriptRoot -Directory
-$tls = Get-BundlePath $TlsDirectory -Directory
-if ($tls -eq $bundle -or $tls.StartsWith($bundle + [IO.Path]::DirectorySeparatorChar,
-        [StringComparison]::OrdinalIgnoreCase)) {
-    throw 'Храните сертификаты и ключ в отдельной защищённой папке вне комплекта.'
+function ConvertTo-ClarkSettings($Object) {
+    if ($Object -isnot [PSCustomObject]) { throw 'В server-install.json ожидается объект.' }
+    $values = @{
+        accessMode = 'workstation'
+        tlsDirectory = 'tls'
+        updateTime = '03:00'
+        autoUpdateGui = $true
+        autoUpdateServer = $false
+    }
+    foreach ($field in $Object.PSObject.Properties) {
+        if ($field.Name -cnotin @('dnsName', 'accessMode', 'workstations', 'groups', 'tlsDirectory',
+                                   'autoUpdateGui', 'updateTime', 'autoUpdateServer')) {
+            throw "Неизвестный параметр в server-install.json — $($field.Name)."
+        }
+        $values[$field.Name] = $field.Value
+    }
+    if ($values['dnsName'] -isnot [string] -or $values.dnsName -notmatch '\A[A-Za-z0-9.-]+\z' -or
+        [Uri]::CheckHostName($values.dnsName) -ne [UriHostNameType]::Dns) {
+        throw 'В dnsName укажите DNS-имя сервера без протокола и порта.'
+    }
+    if ($values.autoUpdateGui -isnot [bool] -or $values.autoUpdateServer -isnot [bool] -or
+        $values.updateTime -isnot [string] -or $values.updateTime -cnotmatch '\A([01][0-9]|2[0-3]):[0-5][0-9]\z') {
+        throw 'Для автообновления укажите true или false и время в формате ЧЧ:ММ.'
+    }
+    if ($values.accessMode -isnot [string] -or $values.accessMode -cnotin @('workstation','domain')) {
+        throw 'Допустимые значения accessMode — workstation или domain.'
+    }
+    if ($values.accessMode -eq 'workstation') {
+        if ($values.ContainsKey('groups')) { throw 'Поле groups предназначено только для домена.' }
+        if (!$values.ContainsKey('workstations')) { $values.workstations = 'workstations.json' }
+    } else {
+        if ($values.ContainsKey('workstations') -or $values['groups'] -isnot [PSCustomObject]) {
+            throw 'В доменном режиме укажите groups и уберите workstations.'
+        }
+        $map = @{}
+        foreach ($group in $values.groups.PSObject.Properties) {
+            if ($group.Name -cnotmatch '\AG[A-Za-z0-9_-]{1,30}\z' -or $group.Value -isnot [string] -or
+                $group.Value -notmatch '\A[^\\]+\\[^\\]+\z') {
+                throw 'Формат groups — соответствия вида G1 и SCHOOL\Class1.'
+            }
+            $map[$group.Name] = $group.Value
+        }
+        if (!$map.Count) { throw 'Укажите хотя бы одну доменную группу.' }
+        $values.groups = $map
+    }
+    foreach ($name in 'tlsDirectory','workstations') {
+        if (!$values.ContainsKey($name)) { continue }
+        $path = $values[$name]
+        if ($path -isnot [string] -or [string]::IsNullOrWhiteSpace($path) -or
+            $path -match '^[\\/]|[:*?"<>|\x00-\x1f]' -or ($path -split '[\\/]' -match '^(\.\.|)$|[. ]$')) {
+            throw "Для $name укажите относительный путь внутри каталога установки."
+        }
+    }
+    return $values
 }
 
-$install = Get-BundlePath (Join-Path $bundle 'JobServer/Install-CaddyJobServer.ps1')
-foreach ($file in 'server-bundle.json', 'JobServer/JobServer.exe', 'JobServer/Update-ClarkGui.ps1',
-                  'Editor/index.html', 'Editor/clark-gui.json', 'Viewer/index.html', 'Viewer/clark-gui.json') {
-    [void] (Get-BundlePath (Join-Path $bundle $file))
+function Read-ClarkSettings([string] $Path) {
+    $file = Get-BundlePath $Path
+    if ((Get-Item -LiteralPath $file).Length -gt 1MB) { throw 'Слишком большой файл server-install.json.' }
+    $json = [IO.File]::ReadAllText($file, [Text.UTF8Encoding]::new($false,$true))
+    if ($json -notmatch '^\s*\{') { throw 'В server-install.json ожидается объект.' }
+    return ConvertTo-ClarkSettings ($json | ConvertFrom-Json)
 }
-# Общие параметры для двух взаимоисключающих режимов очереди.
-$options = @{
-    Drive            = $Drive
-    DnsName          = $DnsName
-    TlsCertificate   = Get-BundlePath (Join-Path $tls 'server.pem')
-    TlsKey           = Get-BundlePath (Join-Path $tls 'server.key')
-    CaddyExe         = Get-BundlePath (Join-Path $bundle 'Caddy/caddy.exe')
-    EditorDist       = Get-BundlePath (Join-Path $bundle 'Editor') -Directory
-    ViewerDist       = Get-BundlePath (Join-Path $bundle 'Viewer') -Directory
+
+function Request-ClarkSettings([string] $Path, [switch] $CheckOnly) {
+    $dns = Read-Host 'DNS-имя сервера, например clark.school.local'
+    $mode = Read-Host 'Доступ по рабочим местам (Enter) или через домен (domain)'
+    if (!$mode) { $mode = 'workstation' }
+    $data = [ordered]@{
+        dnsName = $dns
+        accessMode = $mode
+        tlsDirectory = 'tls'
+        autoUpdateGui = $true
+        updateTime = '03:00'
+        autoUpdateServer = $false
+    }
+    if ($mode -eq 'domain') {
+        $map = [ordered]@{}
+        do {
+            $name = Read-Host 'Код группы, например G1 (Enter для завершения)'
+            if ($name) { $map[$name] = Read-Host 'Доменная группа, например SCHOOL\Class1' }
+        } while ($name)
+        $data.groups = $map
+    } else { $data.workstations = 'workstations.json' }
+    $json = $data | ConvertTo-Json -Depth 4
+    $values = ConvertTo-ClarkSettings ($json | ConvertFrom-Json)
+    if (!$CheckOnly) {
+        $stream = [IO.File]::Open($Path, 'CreateNew', 'Write', 'None')
+        try {
+            $bytes = [Text.Encoding]::UTF8.GetBytes($json)
+            $stream.Write($bytes, 0, $bytes.Length)
+        } finally { $stream.Dispose() }
+        Write-Host "Настройки сохранены в $Path. Для обновления GUI выбрано время 03:00."
+    }
+    return $values
 }
-if ($PSCmdlet.ParameterSetName -eq 'Workstation') {
-    $table = Get-BundlePath $Workstations
-    if ($table.StartsWith($bundle + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
-        throw 'Храните настроенную таблицу рабочих мест вне распакованного комплекта.'
+
+function Get-ClarkAssetUri([uri] $Target) {
+    if (!$Target -or !$Target.IsAbsoluteUri -or $Target.Scheme -ne 'https' -or
+        !$Target.IsDefaultPort -or $Target.UserInfo -or $Target.Fragment -or
+        $Target.IdnHost -notin @('release-assets.githubusercontent.com', 'objects.githubusercontent.com')) {
+        throw 'Отклонено перенаправление при загрузке CLARK Server.'
     }
-    [void] (Get-BundlePath (Join-Path $bundle 'JobServer/Caddyfile.workstation'))
-    $options.Workstations = $table
-} else {
-    if (!$Groups.Count) { throw 'Укажите хотя бы одну доменную группу.' }
-    $root = Get-BundlePath (Join-Path $tls 'user-root.der')
-    $bytes = [IO.File]::ReadAllBytes($root)
-    if ([Security.Cryptography.X509Certificates.X509Certificate2]::GetCertContentType($bytes) -ne
-        [Security.Cryptography.X509Certificates.X509ContentType]::Cert) {
-        throw 'В user-root.der требуется один сертификат в формате DER.'
+    return $Target
+}
+
+function Copy-ClarkStream($Source, $Destination, [long] $Limit) {
+    $buffer = [byte[]]::new(131072)
+    while (($count = $Source.Read($buffer, 0, $buffer.Length)) -gt 0) {
+        $Limit -= $count
+        if ($Limit -lt 0) { throw 'Превышен допустимый размер файла.' }
+        $Destination.Write($buffer, 0, $count)
     }
-    $cert = [Security.Cryptography.X509Certificates.X509Certificate2]::new($bytes)
+}
+
+function Receive-ClarkFile([string] $Url, [string] $File, [long] $Limit) {
+    $handler = [Net.Http.HttpClientHandler]::new()
+    $handler.AllowAutoRedirect = $false
+    $handler.UseCookies = $false
+    $handler.UseDefaultCredentials = $false
+    $client = [Net.Http.HttpClient]::new($handler)
     try {
-        if ([Convert]::ToBase64String($cert.RawData) -cne [Convert]::ToBase64String($bytes)) {
-            throw 'В user-root.der требуется один двоичный сертификат DER без дополнительных данных.'
-        }
-        $sha = [Security.Cryptography.SHA256]::Create()
-        try { $fingerprint = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '') }
-        finally { $sha.Dispose() }
-    } finally { $cert.Dispose() }
-    $options.Groups = $Groups
-    $options.ClientRootSha256 = $fingerprint
+        $client.DefaultRequestHeaders.UserAgent.ParseAdd('CLARK-Server-Installer/1.2')
+        $client.DefaultRequestHeaders.CacheControl = [Net.Http.Headers.CacheControlHeaderValue]::new()
+        $client.DefaultRequestHeaders.CacheControl.NoCache = $true
+        $headers = [Net.Http.HttpCompletionOption]::ResponseHeadersRead
+        $reply = $client.GetAsync($Url, $headers).GetAwaiter().GetResult()
+        try {
+            if ([int]$reply.StatusCode -in 301, 302, 303, 307, 308) {
+                $uri = Get-ClarkAssetUri $reply.Headers.Location
+                $reply.Dispose()
+                $reply = $client.GetAsync($uri, $headers).GetAwaiter().GetResult()
+            }
+            if ($reply.StatusCode -ne [Net.HttpStatusCode]::OK) { throw "HTTP $([int]$reply.StatusCode) $Url" }
+            $source = $reply.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
+            if ($source.CanTimeout) { $source.ReadTimeout = 60000 }
+            $target = [IO.File]::Open($File, 'CreateNew', 'Write', 'None')
+            try { Copy-ClarkStream $source $target $Limit }
+            finally { $target.Dispose() }
+        } finally { $reply.Dispose() }
+    } finally { $client.Dispose() }
 }
-& $install @options
+
+function Get-ArchiveDigest([string] $ChecksumFile) {
+    $file = Get-BundlePath $ChecksumFile
+    if ((Get-Item -LiteralPath $file).Length -gt 1KB -or
+        [IO.File]::ReadAllText($file) -cnotmatch '\A([A-Fa-f0-9]{64})  CLARK-Server\.zip(\r?\n)?\z') {
+        throw 'В CLARK-Server.zip.sha256 ожидается одна сумма SHA-256 для CLARK-Server.zip.'
+    }
+    return $Matches[1].ToLowerInvariant()
+}
+
+function Test-ClarkArchive([string] $Archive, [string] $ChecksumFile) {
+    $digest = Get-ArchiveDigest $ChecksumFile
+    $file = Get-BundlePath $Archive
+    if ((Get-Item -LiteralPath $file).Length -gt 2GB -or
+        (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $digest) {
+        throw 'Не совпадает размер или SHA-256 архива CLARK-Server.zip.'
+    }
+    return $digest
+}
+
+# Сумма и ZIP могут обновиться между запросами. Обе загрузки выполняются
+# заново при несовпадении суммы. В сетевом режиме старой локальной сумме не доверяем.
+function Get-ClarkPackage([string] $Directory, [string] $Cache, [switch] $Offline) {
+    $base = 'https://github.com/y26084670-blip/clark-editor/releases/download/server-current/'
+    $name = 'CLARK-Server.zip'
+    $archive = Join-Path $Directory $name
+    $checksum = "$archive.sha256"
+    $local = Join-Path $Cache $name
+    if ($Offline) {
+        [IO.File]::Copy((Get-BundlePath "$local.sha256"), $checksum)
+        [IO.File]::Copy((Get-BundlePath $local), $archive)
+        return Test-ClarkArchive $archive $checksum
+    }
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        try {
+            Receive-ClarkFile ($base + $name + '.sha256') $checksum 1KB
+            $expected = Get-ArchiveDigest $checksum
+            if ([IO.File]::Exists($local) -and (Get-Item -LiteralPath $local -Force).Length -gt 0 -and
+                (Get-FileHash -LiteralPath (Get-BundlePath $local) -Algorithm SHA256).Hash -eq $expected) {
+                [IO.File]::Copy($local, $archive)
+            } else {
+                Receive-ClarkFile ($base + $name) $archive 2GB
+            }
+            return Test-ClarkArchive $archive $checksum
+        } catch {
+            if ($attempt -eq 3) { throw }
+            [IO.File]::Delete($archive)
+            [IO.File]::Delete($checksum)
+            Start-Sleep -Seconds 2
+        }
+    }
+}
+
+function Expand-ClarkArchive([string] $Archive, [string] $Directory) {
+    if ([IO.Directory]::Exists($Directory) -and (Get-ChildItem -LiteralPath $Directory -Force)) {
+        throw 'Временная папка для распаковки должна быть пустой.'
+    }
+    [void] [IO.Directory]::CreateDirectory($Directory)
+    $root = Get-BundlePath $Directory -Directory
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $zip = [IO.Compression.ZipFile]::OpenRead($Archive)
+    try {
+        [long] $remaining = 5GB
+        if ($zip.Entries.Count -lt 1 -or $zip.Entries.Count -gt 110000) { throw 'Недопустимое число файлов в архиве.' }
+        foreach ($entry in $zip.Entries) {
+            $name = $entry.FullName
+            if (!$name -or $name -match '^/|//|/$|[\\:*?"<>|\x00-\x1f]' -or
+                ($name -split '/' -match '([. ]$|^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])([.]|$))') -or
+                !$seen.Add($name)) {
+                throw "Недопустимый путь ZIP: $name"
+            }
+            if ($entry.PSObject.Properties['ExternalAttributes'] -and
+                (($entry.ExternalAttributes -band 0x410) -ne 0 -or
+                 (($entry.ExternalAttributes -shr 16) -band 0xf000) -notin @(0,0x8000))) {
+                throw "Недопустимый тип ZIP: $name"
+            }
+            $remaining -= $entry.Length
+            if ($remaining -lt 0) { throw 'Слишком большой объём распакованных файлов.' }
+            $path = [IO.Path]::Combine($root, $name)
+            [void] [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+            $source = $entry.Open()
+            try {
+                $target = [IO.File]::Open($path, 'CreateNew', 'Write', 'None')
+                try {
+                    Copy-ClarkStream $source $target $entry.Length
+                    if ($target.Length -ne $entry.Length) { throw "Повреждён файл $name." }
+                } finally { $target.Dispose() }
+            } finally { $source.Dispose() }
+        }
+    } finally { $zip.Dispose() }
+}
+
+function Invoke-ClarkBundle {
+    param([string] $Bundle, [string] $Drive, [hashtable] $Settings, [string] $Sha256,
+          [switch] $CheckOnly, [switch] $Repair, [switch] $ApplyConfig, [switch] $UseCurrent)
+
+    $bundle = Get-BundlePath $Bundle -Directory
+    $install = Get-BundlePath (Join-Path $bundle 'JobServer/Install-CaddyJobServer.ps1')
+    foreach ($file in 'server-bundle.json', 'JobServer/JobServer.exe', 'JobServer/Update-ClarkGui.ps1',
+                      'Editor/index.html', 'Editor/clark-gui.json', 'Viewer/index.html', 'Viewer/clark-gui.json') {
+        [void] (Get-BundlePath (Join-Path $bundle $file))
+    }
+    $options = @{
+        Drive      = $Drive
+        CaddyExe   = Get-BundlePath (Join-Path $bundle 'Caddy/caddy.exe')
+        EditorDist = Get-BundlePath (Join-Path $bundle 'Editor') -Directory
+        ViewerDist = Get-BundlePath (Join-Path $bundle 'Viewer') -Directory
+    }
+    if ($CheckOnly) { $options.CheckOnly = $true }
+    if ($Repair) { $options.Repair = $true }
+    if ($ApplyConfig) { $options.ApplyConfig = $true }
+    if ($Sha256) { $options.BundleSha256 = $Sha256 }
+    if ($UseCurrent) {
+        if ($ApplyConfig) { throw 'Укажите настройки для -ApplyConfig.' }
+        $options.UseCurrent = $true
+        & $install @options
+        return
+    }
+
+    $prefix = $bundle + [IO.Path]::DirectorySeparatorChar
+    $tls = Get-BundlePath $Settings.tlsDirectory -Directory
+    if ($tls -eq $bundle -or $tls.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Храните сертификаты и ключ в отдельной защищённой папке вне комплекта.'
+    }
+    $options.DnsName = $Settings.dnsName
+    $options.TlsCertificate = Get-BundlePath (Join-Path $tls 'server.pem')
+    $options.TlsKey = Get-BundlePath (Join-Path $tls 'server.key')
+    if ($Settings.accessMode -eq 'workstation') {
+        $table = Get-BundlePath $Settings.workstations
+        if ($table.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Храните настроенную таблицу рабочих мест вне распакованного комплекта.'
+        }
+        [void] (Get-BundlePath (Join-Path $bundle 'JobServer/Caddyfile.workstation'))
+        $options.Workstations = $table
+    } else {
+        if (!$Settings.groups.Count) { throw 'Укажите хотя бы одну доменную группу.' }
+        $root = Get-BundlePath (Join-Path $tls 'user-root.der')
+        $bytes = [IO.File]::ReadAllBytes($root)
+        if ([Security.Cryptography.X509Certificates.X509Certificate2]::GetCertContentType($bytes) -ne
+            [Security.Cryptography.X509Certificates.X509ContentType]::Cert) {
+            throw 'В user-root.der требуется один сертификат в формате DER.'
+        }
+        $cert = [Security.Cryptography.X509Certificates.X509Certificate2]::new($bytes)
+        try {
+            if ([Convert]::ToBase64String($cert.RawData) -cne [Convert]::ToBase64String($bytes)) {
+                throw 'В user-root.der требуется один двоичный сертификат DER без дополнительных данных.'
+            }
+            $sha = [Security.Cryptography.SHA256]::Create()
+            try { $options.ClientRootSha256 = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '') }
+            finally { $sha.Dispose() }
+        } finally { $cert.Dispose() }
+        $options.Groups = $Settings.groups
+    }
+    & $install @options
+}
+
+function New-PrivateFolder([string] $Path) {
+    if (Test-Path -LiteralPath $Path) { throw "Служебное имя занято: $Path" }
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($id in 'S-1-5-18', 'S-1-5-32-544') {
+        $sid = [Security.Principal.SecurityIdentifier]::new($id)
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+            $sid, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+    }
+    [void] [IO.Directory]::CreateDirectory($Path, $acl)
+    [void] (Get-BundlePath $Path -Directory)
+    if (!(Get-Acl -LiteralPath $Path).AreAccessRulesProtected) { throw "Проверьте права на $Path." }
+}
+
+# Задания SYSTEM могут исполнять только сценарии защищённой установки.
+# Права NT SERVICE на чтение и проход по каталогам разрешены.
+function Assert-ClarkScriptAccess([string] $Path, [switch] $Directory) {
+    $target = Get-BundlePath $Path -Directory:$Directory
+    $acl = Get-Acl -LiteralPath $target
+    $trusted = @('S-1-5-18', 'S-1-5-32-544')
+    $sid = [Security.Principal.SecurityIdentifier]
+    $write = [Security.AccessControl.FileSystemRights] 'Write, Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership'
+    if ($acl.GetOwner($sid).Value -notin $trusted) {
+        throw "Владельцем $target должна быть группа администраторов или SYSTEM."
+    }
+    foreach ($rule in $acl.GetAccessRules($true, $true, $sid)) {
+        if ($rule.AccessControlType -eq 'Allow' -and ($rule.FileSystemRights -band $write) -and
+            $rule.IdentityReference.Value -notin $trusted) {
+            throw "У посторонней учётной записи есть права записи в $target."
+        }
+    }
+}
+
+function Set-ClarkSchedule([string] $Root, [string] $Bundle, [hashtable] $Settings, [string] $Product) {
+    $name = "CLARK $Product"
+    $marker = 'CLARK / Install-ClarkServer.ps1'
+    $old = Get-ScheduledTask -TaskPath '\' | Where-Object { $_.TaskName -eq $name }
+    if ($old -and $old.Description -ne $marker) {
+        throw "Задача «$name» создана вручную. Проверьте её в Планировщике Windows."
+    }
+    if (!$Settings["autoUpdate$Product"]) {
+        if ($old) { Unregister-ScheduledTask -TaskName $name -TaskPath '\' -Confirm:$false }
+        return
+    }
+    Assert-ClarkScriptAccess $Root -Directory
+    $at = [DateTime]::ParseExact($Settings.updateTime, 'HH:mm', [Globalization.CultureInfo]::InvariantCulture)
+    if ($Product -eq 'GUI') {
+        $script = Join-Path $Root 'Update-ClarkGui.ps1'
+        $parameters = '-Drive ' + $Root.Substring(0,1) + ' -Apply'
+    } else {
+        # Планировщик не читает из исходной папки администратора даже сам установщик.
+        $at = $at.AddMinutes(30)
+        $folder = Join-Path $Root 'maintenance'
+        if (!(Test-Path -LiteralPath $folder)) { New-PrivateFolder $folder }
+        Assert-ClarkScriptAccess $folder -Directory
+        $script = Join-Path $folder 'Install-ClarkServer.ps1'
+        $source = Get-BundlePath (Join-Path $Bundle 'Install-ClarkServer.ps1')
+        $temp = Join-Path $folder ([guid]::NewGuid().ToString('N') + '.tmp')
+        [IO.File]::Copy($source, $temp)
+        try {
+            if (Test-Path -LiteralPath $script) {
+                Assert-ClarkScriptAccess $script
+                [IO.File]::Replace($temp, $script, [System.Management.Automation.Language.NullString]::Value)
+            } else { [IO.File]::Move($temp, $script) }
+        } finally { [IO.File]::Delete($temp) }
+        $parameters = '-NonInteractive'
+    }
+    Assert-ClarkScriptAccess $script
+    $program = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $arguments = '-NoProfile -NonInteractive -File "' + $script + '" ' + $parameters
+    $action = New-ScheduledTaskAction -Execute $program -Argument $arguments
+    $trigger = New-ScheduledTaskTrigger -Daily -At $at
+    [void] (Register-ScheduledTask -TaskName $name -TaskPath '\' -Description $marker -Action $action -Trigger $trigger -User 'SYSTEM' -RunLevel Highest -Force)
+    Write-Host "Задача «$name» настроена на $($at.ToString('HH:mm'))."
+}
+
+# Пишем локальную пару только после проверки. При ошибке второй операции
+# восстанавливаем первый файл. Установка от состояния кэша не зависит.
+function Save-ClarkPackage([string] $Directory, [string] $Cache) {
+    $zip = 'CLARK-Server.zip'
+    $saved = @()
+    try {
+        foreach ($name in $zip, "$zip.sha256") {
+            $source = Join-Path $Directory $name
+            $destination = Join-Path $Cache $name
+            if (Test-Path -LiteralPath $destination) {
+                [void] (Get-BundlePath $destination)
+                [IO.File]::Replace($source, $destination, "$source.bak")
+            } else {
+                [IO.File]::Move($source, $destination)
+            }
+            $saved += $name
+        }
+    } catch {
+        foreach ($name in $saved) {
+            $destination = Join-Path $Cache $name
+            $backup = Join-Path $Directory "$name.bak"
+            if ([IO.File]::Exists($backup)) {
+                [IO.File]::Replace($backup, $destination, [System.Management.Automation.Language.NullString]::Value)
+            } else { [IO.File]::Delete($destination) }
+        }
+        throw
+    }
+}
+
+function Resolve-ClarkSettings([string] $Folder, [switch] $NonInteractive, [switch] $CheckOnly) {
+    $file = Join-Path $Folder 'server-install.json'
+    if (Test-Path -LiteralPath $file) {
+        $settings = Read-ClarkSettings $file
+    } elseif ($NonInteractive) {
+        throw "Для первой установки или применения параметров подготовьте $file."
+    } else {
+        $settings = Request-ClarkSettings $file -CheckOnly:$CheckOnly
+    }
+    foreach ($name in 'tlsDirectory','workstations') {
+        if ($settings.ContainsKey($name)) { $settings[$name] = Join-Path $Folder $settings[$name] }
+    }
+    return $settings
+}
+
+function Invoke-ClarkSetup {
+    param([string] $Folder, [switch] $Offline, [switch] $NonInteractive, [switch] $CheckOnly,
+          [switch] $Repair, [switch] $ApplyConfig)
+
+    if ($PSVersionTable.PSEdition -ne 'Desktop' -or ![Environment]::Is64BitProcess) {
+        throw 'Требуется Windows PowerShell 5.1 x64.'
+    }
+    $folder = Get-BundlePath $Folder -Directory
+    $volume = [IO.Path]::GetPathRoot($folder)
+    if ($volume -notmatch '^[A-Za-z]:\\$' -or $folder -eq $volume) {
+        throw 'Поместите установщик в отдельную папку на локальном диске с clark.app.'
+    }
+    $drive = $volume.Substring(0,1).ToUpperInvariant()
+    $disk = [IO.DriveInfo]::new($volume)
+    if (!$disk.IsReady -or $disk.DriveType -ne 'Fixed' -or $disk.DriveFormat -ne 'NTFS') {
+        throw 'Для установки требуется локальный стационарный диск NTFS.'
+    }
+    $root = Join-Path $volume 'CLARK-Server'
+    $current = (Test-Path -LiteralPath (Join-Path $root 'web/appsettings.json')) -or
+               (Test-Path -LiteralPath (Join-Path $root '.clark-install.json'))
+    $maintenance = $folder -eq (Join-Path $root 'maintenance')
+    if ($maintenance) {
+        if (!$current -or $ApplyConfig) { throw 'Из папки maintenance разрешено только обновление действующей установки.' }
+        Assert-ClarkScriptAccess $root -Directory
+        Assert-ClarkScriptAccess $folder -Directory
+    } elseif ($folder -eq $root -or $folder.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Запускайте установку из отдельного каталога, например D:\ClarkServerInstall.'
+    }
+
+    $settings = $null
+    if (!$current -or $ApplyConfig) {
+        $settings = Resolve-ClarkSettings $folder -NonInteractive:$NonInteractive -CheckOnly:$CheckOnly
+    }
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $work = Join-Path $volume ('ci-' + [guid]::NewGuid().ToString('N').Substring(0,12))
+    New-PrivateFolder $work
+    try {
+        $digest = Get-ClarkPackage $work $folder -Offline:$Offline
+        $bundle = Join-Path $work 'src'
+        Expand-ClarkArchive (Join-Path $work 'CLARK-Server.zip') $bundle
+        $manifest = Get-BundlePath (Join-Path $bundle 'server-bundle.json')
+        $meta = [IO.File]::ReadAllText($manifest) | ConvertFrom-Json
+        if ($meta.tag -cne 'server-current' -or $meta.platform -cne 'win-x64' -or
+            $meta.commit -cnotmatch '\A[0-9a-f]{40}\z') {
+            throw 'Ожидается комплект server-current для Windows x64.'
+        }
+        Write-Host "CLARK Server $($meta.jobServer), Editor $($meta.editor.version), Viewer $($meta.viewer.version). SHA-256 $digest"
+        if (!$Offline -and !$CheckOnly) {
+            try { Save-ClarkPackage $work $folder }
+            catch { Write-Warning "Локальный архив не сохранён. $($_.Exception.Message)" }
+        }
+        $options = @{
+            Drive = $drive
+            Bundle = $bundle
+            Settings = $settings
+            Sha256 = $digest
+            UseCurrent = $current -and !$ApplyConfig
+            CheckOnly = $CheckOnly
+            ApplyConfig = $ApplyConfig
+            Repair = $Repair
+        }
+        $result = Invoke-ClarkBundle @options
+        if ($result -contains 'Deferred') { return 'Deferred' }
+        if (!$CheckOnly -and $settings) {
+            foreach ($product in 'GUI','Server') {
+                try { Set-ClarkSchedule $root $bundle $settings $product }
+                catch { Write-Warning "Проверьте расписание CLARK $product. $($_.Exception.Message)" }
+            }
+        }
+    } finally {
+        if ([IO.Directory]::Exists($work)) { [IO.Directory]::Delete($work, $true) }
+    }
+}
+
+if ($MyInvocation.InvocationName -eq '.') { return }
+if ($PSCmdlet.ParameterSetName -ne 'Automatic') {
+    # Совместимость с ручной командой из уже распакованного архива.
+    $settings = @{
+        dnsName = $DnsName
+        tlsDirectory = $TlsDirectory
+        accessMode = $PSCmdlet.ParameterSetName
+        workstations = $Workstations
+        groups = $Groups
+    }
+    $current = !$ApplyConfig -and [IO.File]::Exists($Drive + ':\CLARK-Server\web\appsettings.json')
+    $result = Invoke-ClarkBundle $PSScriptRoot $Drive $settings -CheckOnly:$CheckOnly -Repair:$Repair -ApplyConfig:$ApplyConfig -UseCurrent:$current
+    if ($result -contains 'Deferred') { exit 3 }
+    return $result
+}
+
+$journal = $false
+try {
+    if (!$CheckOnly) {
+        try {
+            $logs = Join-Path (Get-BundlePath $PSScriptRoot -Directory) 'logs'
+            if (!(Test-Path -LiteralPath $logs)) { New-PrivateFolder $logs }
+            Assert-ClarkScriptAccess $logs -Directory
+            $log = Join-Path $logs ('install-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '.log')
+            [void] (Start-Transcript -Path $log -NoClobber)
+            $journal = $true
+        } catch { Write-Warning "Журнал недоступен. $($_.Exception.Message)" }
+    }
+    $result = Invoke-ClarkSetup -Folder $PSScriptRoot @PSBoundParameters
+    if ($result -contains 'Deferred') { exit 3 }
+} finally {
+    if ($journal) { [void] (Stop-Transcript) }
+}

@@ -121,7 +121,14 @@ function Update-GuiTree([string] $Root, [bool] $Install) {
         if ([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) { throw "Обнаружена ссылка: $path" }
     }
     $work = $null
-    $lock = [IO.File]::Open((Join-Path $Root 'gui-update.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+    # The server installer uses this same lock for its whole switch, including rollback.
+    $lockPath = Join-Path $Root 'gui-update.lock'
+    if ((Test-Path -LiteralPath $lockPath) -and
+        ([IO.File]::GetAttributes($lockPath) -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Недопустимая ссылка на файл блокировки.'
+    }
+    try { $lock = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None') }
+    catch [IO.IOException] { throw 'Не удалось занять gui-update.lock. Проверьте, не выполняется ли установка сервера или обновление GUI.' }
     try {
         # Короткие имена сохраняют запас для путей примеров в Windows PowerShell 5.1.
         $suffix = [guid]::NewGuid().ToString('N').Substring(0,8)

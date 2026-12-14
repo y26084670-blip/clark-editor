@@ -1,5 +1,6 @@
 """Assemble the Windows LAN installer from a clean dotnet publish and released GUI builds."""
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
@@ -23,7 +24,10 @@ REQUIRED = {
     "Install-CaddyJobServer.ps1", "Update-ClarkGui.ps1",
 }
 ARCHIVE = "CLARK-Server.zip"
+TAG = "server-current"
+SETUP = ("Install-ClarkServer.ps1", "server-install.example.json", "workstations.example.json")
 OWNER = "y26084670-blip"
+DOWNLOAD = f"https://github.com/{OWNER}/clark-editor/releases/download/{TAG}"
 VERSION = re.compile(r"5\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 DEVICE = re.compile(r"^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(\.|$)", re.I)
 
@@ -123,7 +127,8 @@ def add_distribution(out, source, folder, digest, gui=None):
         for item in z.infolist():
             name = item.filename
             require(not name.lower().endswith((".key", ".pem", ".pfx", ".p12"))
-                    and (not gui or not {".git", "web.config", "caddyfile", "appsettings.json"}
+                    and (not gui or not {".git", "web.config", "caddyfile", "appsettings.json",
+                                         "server-install.json", "workstations.json"}
                          .intersection(name.casefold().split("/"))), f"Unexpected file {name}")
             with z.open(item) as src, out.open(f"{folder}/{name}", "w") as dst:
                 shutil.copyfileobj(src, dst, 1024 * 1024)
@@ -159,16 +164,15 @@ def add_job_server(out, published):
 
 
 def add_instructions(out, commit):
-    out.write(SERVER / "deployment/Install-ClarkServer.ps1", "Install-ClarkServer.ps1")
-    out.write(SERVER / "deployment/workstations.example.json", "workstations.example.json")
+    for name in SETUP:
+        out.write(SERVER / "deployment" / name, name)
     guide = (SERVER / "README.md").read_text(encoding="utf-8")
-    quick = ("CLARK Server для Windows x64. Первая установка\n\n"
-             "Шаг 1 завершён после проверки SHA-256 и распаковки архива. "
-             "Далее выполните шаги 2–4.\n"
-             "Подробности, настройка сертификатов и обновление GUI описаны в README.md.\n"
-             "Укажите свой диск, имя узла и рабочие места. Пример таблицы — workstations.example.json.\n\n")
-    quick += guide[guide.index('<a id="prepare">'):guide.index('<a id="github-build">')]
+    quick = ("CLARK Server для Windows x64. Установка и обновление\n\n"
+             "В архив уже входят Install-ClarkServer.ps1 и оба образца JSON. "
+             "Подробные инструкции приведены в README.md.\n\n")
+    quick += guide[guide.index('<a id="download-server">'):guide.index('<a id="github-build">')]
     quick = re.sub(r'<a id="[^"]+"></a>\n|^```\w*\n', '', quick, flags=re.M)
+    quick = re.sub(r"\[([^\]]+)\]\((https://[^)]+)\)", r"\1 (\2)", quick)
     quick = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", quick).replace("`", "").replace("**", "")
     quick = quick.replace("## ", "")
     out.writestr("START.txt", quick.replace("\n", "\r\n").encode("utf-8-sig"))
@@ -180,10 +184,11 @@ def add_instructions(out, commit):
 
 def package(published, inputs, output, tag, commit, editor_version):
     output.mkdir(parents=True, exist_ok=True)
-    require(re.fullmatch("server-[0-9]+-[0-9]+", tag) and re.fullmatch("[0-9a-f]{40}", commit),
+    require(tag == TAG and re.fullmatch("[0-9a-f]{40}", commit),
             "Expected a release tag and source commit")
     target = output / ARCHIVE
     meta = {"tag": tag, "commit": commit, "platform": "win-x64",
+            "builtAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "caddy": {"version": CADDY, "sha256": CADDY_SHA256, "url": CADDY_URL}}
     with tempfile.TemporaryDirectory(dir=output) as temp:
         staging = Path(temp) / ARCHIVE
@@ -204,14 +209,16 @@ def package(published, inputs, output, tag, commit, editor_version):
         staging.replace(target)
     digest = sha256(target)
     (output / (ARCHIVE + ".sha256")).write_text(f"{digest}  {ARCHIVE}\n", encoding="ascii")
+    for name in SETUP:
+        shutil.copyfile(SERVER / "deployment" / name, output / name)
     notes = (f"**Windows x64** · JobServer {meta['jobServer']} · Caddy {CADDY} · "
              f"Editor {meta['editor']['version']} · Viewer {meta['viewer']['version']}\n\n"
-             f"Скачайте **{ARCHIVE}** и файл SHA-256. Распакуйте в короткий путь "
-             "`D:\\Install\\Server` и откройте `START.txt`. "
-             "Для класса подготовьте таблицу рабочих мест, сертификат HTTPS и отдельно установленный Решатель. "
-             "Для установки из комплекта не требуется загрузка из интернета.\n\n"
-             f"[Инструкция](https://github.com/{OWNER}/clark-editor/blob/{commit}/server/README.md)"
-             f"\n\nSHA-256 `{digest}`\n")
+             f"Сохраните [Install-ClarkServer.ps1]({DOWNLOAD}/Install-ClarkServer.ps1) "
+             "в `D:\\ClarkServerInstall`. Для установки без интернета скачайте туда же "
+             f"[{ARCHIVE}]({DOWNLOAD}/{ARCHIVE}) и [SHA-256]({DOWNLOAD}/{ARCHIVE}.sha256). "
+             "Подготовьте таблицу рабочих мест, сертификат HTTPS и отдельно установленный Решатель.\n\n"
+             f"[Инструкция](https://github.com/{OWNER}/clark-editor/blob/{commit}/server/README.md)\n\n"
+             f"Сборка {meta['builtAt']} · commit `{commit}`\n\nSHA-256 `{digest}`\n")
     (output / "notes.md").write_text(notes, encoding="utf-8")
     print(notes)
 

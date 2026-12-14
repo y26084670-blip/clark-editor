@@ -8,6 +8,7 @@ using Clark.JobServer;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -23,6 +24,19 @@ void Check(bool valid, string description)
     Console.WriteLine($"PASS {++checks}: {description}");
 }
 
+// Run the same preflight as the installer, without starting either Windows service.
+static int CheckIdle(string path)
+{
+    var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
+    {
+        ArgumentList = { typeof(JobRepository).Assembly.Location, "--check-idle", path },
+        UseShellExecute = false
+    };
+    using var check = Process.Start(start)!;
+    check.WaitForExit();
+    return check.ExitCode;
+}
+
 try
 {
     DomainCertificateTests.Run();
@@ -31,8 +45,24 @@ try
     var workspace = new JobWorkspace(Path.Combine(root.FullName, "clark.jobs"));
     workspace.Initialize();
     var database = Path.Combine(workspace.Root, "queue.sqlite");
+    Check(CheckIdle(database) == 2 && !File.Exists(database), "Preflight never creates a missing database");
+    Check(CheckIdle("queue.sqlite") == 2, "Preflight rejects relative paths");
+    var invalid = Path.Combine(root.FullName, "другая база.sqlite");
+    File.WriteAllText(invalid, "damaged");
+    Check(CheckIdle(invalid) == 2 && File.ReadAllText(invalid) == "damaged", "Damaged queue blocks installation");
+    File.Delete(invalid);
+    using (var foreign = new SqliteConnection(new SqliteConnectionStringBuilder
+        { DataSource = invalid, Pooling = false }.ToString()))
+    {
+        foreign.Open();
+        using var create = foreign.CreateCommand();
+        create.CommandText = "CREATE TABLE jobs (status TEXT)";
+        create.ExecuteNonQuery();
+    }
+    Check(CheckIdle(invalid) == 2, "An unrelated database cannot pass as an empty queue");
     var repository = new JobRepository(database);
     repository.Initialize();
+    Check(CheckIdle(database) == 0, "Initialized empty queue permits installation");
     var solver = new SolverDiscovery(Path.Combine(root.FullName, "clark.app"));
     Check(solver.Read() is { Installed: false, Available: false }, "Absent server solver");
     void Install(string name, string content = "")
@@ -138,7 +168,21 @@ try
     Check(repository.List("anna").Count == 0, "Invalid submissions never enter the queue");
 
     var clientId = Guid.NewGuid().ToString();
-    var a = await Submit(first, clientId);
+    string a;
+    using (var keeper = new SqliteConnection(new SqliteConnectionStringBuilder
+        { DataSource = database, Pooling = false }.ToString()))
+    {
+        keeper.Open();
+        // Keep a reader on the initial snapshot so the writer cannot checkpoint the new job.
+        using var snapshot = keeper.BeginTransaction(deferred: true);
+        using var count = keeper.CreateCommand();
+        count.Transaction = snapshot;
+        count.CommandText = "SELECT count(*) FROM jobs";
+        Check(count.ExecuteScalar() is 0L, "WAL reader sees the original empty queue");
+        a = await Submit(first, clientId);
+        Check(count.ExecuteScalar() is 0L && CheckIdle(database) == 3,
+            "A queued job committed to the live WAL defers installation");
+    }
     var retry = await Submit(first, clientId);
     Check(a == retry && repository.List("anna").Count == 1, "Retry after a lost response does not duplicate work");
     await Rejected(first.PostAsync("/api/jobs", Upload(clientId, extra: "input3XX/new.txt")),
@@ -186,12 +230,16 @@ try
     Check(repository.Get("boris", b)?.Status == "FAILED", "Exit 0 without a summary cannot mark a skipped job successful");
     await VerifyDownload(second, b, "FAILED");
     var stopped = repository.ClaimNext("2.01.06")!;
+    Check(CheckIdle(database) == 3 && repository.Get("anna", c)?.Status == "RUNNING",
+        "A running job alone blocks installation without recovery or cancellation");
     var partial = Directory.CreateDirectory(Path.Combine(workspace.DirectoryFor(stopped), "output3XX"));
     File.WriteAllBytes(Path.Combine(partial.FullName, "field.h5"), [0, 2]);
     await JobCompletion.CompleteAsync(repository, workspace, stopped, null, true, "Interrupted");
     Check(repository.Get("anna", c)?.Status == "TERMINATED", "Interruption recorded outside the solver");
     await VerifyDownload(first, c, "TERMINATED");
     Check(repository.ClaimNext("2.01.06") == null, "No duplicate or pending items");
+    Check(CheckIdle(database) == 0 && repository.ReadyCount("boris") > 0,
+        "Finished jobs allow installation including pending receipt, failure and cancellation");
     // A restart reconciles a previous RUNNING job without launching it again.
     // The following two attempts exercise the real worker loop with a stub executable.
     var abandoned = await Submit(first);

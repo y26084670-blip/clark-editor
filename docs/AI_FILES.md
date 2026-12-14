@@ -1,6 +1,6 @@
 # Карта файлов и компонентов web-gui
 
-Обновлено: 2026-12-14 14:20 UTC+3.
+Обновлено: 2026-12-14 17:56 UTC+3.
 
 ## Интерактивная сцена «Лошадь», 4.90.0
 
@@ -131,7 +131,7 @@
 
 | Участок | Файлы в `server/JobServer/` |
 |---|---|
-| Запуск `--caddy`, `--worker` и IIS, проверка `--check-workstations`, сборка и конфигурация | `Program.cs`, `JobServer.csproj`, `appsettings.json` |
+| Запуск `--caddy`, `--worker` и IIS, проверки `--check-workstations` и [`--check-idle`](AI_JOB_SERVER.md#jobs-idle), сборка и конфигурация | `Program.cs`, `JobServer.csproj`, `appsettings.json` |
 | Проверка соединения с Caddy, режим доступа, личный сертификат для домена | `CaddyGateway.cs`, `DomainCertificate.cs` |
 | [Таблица рабочих мест](AI_JOB_SERVER.md#jobs-workstations), прямые запросы DNS и сопоставление адресов | [WorkstationDirectory.cs](../server/JobServer/WorkstationDirectory.cs) |
 | Владелец и контекст занятия, доменные группы, проверка установки и HTTP API | `WindowsIdentityService.cs`, `SolverDiscovery.cs`, `JobApi.cs` |
@@ -144,8 +144,10 @@
 | Развёртывание | Файлы в [server/deployment/](../server/deployment/) |
 |---|---|
 | Упаковка CLARK Server для GitHub Releases, проверка Caddy и пакетов GUI | [`package_server.py`](../server/deployment/package_server.py) |
-| Первая установка из корня распакованного комплекта | [`Install-ClarkServer.ps1`](../server/deployment/Install-ClarkServer.ps1) |
-| Сайт Caddy, служба API и обработчик очереди | `Install-CaddyJobServer.ps1`, `Caddyfile.workstation` для рабочих мест или `Caddyfile` для домена |
+| Обновление одного выпуска `server-current` | [`publish_server.py`](../server/deployment/publish_server.py) |
+| Параметры единого установщика | [server-install.example.json](../server/deployment/server-install.example.json) |
+| Получение и проверка архива, установка, обновление, расписание | [`Install-ClarkServer.ps1`](../server/deployment/Install-ClarkServer.ps1) |
+| Установка и восстановление Caddy, API и обработчика очереди | `Install-CaddyJobServer.ps1`, `Caddyfile.workstation` для рабочих мест или `Caddyfile` для домена |
 | Образец для администратора вне веб-корня | [workstations.example.json](../server/deployment/workstations.example.json) |
 | Проверка и отдельное обновление GUI для Caddy | `Update-ClarkGui.ps1` |
 | Установка варианта IIS | `Install-JobServer.ps1` |
@@ -155,6 +157,7 @@
 [проверки сертификатов](../server/JobServer.Tests/DomainCertificateTests.cs),
 [обновления GUI](../server/JobServer.Tests/Test-GuiUpdate.ps1),
 [упаковки](../server/JobServer.Tests/test_server_package.py),
+[публикации](../server/JobServer.Tests/test_server_publish.py),
 [установщика комплекта](../server/JobServer.Tests/Test-ServerInstaller.ps1) и
 [процесс CI](../.github/workflows/job-server.yml) описаны в [методике приёмки](AI_VERIFICATION.md#verification-job-server).
 

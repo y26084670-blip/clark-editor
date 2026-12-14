@@ -57,7 +57,7 @@ class ServerPackage(unittest.TestCase):
 
     def build(self):
         with contextlib.redirect_stdout(io.StringIO()):
-            bundle.package(self.job, self.root, self.out, "server-2-1", "a" * 40, "5.0.0")
+            bundle.package(self.job, self.root, self.out, "server-current", "a" * 40, "5.0.0")
 
     def rejected(self):
         with self.assertRaises((ValueError, KeyError, FileNotFoundError)):
@@ -77,11 +77,24 @@ class ServerPackage(unittest.TestCase):
                          "Editor/примеры/Пример 1/general.txt", "README.md"):
                 self.assertGreater(z.getinfo(name).file_size, 0)
             self.assertFalse(any(name.endswith("/workstations.json") for name in z.namelist()))
-            self.assertEqual(z.read("workstations.example.json"),
-                             (bundle.SERVER / "deployment/workstations.example.json").read_bytes())
-            self.assertIn("Install-ClarkServer.ps1", z.read("START.txt").decode("utf-8-sig"))
-            self.assertEqual(json.loads(z.read("server-bundle.json"))["tag"], "server-2-1")
+            for name in ("Install-ClarkServer.ps1", "server-install.example.json", "workstations.example.json"):
+                self.assertEqual(z.read(name), (self.out / name).read_bytes())
+                self.assertEqual(z.read(name), (bundle.SERVER / "deployment" / name).read_bytes())
+            self.assertNotIn("server-install.json", z.namelist())
+            for help_file in ("START.txt", "README.md"):
+                help_text = z.read(help_file).decode("utf-8-sig")
+                self.assertIn("Install-ClarkServer.ps1", help_text)
+                self.assertIn(bundle.DOWNLOAD + "/" + bundle.ARCHIVE, help_text)
+                self.assertIn(r"D:\ClarkServerInstall", help_text)
+            metadata = json.loads(z.read("server-bundle.json"))
+            self.assertEqual(metadata["tag"], "server-current")
+            self.assertEqual(metadata["commit"], "a" * 40)
+            self.assertTrue(metadata["builtAt"].endswith("+00:00"))
             self.assertEqual(json.loads(z.read("Editor/clark-deployment.json")), {"deployment": "internet"})
+
+    def test_versioned_tag_rejected(self):
+        with self.assertRaises(ValueError):
+            bundle.package(self.job, self.root, self.out, "server-2-1", "a" * 40, "5.0.0")
 
     def test_changed_caddy(self):
         (self.root / "caddy.zip").write_bytes(b"damaged")
@@ -99,7 +112,8 @@ class ServerPackage(unittest.TestCase):
         link = ZipInfo("link")
         link.external_attr = (stat.S_IFLNK | 0o777) << 16
         for path in ("../escape", "/absolute", "a:b", "a\\b", "aux.dat", "a./data", "INDEX.html",
-                     "INDEX.html/child", "dir/server.key", "web.config", "dir/appsettings.json", link):
+                     "INDEX.html/child", "dir/server.key", "web.config", "dir/appsettings.json",
+                     "dir/workstations.JSON", "server-install.json", link):
             with self.subTest(path=path):
                 self.gui("viewer", extra=[path])
                 self.rejected()

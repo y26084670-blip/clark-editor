@@ -1,0 +1,9 @@
+{
+  "dnsName": "clark.school.local",
+  "accessMode": "workstation",
+  "workstations": "workstations.json",
+  "tlsDirectory": "tls",
+  "autoUpdateGui": true,
+  "updateTime": "03:00",
+  "autoUpdateServer": false
+}

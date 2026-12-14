@@ -12,6 +12,48 @@ public sealed class JobRepository(string databasePath)
         DefaultTimeout = 30
     }.ToString();
 
+    // Independent of worker heartbeats, job owners and receipt status. Read the live WAL too.
+    public static bool IsQueueIdle(string path)
+    {
+        var file = new FileInfo(path);
+        if (!file.Exists || file.Length == 0 || (file.Attributes & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidDataException("Требуется существующий обычный файл базы очереди.");
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = file.FullName,
+            Mode = SqliteOpenMode.ReadOnly,
+            Pooling = false,
+            DefaultTimeout = 5
+        }.ToString());
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA quick_check(1)";
+        if (command.ExecuteScalar() is not "ok")
+            throw new InvalidDataException("Нарушена целостность базы очереди.");
+
+        // Check the schema used since JobServer 1.0 even when both tables are empty.
+        command.CommandText = """
+            SELECT sequence, id, owner, group_code, client_id, name, relative_path, status,
+                   submitted_at, started_at, finished_at, exit_code, message, solver_version, received_at
+            FROM jobs LIMIT 0;
+            SELECT id, heartbeat_ms FROM worker LIMIT 0;
+            """;
+        command.ExecuteNonQuery();
+        command.CommandText = """
+            SELECT coalesce(max(CASE
+                WHEN status IN ('COMPLETED', 'FAILED', 'TERMINATED') THEN 0
+                WHEN status IN ('QUEUED', 'RUNNING') THEN 1
+                ELSE 2 END), 0)
+            FROM jobs
+            """;
+        return command.ExecuteScalar() switch
+        {
+            0L => true,
+            1L => false,
+            _ => throw new InvalidDataException("Обнаружено неизвестное состояние задания.")
+        };
+    }
+
     public void Initialize()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(databasePath))!);

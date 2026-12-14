@@ -1,6 +1,6 @@
 # Clark E3D Editor
 
-Обновлено: 2026-12-14 14:20 UTC+3.
+Обновлено: 2026-12-14 17:56 UTC+3.
 
 [Открыть Editor](https://y26084670-blip.github.io/clark-editor/) · [Руководство CLARK](https://y26084670-blip.github.io/clark-editor/user-guide/index.html) · [Установить сервер в учебной сети](server/README.md)
 
@@ -40,7 +40,14 @@
 
 ## Сборка и развёртывание
 
-**Сервер учебной сети.** Скачайте [CLARK-Server.zip и контрольную сумму](https://github.com/y26084670-blip/clark-editor/releases?q=CLARK+Server) и выполните [шаги 1–4](server/README.md#download-server). В архив входят JobServer для Windows x64, Caddy, Editor, Viewer и сценарии установки и обновления GUI. Комплект можно перенести на сервер и установить без скачивания файлов из интернета.
+**Сервер учебной сети.** Сохраните установщик в `D:\ClarkServerInstall`.
+По [инструкции администратора](server/README.md#download-server) подготовьте параметры и
+запустите `.\Install-ClarkServer.ps1`. Для обновления используйте ту же команду.
+Для режима `-Offline` положите архив и файл суммы рядом с установщиком.
+
+- <https://github.com/y26084670-blip/clark-editor/releases/download/server-current/Install-ClarkServer.ps1>
+- <https://github.com/y26084670-blip/clark-editor/releases/download/server-current/CLARK-Server.zip>
+- <https://github.com/y26084670-blip/clark-editor/releases/download/server-current/CLARK-Server.zip.sha256>
 
 Администратор отдельно устанавливает Решатель на тот же логический диск и готовит сертификат HTTPS для сайта. В доверенной сети он заполняет [таблицу рабочих мест](server/README.md#workstations) с сетевым именем или фиксированным IP каждого ПК. Доменный режим остаётся доступен отдельно. [Сборка комплекта на GitHub](server/README.md#github-build) и публикация на Pages сами по себе не обновляют работающий сервер.
 
