@@ -122,6 +122,42 @@ public static class WorkstationDirectoryTests
         Check((await stalled.ResolveAsync(other, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(6)))?.Name == "PC02"
             && await stalled.ResolveAsync(seat, CancellationToken.None) == null, "DNS timeout is bounded and fail-closed");
 
+        const string local = """
+            {"schemaVersion":1,"rooms":[{"room":"A101","stations":[{"name":"PC01","local":true}]}]}
+            """;
+        File.WriteAllText(path, local);
+        WorkstationDirectory.ValidateFile(path);
+        IPAddress[] interfaces = [seat, ipv6];
+        var localStation = new StationInfo("A101", "PC01", "main", null, null);
+        int previousCalls = calls;
+        directory = new WorkstationDirectory(path, Lookup, () => ms, () => interfaces);
+        Check(await Identify(IPAddress.Loopback) == localStation && await Identify(IPAddress.IPv6Loopback) == localStation
+            && await Identify(IPAddress.Loopback.MapToIPv6()) == localStation, "one local seat for both loopbacks");
+        Check(await Identify(seat.MapToIPv6()) == localStation && await Identify(ipv6) == localStation
+            && await Identify(other) == null && await Identify(IPAddress.Parse("127.0.0.2")) == null && calls == previousCalls,
+            "only active server addresses match local without DNS");
+        interfaces = [other.MapToIPv6(), next];
+        Check(await Identify(seat) == null && await Identify(ipv6) == null && await Identify(other) == localStation,
+            "interface changes take effect immediately during the DNS cache interval");
+        answers["pc01.class.example"] = [next, IPAddress.IPv6Loopback];
+        var mixed = example.Replace("\"dns\":\"offline.class.example\"", "\"local\":true");
+        File.WriteAllText(path, mixed);
+        Check(await Identify(next) == null && await Identify(other) == null && await Identify(IPAddress.IPv6Loopback) == null
+            && (await Identify(IPAddress.Loopback))?.Name == "PC03", "local collisions with DNS and static IP deny each shared address");
+        interfaces = [seat];
+        Check((await Identify(next))?.Name == "Pc01" && (await Identify(other))?.Name == "PC02"
+            && (await Identify(seat))?.Name == "PC03", "local collisions are recomputed without caching old interface addresses");
+        directory = new WorkstationDirectory(path, Lookup, () => ms, () => throw new SocketException());
+        Check(await Identify(other) == null && (await Identify(IPAddress.Loopback))?.Name == "PC03",
+            "an interface query failure cannot grant a potentially shared address");
+        File.WriteAllText(path, example);
+        Check(await Identify(IPAddress.Loopback) == null, "removing the local seat immediately revokes local access");
+
+        Invalid(mixed.Replace("\"ip\":\"2001:db8::1\"", "\"local\":true"), "duplicate local across rooms");
+        Invalid(local.Replace("true", "true,\"ip\":\"192.0.2.10\""), "local with IP");
+        Invalid(local.Replace("true", "true,\"dns\":\"PC01\""), "local with DNS");
+        foreach (string value in new[] { "false", "null", "1", "\"true\"" })
+            Invalid(local.Replace("true", value), $"invalid local value {value}");
         Invalid("", "empty table");
         Invalid(example.Replace("\"rooms\"", "\"rooms\":[],\"rooms\""), "duplicate JSON property");
         Invalid(example.Replace("\"room\"", "\"Room\""), "unknown property");

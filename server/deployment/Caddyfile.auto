@@ -1,0 +1,38 @@
+{
+	admin off
+	persist_config off
+	auto_https disable_redirects
+	skip_install_trust
+	storage file_system "__BASE__/pki"
+}
+
+https://__HOST__, https://localhost {
+	# The trusted classroom connects directly. A client certificate is not requested.
+	tls internal
+
+	@remoteLoopback {
+		host localhost
+		not remote_ip 127.0.0.1 ::1
+	}
+	handle @remoteLoopback {
+		respond 403
+	}
+
+	header X-Content-Type-Options nosniff
+	@api path /api /api/*
+	handle @api {
+		reverse_proxy 127.0.0.1:5180 {
+			header_up X-Clark-Proxy "__SECRET__"
+			header_up -X-Clark-Cert
+			header_up X-Clark-Peer {http.request.remote.host}
+		}
+	}
+
+	handle {
+		root * "__BASE__/www"
+		redir / /clark-editor/ 302
+		encode zstd gzip
+		header Cache-Control "no-cache"
+		file_server
+	}
+}

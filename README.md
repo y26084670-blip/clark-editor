@@ -1,6 +1,6 @@
 # Clark E3D Editor
 
-Обновлено: 2026-12-14 17:56 UTC+3.
+Обновлено: 2026-12-14 20:04 UTC+3.
 
 [Открыть Editor](https://y26084670-blip.github.io/clark-editor/) · [Руководство CLARK](https://y26084670-blip.github.io/clark-editor/user-guide/index.html) · [Установить сервер в учебной сети](server/README.md)
 
@@ -42,14 +42,25 @@
 
 **Сервер учебной сети.** Сохраните установщик в `D:\ClarkServerInstall`.
 По [инструкции администратора](server/README.md#download-server) подготовьте параметры и
-запустите `.\Install-ClarkServer.ps1`. Для обновления используйте ту же команду.
+запустите `.\Install-ClarkServer.ps1` от имени администратора. На одном ПК
+достаточно принять оба ответа клавишей Enter. Для обновления используйте ту же команду.
+Если установка остановилась из-за отсутствия `tls`, [замените скрипт](server/README.md#resume-setup).
 Для режима `-Offline` положите архив и файл суммы рядом с установщиком.
 
 - <https://github.com/y26084670-blip/clark-editor/releases/download/server-current/Install-ClarkServer.ps1>
+- <https://github.com/y26084670-blip/clark-editor/releases/download/server-current/Install-ClarkTrust.ps1>
 - <https://github.com/y26084670-blip/clark-editor/releases/download/server-current/CLARK-Server.zip>
 - <https://github.com/y26084670-blip/clark-editor/releases/download/server-current/CLARK-Server.zip.sha256>
 
-Администратор отдельно устанавливает Решатель на тот же логический диск и готовит сертификат HTTPS для сайта. В доверенной сети он заполняет [таблицу рабочих мест](server/README.md#workstations) с сетевым именем или фиксированным IP каждого ПК. Доменный режим остаётся доступен отдельно. [Сборка комплекта на GitHub](server/README.md#github-build) и публикация на Pages сами по себе не обновляют работающий сервер.
+Решатель администратор устанавливает на тот же логический диск. В режиме
+рабочих мест Caddy может сам выпустить сертификаты. На сервере установщик
+автоматически настраивает доверие. Проверка доступна по адресу
+`https://localhost/clark-editor/`. Для класса заполните [таблицу рабочих мест](server/README.md#workstations)
+и [настройте доверие](server/README.md#trust) на каждом учебном ПК.
+[Собственные сертификаты](server/README.md#certificates) и
+[доменный доступ](server/README.md#domain-caddy) поддерживаются отдельно.
+
+[Сборка комплекта на GitHub](server/README.md#github-build) и публикация на Pages сами по себе не обновляют работающий сервер.
 
 **Разработка и сборка Editor из исходников**
 

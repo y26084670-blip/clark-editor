@@ -53,6 +53,11 @@ def publish(folder, commit, api=github):
 
     assert_current()
     hashes = {name: "sha256:" + sha256(folder / name) for name in FILES}
+
+    def verified(item, name):
+        return (item.get("state") == "uploaded" and item.get("digest") == hashes[name]
+                and item.get("size") == (folder / name).stat().st_size)
+
     with ZipFile(folder / ARCHIVE) as archive:
         manifest = json.loads(archive.read("server-bundle.json"))
         require(manifest["commit"] == commit and manifest["tag"] == TAG, "Wrong bundle source")
@@ -74,15 +79,14 @@ def publish(folder, commit, api=github):
         staged = {}
         # Complete and verify the transfers before touching any live name.
         for name in FILES:
-            if previous.get(name, {}).get("digest") == hashes[name]:
+            if verified(previous.get(name, {}), name):
                 continue
             temporary = f"next-{nonce}-{name}"
             endpoint = path + "/assets?" + urlencode({"name": temporary})
             item = api("POST", endpoint, upload=folder / name)
             asset = f"releases/assets/{item['id']}"
             rollback.callback(api, "DELETE", asset)
-            require(item["state"] == "uploaded" and item["digest"] == hashes[name]
-                    and item["size"] == (folder / name).stat().st_size, f"Bad upload: {name}")
+            require(verified(item, name), f"Bad upload: {name}")
             staged[name] = (asset, temporary)
 
         # Only one workflow can enter this section. Guard against reruns of old commits.
@@ -95,8 +99,9 @@ def publish(folder, commit, api=github):
             rollback.callback(api, "PATCH", asset, name=temporary)
             api("PATCH", asset, name=name)
         current = api("GET", path)
-        live = {item["name"]: item.get("digest") for item in current["assets"] if item["state"] == "uploaded"}
-        require(all(live.get(name) == hashes[name] for name in FILES), "Release asset verification failed")
+        live = {item["name"]: item for item in current["assets"]}
+        require(all(verified(live.get(name, {}), name) for name in FILES), "Release asset verification failed")
+        assert_current()
         if not release["draft"]:
             rollback.callback(api, "PATCH", path, name=release["name"], body=release["body"], make_latest="false")
         api("PATCH", path, name=TITLE, body=notes, draft=False, make_latest="false")

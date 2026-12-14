@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -10,12 +11,13 @@ public sealed record StationInfo(string Room, string Name, string Lesson, string
 // Only the administrator supplies host names. Neither the browser nor reverse DNS selects an owner.
 public sealed class WorkstationDirectory
 {
-    private sealed record Entry(StationInfo Station, string? Dns, IPAddress? Ip);
-    private sealed record Snapshot(byte[] Table, long Start, Dictionary<IPAddress, StationInfo?> Map);
+    private sealed record Entry(StationInfo Station, string? Dns, IPAddress? Ip, bool Local = false);
+    private sealed record Snapshot(byte[] Table, long Start, Dictionary<IPAddress, StationInfo?> Map, StationInfo? Local);
 
     private readonly string path;
     private readonly Func<string, CancellationToken, Task<IPAddress[]>> lookup;
     private readonly Func<long> milliseconds;
+    private readonly Func<IEnumerable<IPAddress>> localAddresses;
     private readonly SemaphoreSlim refresh = new(1, 1);
     private Snapshot? current;
 
@@ -23,11 +25,12 @@ public sealed class WorkstationDirectory
         : this(path, Dns.GetHostAddressesAsync, () => Environment.TickCount64) { }
 
     public WorkstationDirectory(string path, Func<string, CancellationToken, Task<IPAddress[]>> lookup,
-        Func<long> milliseconds)
+        Func<long> milliseconds, Func<IEnumerable<IPAddress>>? localAddresses = null)
     {
         this.path = Path.GetFullPath(path);
         this.lookup = lookup;
         this.milliseconds = milliseconds;
+        this.localAddresses = localAddresses ?? ActiveAddresses;
     }
 
     public static void ValidateFile(string path) => Parse(ReadTable(path));
@@ -60,13 +63,20 @@ public sealed class WorkstationDirectory
                 var entries = Parse(bytes);
                 var map = await ResolveNamesAsync(entries);
                 if (!bytes.AsSpan().SequenceEqual(ReadTable(path))) return null;
-                current = new(bytes, now, map);
+                current = new(bytes, now, map, entries.SingleOrDefault(e => e.Local)?.Station);
             }
             token.ThrowIfCancellationRequested();
-            return current.Map.GetValueOrDefault(Normalize(peer));
+            var ip = Normalize(peer);
+            // Interface addresses can change during the DNS cache lifetime. Never cache
+            // this match or authorize a peer also claimed by another station.
+            if (current.Local is { } local && (IsLocalLoopback(ip) ||
+                (IsUnicast(ip) && localAddresses().Any(address => ip.Equals(Normalize(address))))))
+                return current.Map.ContainsKey(ip) ? null : local;
+            return current.Map.GetValueOrDefault(ip);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
-            or System.Security.SecurityException)
+            or System.Security.SecurityException or NetworkInformationException or SocketException
+            or PlatformNotSupportedException)
         {
             current = null;
             return null;
@@ -76,6 +86,15 @@ public sealed class WorkstationDirectory
 
     private static IPAddress Normalize(IPAddress address) =>
         address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+
+    internal static bool IsLocalLoopback(IPAddress address) =>
+        IPAddress.Loopback.Equals(Normalize(address)) || IPAddress.IPv6Loopback.Equals(address);
+
+    private static IEnumerable<IPAddress> ActiveAddresses() =>
+        NetworkInterface.GetAllNetworkInterfaces()
+            .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+            .SelectMany(n => n.GetIPProperties().UnicastAddresses)
+            .Select(u => u.Address);
 
     private static bool IsUnicast(IPAddress ip) => ip.AddressFamily == AddressFamily.InterNetwork
         ? ip.GetAddressBytes()[0] is > 0 and < 224
@@ -116,6 +135,9 @@ public sealed class WorkstationDirectory
 
     private static readonly Regex Code = new(@"\A[A-Za-z0-9][A-Za-z0-9_-]{0,31}\z");
     private static readonly Regex Label = new(@"\A[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\z");
+
+    internal static bool IsDnsName(string host) => host.Length <= 253 && !IPAddress.TryParse(host, out _) &&
+        host.Split('.').All(part => Label.IsMatch(part));
 
     private static void Fields(JsonElement item, params string[] names)
     {
@@ -163,6 +185,7 @@ public sealed class WorkstationDirectory
             var hosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var addresses = new HashSet<IPAddress>();
             var result = new List<Entry>();
+            bool hasLocal = false;
             foreach (var item in Items(root, "rooms"))
             {
                 Fields(item, "room", "lesson", "group", "details", "stations");
@@ -173,18 +196,27 @@ public sealed class WorkstationDirectory
                 foreach (var place in Items(item, "stations"))
                 {
                     if (result.Count >= 1024) throw new InvalidDataException("Превышен предел 1024 рабочих мест.");
-                    Fields(place, "name", "dns", "ip");
+                    Fields(place, "name", "dns", "ip", "local");
                     var station = new StationInfo(room, Id(place, "name"), lesson, group, details);
                     var id = $"{room}/{station.Name}";
                     if (!names.Add(station.Name)) throw new InvalidDataException($"Повторяется рабочее место {id}.");
                     string? dns = Text(place, "dns"), ip = Text(place, "ip");
+                    if (place.TryGetProperty("local", out var local))
+                    {
+                        if (local.ValueKind != JsonValueKind.True || dns != null || ip != null)
+                            throw new InvalidDataException($"Для {id} допустимо только local=true без dns и ip.");
+                        if (hasLocal)
+                            throw new InvalidDataException("В таблице допускается только одно рабочее место с local=true.");
+                        result.Add(new(station, null, null, true));
+                        hasLocal = true;
+                        continue;
+                    }
                     if ((dns == null) == (ip == null))
-                        throw new InvalidDataException($"Для {id} укажите ровно одно поле dns или ip.");
+                        throw new InvalidDataException($"Для {id} укажите один вариант — dns, ip или local=true.");
                     if (dns != null)
                     {
                         string host = dns.EndsWith('.') ? dns[..^1] : dns;
-                        if (host.Length > 253 || IPAddress.TryParse(host, out _) ||
-                            host.Split('.').Any(part => !Label.IsMatch(part)))
+                        if (!IsDnsName(host))
                             throw new InvalidDataException($"Недопустимое DNS-имя для {id}.");
                         if (!hosts.Add(host)) throw new InvalidDataException($"Повторяется DNS-имя для {id}.");
                         result.Add(new(station, dns, null));

@@ -1,6 +1,7 @@
 {
-  "dnsName": "clark.school.local",
+  "dnsName": "auto",
   "accessMode": "workstation",
+  "certificateMode": "auto",
   "workstations": "workstations.json",
   "tlsDirectory": "tls",
   "autoUpdateGui": true,

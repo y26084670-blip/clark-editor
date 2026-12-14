@@ -5,8 +5,9 @@
 Установка и обновление CLARK для доверенного класса или домена Windows.
 .DESCRIPTION
 Запускать из распакованного автономного комплекта win-x64 в Windows PowerShell
-5.1 x64. Нужны выпуски GUI 5.x (Editor от 5.1 для рабочих мест), Caddy, сертификат узла с цепочкой
-и ключ в PEM, установленный на том же диске Решатель. Доступ к ключу ограничьте заранее.
+5.1 x64. Нужны выпуски GUI 5.x (Editor от 5.1 для рабочих мест), Caddy и Решатель на том же диске.
+Для автоматического HTTPS используйте -CertificateMode auto с -Workstations.
+Для внешнего сертификата передайте цепочку и ключ в PEM. Ограничьте доступ к ключу.
 Для рабочих мест передайте -Workstations с путём к таблице администратора.
 Для домена нужны -Groups и -ClientRootSha256 с отпечатком корня AD CS.
 При обновлении сохраняются действующая конфигурация и очередь. Для изменения настроек
@@ -17,14 +18,15 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[A-Za-z]$')][string] $Drive,
     [Parameter(Mandatory, ParameterSetName='Domain')][Parameter(Mandatory, ParameterSetName='Workstation')][string] $DnsName,
     [Parameter(Mandatory)][string] $CaddyExe,
-    [Parameter(Mandatory, ParameterSetName='Domain')][Parameter(Mandatory, ParameterSetName='Workstation')][string] $TlsCertificate,
-    [Parameter(Mandatory, ParameterSetName='Domain')][Parameter(Mandatory, ParameterSetName='Workstation')][string] $TlsKey,
+    [Parameter(Mandatory, ParameterSetName='Domain')][Parameter(ParameterSetName='Workstation')][string] $TlsCertificate,
+    [Parameter(Mandatory, ParameterSetName='Domain')][Parameter(ParameterSetName='Workstation')][string] $TlsKey,
     [Parameter(Mandatory, ParameterSetName='Domain')][ValidatePattern('^[a-fA-F0-9]{64}$')][string] $ClientRootSha256,
     [Parameter(Mandatory, ParameterSetName='Domain')][hashtable] $Groups,
     [Parameter(Mandatory, ParameterSetName='Workstation')][string] $Workstations,
     [Parameter(Mandatory)][string] $EditorDist,
     [Parameter(Mandatory)][string] $ViewerDist,
     [Parameter(Mandatory, ParameterSetName='Current')][switch] $UseCurrent,
+    [ValidateSet('auto','external')][string] $CertificateMode = 'external',
     [switch] $Repair,
     [switch] $CheckOnly,
     [switch] $ApplyConfig,
@@ -71,14 +73,14 @@ function Get-GuiFolder {
     }
     $prefix = $folder.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
     if ($base.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -or
-        $TlsKey.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -or
+        ($TlsKey -and $TlsKey.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) -or
         ($byStation -and $Workstations.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase))) {
         throw 'Храните сервер, закрытый ключ и таблицу рабочих мест вне публикуемых каталогов.'
     }
     if (Get-ChildItem -LiteralPath $folder -Recurse -Force | Where-Object {
         ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-        $_.Name -in @('server-install.json', 'Caddyfile', 'Caddyfile.workstation', 'workstations.json', 'appsettings.json', 'web.config', '.git') -or
-        $_.Extension -in @('.pem', '.key', '.pfx', '.p12')
+        $_.Name -in @('server-install.json', 'Caddyfile', 'Caddyfile.workstation', 'Caddyfile.auto', 'Install-ClarkTrust.ps1', '.clark-root.sha256', 'workstations.json', 'appsettings.json', 'web.config', '.git') -or
+        $_.Extension -in @('.pem', '.key', '.pfx', '.p12', '.cer', '.crt')
     } | Select-Object -First 1) { throw "В $folder обнаружена ссылка или служебный файл." }
     return $folder
 }
@@ -210,6 +212,7 @@ function Restore-ServerFiles($Journal) {
 function Confirm-ClarkServer([string] $SiteName) {
     # Check the expected Windows services and the public path through TLS and
     # Caddy. Never send the proxy secret to a health-check address.
+    if ($autoTls) { $SiteName = 'localhost' }
     $lastFailure = ''
     for ($i = 0; $i -lt 12; $i++) {
         try {
@@ -271,6 +274,57 @@ function New-PrivateServerRoot([string] $Path) {
     } else { [void] [IO.Directory]::CreateDirectory($Path, $acl) }
     Assert-PrivateServerRoot $Path
 }
+function Test-NewAuthority([string] $Root, [bool] $PreviouslyAuto, $Previous) {
+    $hasPki = Test-Path -LiteralPath (Join-Path $Root 'pki')
+    $hasPin = Test-Path -LiteralPath (Join-Path $Root '.clark-root.sha256')
+    if ($hasPki -and $hasPin) { return $false }
+    if ($hasPki -or $hasPin -or $PreviouslyAuto -or (Test-Path -LiteralPath (Join-Path $Root 'CLARK-RootCA.cer')) -or
+        ($Previous -and $Previous.PSObject.Properties['rootSha256'])) {
+        throw 'Хранилище pki или отпечаток утрачены. Восстановите их из защищённой копии. Новый корень не создавался.'
+    }
+    return $true
+}
+
+function Read-Authority([string] $Root) {
+    $folder = Join-Path $Root 'pki/pki/authorities/local'
+    $key = Get-PlainPath (Join-Path $folder 'root.key')
+    if ((Get-Item -LiteralPath $key -Force).Length -lt 1) { throw 'Не найден закрытый ключ корневого центра CLARK.' }
+    return Read-ClarkRootCertificate -Path (Get-PlainPath (Join-Path $folder 'root.crt'))
+}
+
+function Get-AuthorityPin([string] $Root) {
+    $file = Get-PlainPath (Join-Path $Root '.clark-root.sha256')
+    $pin = [IO.File]::ReadAllText($file).Trim()
+    $certificate = Read-Authority $Root
+    try { Assert-ClarkRootHash $certificate $pin }
+    finally { $certificate.Dispose() }
+    return $pin
+}
+
+function Export-Authority([string] $Next) {
+    $location = if ($freshCa) { $Next } else { $base }
+    $certificate = Read-Authority $location
+    try {
+        if ($freshCa) {
+            $pin = Get-ClarkRootSha256 $certificate
+            [IO.File]::WriteAllText((Join-Path $Next '.clark-root.sha256'), $pin, $utf8)
+        } else { Assert-ClarkRootHash $certificate $priorPin }
+        [IO.File]::WriteAllBytes((Join-Path $Next 'CLARK-RootCA.cer'), $certificate.RawData)
+    } finally { $certificate.Dispose() }
+    Copy-Item -LiteralPath $trustScript -Destination $Next
+}
+
+function Install-ServerTrust([string] $Root, [string] $Expected) {
+    $pin = Get-AuthorityPin $Root
+    if ($Expected -and $Expected -ine $pin) { throw 'Во время установки изменился отпечаток корня CLARK.' }
+    $export = Get-PlainPath (Join-Path $Root 'CLARK-RootCA.cer')
+    $certificate = Read-ClarkRootCertificate -Path $export
+    try {
+        $added = Install-ClarkRootTrust -Certificate $certificate -Sha256 $pin
+        return @{ Certificate = $certificate; Sha256 = $pin; Added = $added }
+    } catch { $certificate.Dispose(); throw }
+}
+
 $volume = $Drive.ToUpperInvariant() + ':\'
 $disk = [IO.DriveInfo]::new($volume)
 if (-not $disk.IsReady -or $disk.DriveType -ne 'Fixed' -or $disk.DriveFormat -ne 'NTFS') {
@@ -328,6 +382,7 @@ if (!$installed -and ($UseCurrent -or $registered.Count -or $Repair)) {
 }
 Assert-ServerPorts $registered
 $previous = $null
+$wasAuto = $false
 if ($installed) {
     Assert-PrivateServerRoot $base
     foreach ($dir in $web, $worker, $caddy, $jobs) { [void] (Get-PlainPath $dir -Directory) }
@@ -345,11 +400,22 @@ if ($installed) {
     if ($registered.Count -ne $services.Count -and !$Repair) {
         throw 'Часть служб CLARK отсутствует. Для их восстановления укажите -Repair.'
     }
+    if ($live.Caddy.PSObject.Properties['CertificateMode']) {
+        if ($live.Caddy.CertificateMode -cnotin 'auto','external') { throw 'Проверьте Caddy.CertificateMode.' }
+        $wasAuto = $live.Caddy.CertificateMode -ceq 'auto'
+    }
     if (!$ApplyConfig) {
         $UseCurrent = $true
-        $DnsName = $live.AllowedHosts
-        $TlsCertificate = "$caddy\server.pem"
-        $TlsKey = "$caddy\server.key"
+        if ($wasAuto) {
+            $CertificateMode = 'auto'
+            $DnsName = $live.AllowedHosts.Split(';')[0]
+            $TlsCertificate = $TlsKey = $null
+        } else {
+            $CertificateMode = 'external'
+            $DnsName = $live.AllowedHosts
+            $TlsCertificate = "$caddy\server.pem"
+            $TlsKey = "$caddy\server.key"
+        }
         $byStation = $null -ne $live.Caddy.PSObject.Properties['AccessMode'] -and $live.Caddy.AccessMode -ceq 'workstation'
         if ($byStation) { $Workstations = "$web\workstations.json" }
         else {
@@ -360,7 +426,13 @@ if ($installed) {
         [void] (Get-PlainPath "$caddy\Caddyfile")
     } elseif ($UseCurrent) { throw 'Для -ApplyConfig нужны явные параметры.' }
 }
-$templateName = if ($byStation) { 'Caddyfile.workstation' } else { 'Caddyfile' }
+$autoTls = $CertificateMode -eq 'auto'
+if ($autoTls -and (!$byStation -or $TlsCertificate -or $TlsKey)) {
+    throw 'Автоматический HTTPS доступен для рабочих мест без внешней пары PEM.'
+}
+$allowedHosts = if ($autoTls -and $DnsName -ine 'localhost') { "$DnsName;localhost" } else { $DnsName }
+if ($UseCurrent -and $live.AllowedHosts -ine $allowedHosts) { throw 'Проверьте имена узлов в AllowedHosts.' }
+$templateName = if ($autoTls) { 'Caddyfile.auto' } elseif ($byStation) { 'Caddyfile.workstation' } else { 'Caddyfile' }
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 if ([Uri]::CheckHostName($DnsName) -ne [UriHostNameType]::Dns -or $DnsName -notmatch '^[A-Za-z0-9.-]+$') {
     throw 'Укажите DNS-имя узла без протокола и порта.'
@@ -379,18 +451,33 @@ if ($byStation) {
 }
 
 $CaddyExe = Get-PlainPath $CaddyExe
-$TlsCertificate = Get-PlainPath $TlsCertificate
-$TlsKey = Get-PlainPath $TlsKey
-$leaf = [regex]::Match([IO.File]::ReadAllText($TlsCertificate),
-    '(?s)-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----')
-if (-not $leaf.Success) { throw 'Ожидается сертификат сайта в PEM.' }
-$cert = [Security.Cryptography.X509Certificates.X509Certificate2]::new(
-    [Convert]::FromBase64String($leaf.Groups[1].Value))
-try {
-    if (-not (Test-Certificate -Cert $cert -Policy SSL -DNSName "dns=$DnsName")) {
-        throw "Проверьте срок действия, имя и цепочку доверия сертификата $DnsName."
+$freshCa = $false
+$priorPin = $null
+if ($autoTls) {
+    $trustScript = Get-PlainPath "$PSScriptRoot\Install-ClarkTrust.ps1"
+    . $trustScript
+    $freshCa = Test-NewAuthority $base $wasAuto $previous
+    if (!$freshCa) {
+        $priorPin = Get-AuthorityPin $base
+        if ($previous -and $previous.PSObject.Properties['rootSha256'] -and $previous.rootSha256 -ine $priorPin) {
+            throw 'Изменился закреплённый отпечаток корневого сертификата. Восстановите прежнее хранилище pki.'
+        }
     }
-} finally { $cert.Dispose() }
+} else {
+    if (!$TlsCertificate -or !$TlsKey) { throw 'Укажите -TlsCertificate и -TlsKey для внешнего HTTPS.' }
+    $TlsCertificate = Get-PlainPath $TlsCertificate
+    $TlsKey = Get-PlainPath $TlsKey
+    $leaf = [regex]::Match([IO.File]::ReadAllText($TlsCertificate),
+        '(?s)-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----')
+    if (-not $leaf.Success) { throw 'Ожидается сертификат сайта в PEM.' }
+    $cert = [Security.Cryptography.X509Certificates.X509Certificate2]::new(
+        [Convert]::FromBase64String($leaf.Groups[1].Value))
+    try {
+        if (-not (Test-Certificate -Cert $cert -Policy SSL -DNSName "dns=$DnsName")) {
+            throw "Проверьте срок действия, имя и цепочку доверия сертификата $DnsName."
+        }
+    } finally { $cert.Dispose() }
+}
 
 if (!$byStation) {
     $hash = [Security.Cryptography.SHA256]::Create()
@@ -430,7 +517,7 @@ if ($byStation) {
     # Фиксируем проверенное содержимое, пока другой процесс не может изменить таблицу.
     $lock = [IO.File]::Open($Workstations, 'Open', 'Read', 'Read')
     try {
-        & "$PSScriptRoot\JobServer.exe" --check-workstations $Workstations
+        & "$PSScriptRoot\JobServer.exe" --check-workstations $Workstations | Out-Host
         if ($LASTEXITCODE -ne 0) { throw 'Проверьте таблицу рабочих мест. Установка отменена.' }
         $tableBytes = [IO.File]::ReadAllBytes($Workstations)
     } finally { $lock.Dispose() }
@@ -438,10 +525,11 @@ if ($byStation) {
 
 
 
-function Test-CaddyConfig([string] $Exe, [string] $Text) {
+function Test-CaddyConfig([string] $Exe, [string] $Text, [switch] $AdaptOnly) {
     # Caddy writes informational messages to stderr even on success. Use redirected
     # streams directly so Windows PowerShell 5.1 cannot turn them into NativeCommandError.
-    $info = [Diagnostics.ProcessStartInfo]::new($Exe, 'validate --config - --adapter caddyfile')
+    $action = if ($AdaptOnly) { 'adapt' } else { 'validate' }
+    $info = [Diagnostics.ProcessStartInfo]::new($Exe, "$action --config - --adapter caddyfile")
     $info.UseShellExecute = $false
     $info.RedirectStandardInput = $true
     $info.RedirectStandardError = $true
@@ -462,7 +550,19 @@ function Test-CaddyConfig([string] $Exe, [string] $Text) {
     } finally { $proc.Dispose() }
 }
 
+function New-SiteConfig([string] $Secret) {
+    $text = $template.Replace('__HOST__', $DnsName).Replace('__BASE__', $base.Replace('\', '/')).Replace('__SECRET__', $Secret)
+    if ($autoTls -and $DnsName -ieq 'localhost') { $text = $text.Replace("https://$DnsName, https://localhost", 'https://localhost') }
+    return $text
+}
+
 function Assert-ConfiguredTls {
+    if ($autoTls) {
+        # validate provisions the CA even without starting a listener.
+        $test = if ($UseCurrent) { [IO.File]::ReadAllText("$caddy\Caddyfile") } else { New-SiteConfig ('0' * 64) }
+        Test-CaddyConfig $CaddyExe $test -AdaptOnly
+        return
+    }
     $test = $template.Replace('__HOST__', $DnsName).Replace('__SECRET__', ('0' * 64))
     $test = $test.Replace('__BASE__/caddy/server.pem', $TlsCertificate.Replace('\','/'))
     $test = $test.Replace('__BASE__/caddy/server.key', $TlsKey.Replace('\','/'))
@@ -501,8 +601,10 @@ function Copy-ClarkPrograms([string] $Next) {
     }
     [IO.File]::WriteAllText("$Next\www\clark-editor\clark-deployment.json", '{"deployment":"lan"}', $utf8)
     Copy-Item -LiteralPath $CaddyExe -Destination "$Next\caddy\caddy.exe"
-    Copy-Item -LiteralPath $TlsCertificate -Destination "$Next\caddy\server.pem"
-    Copy-Item -LiteralPath $TlsKey -Destination "$Next\caddy\server.key"
+    if (!$autoTls) {
+        Copy-Item -LiteralPath $TlsCertificate -Destination "$Next\caddy\server.pem"
+        Copy-Item -LiteralPath $TlsKey -Destination "$Next\caddy\server.key"
+    }
 
     if ($UseCurrent) {
         foreach ($part in 'web','worker') {
@@ -518,23 +620,29 @@ function Copy-ClarkPrograms([string] $Next) {
         $settings.JobServer.Deployment = 'lan'
         $settings.JobServer.ServerCalculationEnabled = $true
         $settings.JobServer.Groups = $Groups
-        $settings | Add-Member -NotePropertyName AllowedHosts -NotePropertyValue $DnsName -Force
+        $settings | Add-Member -NotePropertyName AllowedHosts -NotePropertyValue $allowedHosts -Force
         $settings.PSObject.Properties.Remove('Caddy')
         [IO.File]::WriteAllText("$Next\worker\appsettings.json", ($settings | ConvertTo-Json -Depth 8), $utf8)
         $gateway = @{ ProxySecret = $secret }
         if ($byStation) { $gateway.AccessMode = 'workstation' }
         else { $gateway.ClientRootSha256 = $ClientRootSha256 }
+        if ($autoTls) { $gateway.CertificateMode = 'auto' }
         $settings | Add-Member -NotePropertyName Caddy -NotePropertyValue $gateway
         [IO.File]::WriteAllText("$Next\web\appsettings.json", ($settings | ConvertTo-Json -Depth 8), $utf8)
-        $config = $template.Replace('__HOST__', $DnsName).Replace('__BASE__', $base.Replace('\', '/')).Replace('__SECRET__', $secret)
+        $config = New-SiteConfig $secret
     }
     if ($byStation) { [IO.File]::WriteAllBytes("$Next\web\workstations.json", $tableBytes) }
 
     # Validate the staged TLS pair, even while the old files are still in service.
     $tempConfig = $config.Replace($base.Replace('\','/'), $Next.Replace('\','/'))
-    Test-CaddyConfig "$Next\caddy\caddy.exe" $tempConfig
+    # Provision exactly once, in the protected staging directory only. Never
+    # run validate against a new authority when upgrading an existing one.
+    Test-CaddyConfig "$Next\caddy\caddy.exe" $tempConfig -AdaptOnly:($autoTls -and !$freshCa)
+    if ($autoTls) { Export-Authority $Next }
     [IO.File]::WriteAllText("$Next\caddy\Caddyfile", $config, $utf8)
     $state = @{ bundleSha256 = $BundleSha256; installedUtc = [DateTime]::UtcNow.ToString('o') }
+    if ($autoTls) { $state.rootSha256 = (Get-FileHash -LiteralPath (Join-Path $Next 'CLARK-RootCA.cer') -Algorithm SHA256).Hash }
+    elseif ($previous -and $previous.PSObject.Properties['rootSha256']) { $state.rootSha256 = $previous.rootSha256 }
     [IO.File]::WriteAllText("$Next\.clark-install.json", ($state | ConvertTo-Json), $utf8)
 }
 
@@ -554,6 +662,12 @@ function Set-ServerPermissions([string] $Next) {
         if ($name -eq 'ClarkCaddy') {
             Grant-DirectoryRead "$Next\caddy" $sid
             Grant-DirectoryRead "$Next\www" $sid
+            if ($autoTls -and ($freshCa -or $Repair)) {
+                $storage = if ($freshCa) { "$Next\pki" } else { "$base\pki" }
+                $storageAcl = Get-Acl -LiteralPath $storage
+                Add-DirectoryRule $storageAcl $sid 'Modify'
+                Set-Acl -LiteralPath $storage -AclObject $storageAcl
+            }
             continue
         }
         $code = if ($name -eq 'ClarkJobApi') { "$Next\web" } else { "$Next\worker" }
@@ -570,7 +684,8 @@ function Set-ServerPermissions([string] $Next) {
 }
 
 function Assert-SettingsUnchanged([string] $Next) {
-    $paths = @('web\appsettings.json','worker\appsettings.json','caddy\server.pem','caddy\server.key')
+    $paths = @('web\appsettings.json','worker\appsettings.json')
+    if (!$autoTls) { $paths += @('caddy\server.pem','caddy\server.key') }
     if ($byStation) { $paths += 'web\workstations.json' }
     foreach ($file in $paths) {
         if ((Get-FileHash -LiteralPath "$base\$file" -Algorithm SHA256).Hash -ne
@@ -593,6 +708,11 @@ function Resume-PreviousServices {
 
 function Invoke-ServerUpgrade {
     $parts = @('web','worker','caddy','www','Update-ClarkGui.ps1','.clark-install.json')
+    $trust = $null
+    if ($autoTls) {
+        $parts += @('CLARK-RootCA.cer','Install-ClarkTrust.ps1')
+        if ($freshCa) { $parts += @('pki','.clark-root.sha256') }
+    }
     $suffix = [guid]::NewGuid().ToString('N').Substring(0,8)
     $next = Join-Path $base "n-$suffix"
     $backup = Join-Path $base "bak-$suffix"
@@ -612,7 +732,7 @@ function Invoke-ServerUpgrade {
             foreach ($part in $parts) {
                 $target = "$base\$part"
                 if (Test-Path -LiteralPath $target) {
-                    [void] (Get-PlainPath $target -Directory:($part -in 'web','worker','www','caddy'))
+                    [void] (Get-PlainPath $target -Directory:($part -in 'web','worker','www','caddy','pki'))
                 }
             }
             $paused = $true
@@ -623,9 +743,13 @@ function Invoke-ServerUpgrade {
             if ($UseCurrent) { Assert-SettingsUnchanged $next }
         }
         if (!$installed -and !(Test-Path -LiteralPath $jobs)) { [void] (New-Item -ItemType Directory -Path $jobs) }
+        if ($autoTls -and $freshCa -and !(Test-NewAuthority $base $false $null)) {
+            throw 'Другая установка уже создала хранилище pki. Повторите запуск.'
+        }
         Set-ServerPermissions $next
         if ($installed) { [void] (New-Item -ItemType Directory -Path $backup) }
         Switch-ServerFiles $base $next $backup $parts $journal
+        if ($autoTls) { $trust = Install-ServerTrust $base $priorPin }
         $starting = $true
         foreach ($name in $services.Keys) {
             if ($Repair -or $created.Contains($name)) {
@@ -652,6 +776,9 @@ function Invoke-ServerUpgrade {
                 }
             }
             Restore-ServerFiles $journal
+            if ($trust -and $trust.Added) {
+                Undo-ClarkRootTrust -Certificate $trust.Certificate -Sha256 $trust.Sha256
+            }
             foreach ($name in $created) {
                 if (Get-ClarkService $name) {
                     & $sc delete $name | Out-Host
@@ -665,6 +792,7 @@ function Invoke-ServerUpgrade {
         }
         throw $failure
     } finally {
+        if ($trust) { $trust.Certificate.Dispose() }
         if ($safeCleanup -and [IO.Directory]::Exists($next)) {
             try { [IO.Directory]::Delete($next, $true) }
             catch { Write-Warning "Временная копия осталась в $next." }
@@ -689,6 +817,10 @@ $guard = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None')
 try {
     if ($installed -and $previous -and $BundleSha256 -and $previous.bundleSha256 -eq $BundleSha256 -and
         !$Repair -and !$ApplyConfig) {
+        if ($autoTls) {
+            $trust = Install-ServerTrust $base $priorPin
+            $trust.Certificate.Dispose()
+        }
         Confirm-ClarkServer $DnsName
         Write-Host 'Этот комплект уже установлен. Службы проверены.'
     } else {
@@ -701,6 +833,14 @@ try {
     }
     if (Test-Path -LiteralPath $pending) { [IO.File]::Delete($pending) }
 } finally { $guard.Dispose() }
+if ($autoTls) {
+    Write-Host "SHA-256 корня CLARK: $(Get-AuthorityPin $base)"
+    Write-Host "Файлы для рабочих мест: $base\CLARK-RootCA.cer и $base\Install-ClarkTrust.ps1"
+    if ($DnsName -ine 'localhost') {
+        Write-Host 'На этом ПК: https://localhost/clark-editor/ и https://localhost/clark-viewer/'
+        Write-Host "Для доступа из класса проверьте, что имя $DnsName разрешается в адрес этого ПК."
+    }
+}
 Write-Host "Editor: https://$DnsName/clark-editor/"
 Write-Host "Viewer: https://$DnsName/clark-viewer/"
 Write-Host "Очередь и результаты: $jobs"

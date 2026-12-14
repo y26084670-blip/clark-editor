@@ -25,11 +25,10 @@ class ServerPackage(unittest.TestCase):
         self.out = self.root / "out"
         for name in bundle.REQUIRED:
             (self.job / name).write_bytes(b"fixture")
-        for name in ("Caddyfile", "Install-CaddyJobServer.ps1", "Update-ClarkGui.ps1",
-                     "Caddyfile.workstation", "workstations.example.json"):
+        for name in bundle.JOB_TEMPLATES:
             shutil.copyfile(bundle.SERVER / "deployment" / name, self.job / name)
         shutil.copyfile(bundle.SERVER / "JobServer/appsettings.json", self.job / "appsettings.json")
-        (self.job / "JobServer.deps.json").write_text('{"libraries":{"JobServer/1.0.0":{}}}')
+        (self.job / "JobServer.deps.json").write_text('{"libraries":{"JobServer/1.3.0":{}}}')
         with ZipFile(self.root / "caddy.zip", "w") as z:
             z.writestr("caddy.exe", "fixture")
             z.writestr("LICENSE", "notice")
@@ -73,20 +72,29 @@ class ServerPackage(unittest.TestCase):
             for name in ("Install-ClarkServer.ps1", "JobServer/JobServer.exe",
                          "JobServer/Install-CaddyJobServer.ps1", "JobServer/Update-ClarkGui.ps1",
                          "Editor/index.html", "Viewer/index.html", "Caddy/caddy.exe", "Caddy/LICENSE",
-                         "JobServer/Caddyfile.workstation", "workstations.example.json",
+                         "JobServer/Caddyfile.workstation", "JobServer/Caddyfile.auto",
+                         "JobServer/Install-ClarkTrust.ps1", "workstations.example.json",
                          "Editor/примеры/Пример 1/general.txt", "README.md"):
                 self.assertGreater(z.getinfo(name).file_size, 0)
             self.assertFalse(any(name.endswith("/workstations.json") for name in z.namelist()))
-            for name in ("Install-ClarkServer.ps1", "server-install.example.json", "workstations.example.json"):
+            for name in ("Install-ClarkServer.ps1", "Install-ClarkTrust.ps1",
+                         "server-install.example.json", "workstations.example.json"):
                 self.assertEqual(z.read(name), (self.out / name).read_bytes())
                 self.assertEqual(z.read(name), (bundle.SERVER / "deployment" / name).read_bytes())
             self.assertNotIn("server-install.json", z.namelist())
+            notes = (self.out / "notes.md").read_text(encoding="utf-8")
+            self.assertIn(bundle.DOWNLOAD + "/Install-ClarkTrust.ps1", notes)
+            self.assertIn("CLARK-RootCA.cer", notes)
+            quick = z.read("START.txt").decode("utf-8-sig")
+            self.assertIn(r".\Install-ClarkTrust.ps1", quick)
+            self.assertNotRegex(quick, r"(?m)^#|<a id=|```")
             for help_file in ("START.txt", "README.md"):
                 help_text = z.read(help_file).decode("utf-8-sig")
-                self.assertIn("Install-ClarkServer.ps1", help_text)
-                self.assertIn(bundle.DOWNLOAD + "/" + bundle.ARCHIVE, help_text)
+                for name in (*bundle.SETUP, bundle.ARCHIVE, bundle.ARCHIVE + ".sha256"):
+                    self.assertIn(bundle.DOWNLOAD + "/" + name, help_text)
                 self.assertIn(r"D:\ClarkServerInstall", help_text)
             metadata = json.loads(z.read("server-bundle.json"))
+            self.assertEqual(metadata["jobServer"], "1.3.0")
             self.assertEqual(metadata["tag"], "server-current")
             self.assertEqual(metadata["commit"], "a" * 40)
             self.assertTrue(metadata["builtAt"].endswith("+00:00"))
@@ -113,7 +121,9 @@ class ServerPackage(unittest.TestCase):
         link.external_attr = (stat.S_IFLNK | 0o777) << 16
         for path in ("../escape", "/absolute", "a:b", "a\\b", "aux.dat", "a./data", "INDEX.html",
                      "INDEX.html/child", "dir/server.key", "web.config", "dir/appsettings.json",
-                     "dir/workstations.JSON", "server-install.json", link):
+                     "dir/workstations.JSON", "server-install.json", "sub/CLARK-RootCA.CER",
+                     "root.crt", "intermediate.der", "key.pfx", "private/backup.txt", "sub/pKI/local/data",
+                     "tls/server.cache", "Caddyfile.auto", link):
             with self.subTest(path=path):
                 self.gui("viewer", extra=[path])
                 self.rejected()
@@ -125,6 +135,24 @@ class ServerPackage(unittest.TestCase):
     def test_no_live_station_table(self):
         (self.job / "workstations.json").write_text("{}")
         self.rejected()
+
+    def test_no_local_ca(self):
+        for name in ("CLARK-RootCA.cer", "pki/authorities/local/root.key", "pki/backup.dll"):
+            with self.subTest(name=name):
+                path = self.job / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"fixture")
+                self.rejected()
+                path.unlink()
+
+    def test_reject_modified_trust_script_and_auto_template(self):
+        for name in ("Install-ClarkTrust.ps1", "Caddyfile.auto"):
+            with self.subTest(name=name):
+                path = self.job / name
+                original = path.read_bytes()
+                path.write_bytes(original + b"\nmodified")
+                self.rejected()
+                path.write_bytes(original)
 
     def test_no_local_station_configuration_in_example(self):
         (self.job / "workstations.example.json").write_text("{}")

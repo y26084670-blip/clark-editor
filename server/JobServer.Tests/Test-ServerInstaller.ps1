@@ -33,6 +33,15 @@ function Expect-Error([scriptblock] $Operation, [string] $Label) {
 # Имитируем только HTTP-передачу. Чтение настроек, контрольная сумма,
 # повтор при смене выпуска и распаковка выполняются штатными функциями.
 function Test-PackageDownload([string] $Repository) {
+    $stream = [IO.MemoryStream]::new([byte[]]::new(4MB))
+    try {
+        $progress = New-ClarkProgress 'Тест' $stream.Length
+        $messages = @(Copy-ClarkStream $stream ([IO.Stream]::Null) $stream.Length $progress 6>&1)
+        Check ($progress.Bytes -eq 4MB -and $messages.Count -in 1..10 -and
+               "$($messages[0])" -match '\d+ %') 'bounded percentage updates in PowerShell transcript'
+        $stream.Position = 0
+        Expect-Error { Copy-ClarkStream $stream ([IO.Stream]::Null) 1MB } 'stream size limit'
+    } finally { $stream.Dispose() }
     $fileName = 'CLARK-Server.zip'
     $remoteZip = Join-Path $Repository $fileName
     $sumFile = "$remoteZip.sha256"
@@ -137,6 +146,118 @@ function Test-InstallSchedule($ServerRoot, $SourcePath) {
     } finally { if (!$osRoot) { $env:SystemRoot = $osRoot } }
 }
 
+function Test-ClassroomSetup([string] $Folder, [hashtable] $Options) {
+    [void] [IO.Directory]::CreateDirectory($Folder)
+    $scratch = Join-Path $Folder 'preview'
+    [void] [IO.Directory]::CreateDirectory($scratch)
+    $config = Join-Path $Folder 'server-install.json'
+    $table = Join-Path $Folder 'workstations.json'
+    $machine = 'CLASS-PC'
+    function Get-ClarkComputerName { $machine }
+    $answers = [Collections.Queue]::new()
+    $prompts = [Collections.Generic.List[string]]::new()
+    function Read-Host([string] $Prompt) {
+        $prompts.Add($Prompt)
+        return $answers.Dequeue()
+    }
+
+    foreach ($bad in 'https://pc', 'pc:80', 'a.', 'a..b', 'a.-b', 'a-.b', 'pc_1', '127.0.0.1', ('a' * 64),
+                     ((('a' * 63) + '.') * 3 + ('a' * 62))) {
+        Check (!(Test-ClarkDnsName $bad)) "invalid DNS $bad"
+    }
+    $machine = 'INVALID_PC'
+    foreach ($answer in '', 'https://pc', 'class.lan', 'bad-mode', 'external') { $answers.Enqueue($answer) }
+    $settings = Request-ClarkSettings $config -CheckOnly
+    Check ($prompts[2] -like 'DNS*' -and $prompts[3] -notlike 'DNS*' -and $answers.Count -eq 0 -and
+           $settings.dnsName -eq 'class.lan' -and $settings.certificateMode -eq 'external') 'validate DNS and mode immediately, allow alternate computer name'
+    $machine = 'CLASS-PC'
+    foreach ($answer in '', 'domain', '', 'G1', 'SCHOOL\Class1', '') { $answers.Enqueue($answer) }
+    $domain = Request-ClarkSettings $config -CheckOnly
+    Check ($domain.certificateMode -eq 'external' -and $domain.groups.G1 -eq 'SCHOOL\Class1') 'interactive domain mode with external TLS'
+    foreach ($answer in '', '') { $answers.Enqueue($answer) }
+    $new = Resolve-ClarkSettings $Folder
+    Check ($new.dnsName -eq $machine -and $new.accessMode -eq 'workstation' -and $new.certificateMode -eq 'auto' -and
+           (Read-ClarkSettings $config).dnsName -eq $machine -and $answers.Count -eq 0) 'two Enter presses use the machine name and auto HTTPS'
+    [IO.File]::WriteAllText($config, '{"dnsName":"clark.school.local","accessMode":"workstation","tlsDirectory":"tls","updateTime":"05:45"}')
+    $original = [IO.File]::ReadAllText($config)
+    Expect-Error { Resolve-ClarkSettings $Folder -NonInteractive } 'no unattended switch to auto for an unfinished previous setup'
+    Expect-Error { Resolve-ClarkSettings $Folder -Current } 'no implicit migration for existing server'
+    $answers.Enqueue('external')
+    Expect-Error { Resolve-ClarkSettings $Folder } 'declining migration retains external TLS requirement'
+    $answers.Enqueue('')
+    $preview = Resolve-ClarkSettings $Folder -CheckOnly
+    Initialize-ClarkTable $preview $Folder $scratch -CheckOnly
+    $previewArgs = Invoke-ClarkBundle @Options -Settings $preview -CheckOnly
+    Check ($previewArgs.CheckOnly -and $previewArgs.Workstations -eq (Join-Path $scratch 'workstations.json') -and
+           ![IO.File]::Exists($table) -and [IO.File]::ReadAllText($config) -ceq $original -and
+           [IO.Directory]::GetFiles($Folder, '*.bak').Length -eq 0) 'check-only keeps both inputs untouched'
+    $answers.Enqueue('')
+    $migrated = Resolve-ClarkSettings $Folder
+    $backups = [IO.Directory]::GetFiles($Folder, 'server-install.json.*.bak')
+    Check ($backups.Length -eq 1 -and [IO.File]::ReadAllText($backups[0]) -ceq $original -and
+           $migrated.dnsName -eq $machine -and $migrated.updateTime -eq '05:45' -and
+           $migrated.certificateMode -eq 'auto') 'upgrade previous clark.school.local example with backup'
+    Expect-Error { Initialize-ClarkTable $migrated $Folder $scratch -Current } 'no replacement table for the existing server'
+    Initialize-ClarkTable $migrated $Folder $scratch
+    $room = ([IO.File]::ReadAllText($table) | ConvertFrom-Json).rooms[0]
+    $station = $room.stations[0]
+    Check ($room.room -ceq 'A101' -and $room.lesson -ceq 'L01' -and $station.name -ceq 'PC01' -and
+           $station.local -is [bool] -and $station.local -and !$station.PSObject.Properties['dns'] -and
+           !$station.PSObject.Properties['ip']) 'default classroom table allows a single local station'
+    $again = Resolve-ClarkSettings $Folder -NonInteractive
+    Initialize-ClarkTable $again $Folder $scratch
+    $sent = Invoke-ClarkBundle @Options -Settings $again
+    Check ($sent.CertificateMode -eq 'auto' -and $sent.DnsName -eq $machine -and !$sent.ContainsKey('TlsKey') -and
+           !$sent.ContainsKey('TlsCertificate') -and $sent.Workstations -eq $table) 'repeat auto setup without TLS folder'
+    foreach ($name in 'Caddyfile.auto', 'Install-ClarkTrust.ps1') {
+        $path = Join-Path $Options.Bundle "JobServer/$name"
+        [IO.File]::Delete($path)
+        $rejected = $false
+        try { [void] (Invoke-ClarkBundle @Options -Settings $again) }
+        catch { $rejected = $_.Exception.Message -like "*$name*-Offline*" }
+        Check $rejected "actionable offline upgrade message for missing $name"
+        [IO.File]::WriteAllText($path, 'fixture')
+    }
+
+    $custom = '{"schemaVersion":1,"rooms":[{"room":"B001","stations":[{"name":"LAB","ip":"192.0.2.1"}]}]}'
+    [IO.File]::WriteAllText($table, $custom)
+    [IO.File]::WriteAllText($config, '{"dnsName":"school.lan"}')
+    $answers.Enqueue('')
+    $customSettings = Resolve-ClarkSettings $Folder
+    $notice = Initialize-ClarkTable $customSettings $Folder $scratch 3>&1
+    Check ($customSettings.dnsName -eq 'school.lan' -and [IO.File]::ReadAllText($table) -ceq $custom -and
+           "$notice" -like '*local:true*') 'keep explicit DNS and existing classroom table, warn about missing local entry'
+    [IO.File]::WriteAllText($table, 'invalid')
+    Expect-Error { Initialize-ClarkTable $customSettings $Folder $scratch } 'do not repair invalid table silently'
+    Check ([IO.File]::ReadAllText($table) -ceq 'invalid') 'invalid table preserved'
+    [IO.File]::WriteAllText($config, '{"dnsName":"auto","certificateMode":"auto","workstations":"custom.json"}')
+    $customSettings = Resolve-ClarkSettings $Folder -NonInteractive
+    Expect-Error { Initialize-ClarkTable $customSettings $Folder $scratch } 'do not substitute missing custom table'
+}
+
+function Test-TrustExport([string] $Root, [string] $Folder) {
+    [void] [IO.Directory]::CreateDirectory((Join-Path $Root 'web'))
+    $settings = Join-Path $Root 'web/appsettings.json'
+    $source = Join-Path $Root 'CLARK-RootCA.cer'
+    $trust = Join-Path $Root 'Install-ClarkTrust.ps1'
+    $pin = Join-Path $Root '.clark-root.sha256'
+    $client = Join-Path $Folder 'CLARK-RootCA.cer'
+    $helper = Join-Path $Folder 'Install-ClarkTrust.ps1'
+    [IO.File]::WriteAllText($settings, '{"Caddy":{}}')
+    Export-ClarkTrust $Root $Folder
+    Check (![IO.File]::Exists($client)) 'no trust export for legacy external installation'
+    [IO.File]::WriteAllText($settings, '{"Caddy":{"CertificateMode":"auto"}}')
+    [IO.File]::WriteAllText($source, 'public bytes')
+    [IO.File]::WriteAllText($trust, 'client helper')
+    [IO.File]::WriteAllText($pin, (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash)
+    Export-ClarkTrust $Root $Folder
+    Export-ClarkTrust $Root $Folder
+    Check ([IO.File]::ReadAllText($client) -eq 'public bytes' -and [IO.File]::ReadAllText($helper) -eq 'client helper') 'export server CA and helper after successful install and update'
+    [IO.File]::WriteAllText($source, 'changed')
+    Expect-Error { Export-ClarkTrust $Root $Folder } 'reject unknown root before publication'
+    Check ([IO.File]::ReadAllText($client) -eq 'public bytes') 'client copy preserved on fingerprint mismatch'
+}
+
 function Test-AutomatedInstaller($Script, $Source, $Staging, $Sample) {
     # Скрипт загружается как библиотека. Планировщик и службы Windows не вызываются.
     . $Script
@@ -161,6 +282,8 @@ function Test-AutomatedInstaller($Script, $Source, $Staging, $Sample) {
         Bundle = $unpacked
         Sha256 = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
     }
+    Test-ClassroomSetup (Join-Path $Staging 'auto') $opts
+    Test-TrustExport (Join-Path $Staging 'CLARK-Server') $Staging
     function Read-Host([string] $Prompt) {
         if ($Prompt -like 'DNS*') { return 'clark.school.local' }
         return ''
@@ -174,17 +297,26 @@ function Test-AutomatedInstaller($Script, $Source, $Staging, $Sample) {
     Expect-Error { Resolve-ClarkSettings $Staging -NonInteractive } 'no prompts for missing configuration'
     [IO.File]::Copy($Sample, $settingsFile)
     $conf = Resolve-ClarkSettings $Staging -NonInteractive
-    Check ($conf.accessMode -eq 'workstation' -and !$conf.autoUpdateServer) 'default classroom mode, no unattended server update'
+    Check ($conf.accessMode -eq 'workstation' -and !$conf.autoUpdateServer -and
+           $conf.dnsName -eq [Environment]::MachineName) 'default classroom mode, no unattended server update'
     $argsCheck = Invoke-ClarkBundle @opts -Settings $conf -CheckOnly
     Check ([IO.File]::Exists($mock) -and $argsCheck.CheckOnly -and $argsCheck.BundleSha256 -eq $opts.Sha256 -and
            $argsCheck.Workstations -eq (Join-Path $Staging 'workstations.json') -and
-           $argsCheck.TlsKey -eq (Join-Path $Staging 'tls/server.key')) 'check-only uses paths relative to settings'
+           $argsCheck.CertificateMode -eq 'auto' -and !$argsCheck.ContainsKey('TlsKey') -and
+           !$argsCheck.ContainsKey('TlsCertificate')) 'check-only uses auto TLS and paths relative to settings'
     [IO.File]::Delete($mock)
     $apply = Invoke-ClarkBundle @opts -Settings $conf -ApplyConfig
     Check ($apply.ApplyConfig -and $apply.DnsName -eq $conf.dnsName) 'explicit reconfiguration'
     $existing = Invoke-ClarkBundle @opts -UseCurrent -Repair
     Check ($existing.UseCurrent -and $existing.Repair -and !$existing.ContainsKey('Workstations') -and
-           !$existing.ContainsKey('Groups') -and !$existing.ContainsKey('TlsKey')) 'repair retains the active configuration'
+           !$existing.ContainsKey('Groups') -and !$existing.ContainsKey('TlsKey') -and
+           !$existing.ContainsKey('CertificateMode')) 'repair retains the active configuration'
+
+    [IO.File]::WriteAllText($settingsFile, '{"dnsName":"clark.school.local","tlsDirectory":"tls"}')
+    $legacy = Resolve-ClarkSettings $Staging -NonInteractive
+    $old = Invoke-ClarkBundle @opts -Settings $legacy
+    Check ($old.CertificateMode -eq 'external' -and $old.DnsName -eq 'clark.school.local' -and
+           $old.TlsKey -eq (Join-Path $Staging 'tls/server.key')) 'legacy workstation setup retains prepared certificate'
 
     $domainConfig = @{
         dnsName = 'clark.school.local'; accessMode = 'domain'; tlsDirectory = 'tls'
@@ -194,10 +326,11 @@ function Test-AutomatedInstaller($Script, $Source, $Staging, $Sample) {
     [IO.File]::WriteAllText($settingsFile, ($domainConfig | ConvertTo-Json))
     $domainConf = Resolve-ClarkSettings $Staging -NonInteractive
     $dispatch = Invoke-ClarkBundle @opts -Settings $domainConf
-    Check ($domainConf.autoUpdateServer -and !$domainConf.autoUpdateGui -and
+    Check ($domainConf.autoUpdateServer -and !$domainConf.autoUpdateGui -and $dispatch.CertificateMode -eq 'external' -and
            $dispatch.Groups.G1 -eq 'SCHOOL\Class1' -and !$dispatch.ContainsKey('Workstations')) 'automated domain mode'
     foreach ($invalid in @(@{ updateTime = '24:00' }, @{ autoUpdateGui = 'false' }, @{ autoUpdateServer = 1 },
                            @{ accessMode = 'unknown' }, @{ workstations = 'workstations.json' }, @{ typo = $true },
+                           @{ certificateMode = 'auto' }, @{ certificateMode = 'other' },
                            @{ tlsDirectory = '../private' }, @{ tlsDirectory = 'D:\private' }, @{ groups = @{} })) {
         $broken = $domainConfig.Clone()
         foreach ($key in $invalid.Keys) { $broken[$key] = $invalid[$key] }
@@ -257,14 +390,15 @@ try {
     [IO.File]::Copy((Join-Path $PSScriptRoot '../deployment/Install-ClarkServer.ps1'), $entry)
     [IO.File]::WriteAllText((Join-Path $bundle 'JobServer/Install-CaddyJobServer.ps1'), @'
 [CmdletBinding()]
-param($Drive, $DnsName, $Groups, $CaddyExe, $TlsCertificate, $TlsKey, $ClientRootSha256,
+param($Drive, $DnsName, $Groups, $CaddyExe, $CertificateMode, $TlsCertificate, $TlsKey, $ClientRootSha256,
       $EditorDist, $ViewerDist, $Workstations, $BundleSha256, [switch] $UseCurrent,
       [switch] $CheckOnly, [switch] $Repair, [switch] $ApplyConfig)
 [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'called'), 'called')
 return $PSBoundParameters
 '@)
     foreach ($file in 'server-bundle.json', 'Caddy/caddy.exe', 'JobServer/JobServer.exe',
-                      'JobServer/Update-ClarkGui.ps1', 'JobServer/Caddyfile.workstation',
+                      'JobServer/Update-ClarkGui.ps1', 'JobServer/Caddyfile.workstation', 'JobServer/Caddyfile.auto',
+                      'JobServer/Install-ClarkTrust.ps1',
                       'Editor/index.html', 'Editor/clark-gui.json',
                       'Viewer/index.html', 'Viewer/clark-gui.json') {
         [IO.File]::WriteAllText((Join-Path $bundle $file), 'fixture')

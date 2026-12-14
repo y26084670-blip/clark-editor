@@ -115,9 +115,30 @@ try
     Check(await GatewayStatus(new string('F', 64)) == 403, "Reject wrong proxy secret");
     Check(await GatewayStatus(secret, "192.0.2.1") == 403, "Require a local proxy");
     Check(await GatewayStatus(secret, origin: "other.example") == 403, "Require the configured site");
+    Check(await GatewayStatus(secret, origin: "localhost") == 403, "Domain site has no localhost alias");
     Check(await GatewayStatus(secret, scheme: "http") == 403, "Require an HTTPS origin");
     Check(await GatewayStatus(secret) == 204, "Public capabilities without a client certificate");
     Check(await GatewayStatus(secret, certificate: "invalid") == 204, "Bad DER and untrusted user names give no identity");
+
+    bool ValidHosts(string hosts, string? certificates = "auto", string access = "workstation")
+    {
+        var config = new ConfigurationManager
+        {
+            ["AllowedHosts"] = hosts, ["Caddy:CertificateMode"] = certificates, ["Caddy:AccessMode"] = access,
+            ["Caddy:ProxySecret"] = secret, ["Caddy:ClientRootSha256"] = new string('A', 64)
+        };
+        try { _ = new CaddyGateway(options, config); return true; }
+        catch (InvalidOperationException) { return false; }
+    }
+    Check(ValidHosts("PC-01;localhost") && ValidHosts("localhost") && ValidHosts(site, "external"),
+        "Single-label classroom name, localhost alone and legacy external site");
+    Check(!ValidHosts(site + ";localhost", null) && !ValidHosts(site + ";localhost", "external")
+        && !ValidHosts(site + ";localhost", "auto", "domain") && !ValidHosts(site, "unknown"),
+        "Only explicit automatic classroom HTTPS permits localhost as an alias");
+    foreach (var hosts in new[] { site, "localhost;localhost", "localhost;" + site, site + ";other",
+        site + ";localhost;other", "*;localhost", "192.0.2.1;localhost", "a_b;localhost", "host.;localhost",
+        "host:443;localhost", "-host;localhost", new string('a', 64) + ";localhost" })
+        Check(!ValidHosts(hosts), $"Reject invalid automatic host list {hosts}");
 
     var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = root.FullName });
     builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -267,16 +288,22 @@ try
     Check(repository.Get("anna", completed)?.Status == "COMPLETED" &&
           runner.Started.SequenceEqual(new[] { failed, completed }), "The next student can finish after a failed job");
     await app.StopAsync();
-    await VerifyStationHost();
+    await VerifyStationHost(automatic: false);
+    await VerifyStationHost(automatic: true);
     if (OperatingSystem.IsWindows()) await VerifyWindowsRunner(solver);
     else Console.WriteLine("SKIP Windows PowerShell and Win32 Job Object checks on this platform.");
 
-    async Task VerifyStationHost()
+    async Task VerifyStationHost(bool automatic)
     {
         var config = new ConfigurationManager
         {
             ["Caddy:ProxySecret"] = secret, ["Caddy:AccessMode"] = "workstation", ["AllowedHosts"] = site
         };
+        if (automatic)
+        {
+            config["Caddy:CertificateMode"] = "auto";
+            config["AllowedHosts"] = site + ";localhost";
+        }
         var file = Path.Combine(root.FullName, "workstations.json");
         void Lesson(string code, string group = "Студенты")
         {
@@ -287,9 +314,11 @@ try
         }
         Lesson("L01");
         var directory = new WorkstationDirectory(file, (name, token) =>
-            Task.FromResult(new[] { IPAddress.Parse("192.0.2.1") }), () => Environment.TickCount64);
+            Task.FromResult(new[] { IPAddress.Parse("192.0.2.1") }), () => Environment.TickCount64,
+            () => [IPAddress.Parse("192.0.2.4")]);
         var proxy = new CaddyGateway(options, config, directory);
         var host = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = root.FullName });
+        host.Configuration["AllowedHosts"] = config["AllowedHosts"];
         host.WebHost.UseUrls("http://127.0.0.1:0");
         host.Logging.ClearProviders();
         host.Services.AddSingleton(workspace);
@@ -303,11 +332,11 @@ try
         await api.StartAsync();
         repository.Heartbeat();
 
-        HttpClient Station(string? address, bool trusted = true)
+        HttpClient Station(string? address, bool trusted = true, string hostname = site)
         {
             var client = new HttpClient { BaseAddress = new Uri(api.Urls.Single()) };
             var h = client.DefaultRequestHeaders;
-            h.Host = site;
+            h.Host = hostname;
             h.Add("X-Forwarded-Proto", "https");
             if (trusted) h.Add("X-Clark-Proxy", secret);
             if (address != null) h.Add("X-Clark-Peer", address);
@@ -328,6 +357,36 @@ try
         }
         using var untrusted = Station("192.0.2.1", false);
         await Rejected(untrusted.GetAsync("/api/capabilities"), "Peer address alone never replaces gateway validation");
+        using var loopback = Station("127.0.0.1", hostname: "localhost");
+        if (automatic)
+        {
+            var stations = new object[] { new { name = "PC03", local = true }, new { name = "PC02", ip = "192.0.2.2" } };
+            JobWorkspace.WriteJson(file, new { schemaVersion = 1, rooms = new[] { new { room = "A101", stations } } });
+            using var v6 = Station("::1", hostname: "localhost");
+            using var named = Station("192.0.2.4");
+            using var remote = Station("192.0.2.2");
+            var tag = Bind(loopback, await Caps(loopback));
+            Check(tag == Bind(v6, await Caps(v6)) && tag == Bind(named, await Caps(named)) &&
+                tag != Bind(remote, await Caps(remote)), "Server name and localhost identify one local station");
+            foreach (var peer in new[] { null, "bad", "192.0.2.2", "192.0.2.4", "127.0.0.1,192.0.2.2", "127.0.0.2" })
+            {
+                using var spoof = Station(peer, hostname: "localhost");
+                await Rejected(spoof.GetAsync("/api/capabilities"), "Localhost requires a loopback proxy peer");
+            }
+            using var wrongPort = Station("::1", hostname: "localhost:8443");
+            await Rejected(wrongPort.GetAsync("/api/capabilities"), "Localhost requires the HTTPS port");
+            loopback.DefaultRequestHeaders.Add("Origin", "https://" + site);
+            await Rejected(loopback.PostAsync("/api/jobs", Upload()), "Named origin cannot submit on localhost");
+            loopback.DefaultRequestHeaders.Remove("Origin");
+            loopback.DefaultRequestHeaders.Add("Origin", "https://localhost");
+            var job = await Submit(loopback);
+            Check((await named.GetFromJsonAsync<JsonElement>("/api/jobs")).EnumerateArray()
+                .Any(item => item.GetProperty("id").GetString() == job),
+                "Localhost submission is visible on the named site for the same workstation");
+            await api.StopAsync();
+            return;
+        }
+        await Rejected(loopback.GetAsync("/api/capabilities"), "External classroom HTTPS has no localhost alias");
         foreach (var address in new[] { null, "bad", "192.0.2.3", "192.0.2.1,192.0.2.2" })
         {
             using var unknown = Station(address);

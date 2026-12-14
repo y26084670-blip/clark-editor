@@ -1,7 +1,11 @@
 ﻿#Requires -Version 5.1
 # Exercise the real validation, queue barriers and file switch. Services, ACLs
 # and the HTTP endpoint are simulated; no system services or tasks are changed.
+param([string] $CaddyExe)
 Set-StrictMode -Version Latest
+$autoTls = $false
+$freshCa = $false
+$priorPin = $null
 $ErrorActionPreference = 'Stop'
 $source = Join-Path $PSScriptRoot '../deployment/Install-CaddyJobServer.ps1'
 $errors = $null
@@ -108,6 +112,14 @@ try {
         Put (Join-Path $Next 'www/index.html') 'new'
         Put (Join-Path $Next 'Update-ClarkGui.ps1') 'new'
         Put (Join-Path $Next '.clark-install.json') 'state'
+        if ($autoTls) {
+            Put (Join-Path $Next 'Install-ClarkTrust.ps1') 'helper'
+            Put (Join-Path $Next 'CLARK-RootCA.cer') 'public'
+            if ($freshCa) {
+                Put (Join-Path $Next 'pki/private') 'original'
+                Put (Join-Path $Next '.clark-root.sha256') ('A' * 64)
+            }
+        }
     }
     function Set-ServerPermissions($Next) {}
     function Confirm-ClarkServer($SiteName) { if ($failHealth) { throw 'simulated health failure' } }
@@ -137,6 +149,94 @@ try {
     foreach ($file in $fixtures) { Put (Join-Path $staged $file) $file }
     Put (Join-Path $staged 'web/workstations.json') 'different lesson'
     Reject { Assert-SettingsUnchanged $staged } 'detect a concurrent lesson change'
+
+    $autoTls = $true
+    $freshCa = $true
+    $UseCurrent = $false
+    $caDir = Join-Path $base 'pki'
+    $pinPath = Join-Path $base '.clark-root.sha256'
+    Check (Test-NewAuthority $base $false $null) 'only a new site can create a CA'
+    Reject { Test-NewAuthority $base $true $null } 'lost CA cannot silently rotate'
+    Reject { Test-NewAuthority $base $false ([pscustomobject]@{rootSha256='prior'}) } 'retained CA marker prevents rotation'
+    Put $pinPath ('B' * 64)
+    Reject { Test-NewAuthority $base $false $null } 'partial CA state'
+    [IO.File]::Delete($pinPath)
+    $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../deployment/Caddyfile.auto'))
+    $DnsName = 'localhost'
+    $text = New-SiteConfig ('0' * 64)
+    Check ($text.Contains('https://localhost {') -and !$text.Contains('https://localhost,') -and
+        $text.Contains('skip_install_trust')) 'one localhost site and explicit trust management'
+    $DnsName = 'CLASS-PC'
+    $text = New-SiteConfig ('0' * 64)
+    Check ($text.Contains('https://CLASS-PC, https://localhost {') -and !$text.Contains('__BASE__')) 'classroom and local aliases'
+    if ($CaddyExe) {
+        # Use the actual Caddy storage layout and root. Keep the system store untouched.
+        $trustScript = (Resolve-Path (Join-Path $PSScriptRoot '../deployment/Install-ClarkTrust.ps1')).Path
+        . $trustScript
+        $utf8 = [Text.UTF8Encoding]::new($false)
+        if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
+            function Test-ClarkRootSignature($Certificate) {
+                $pem = Join-Path $work 'test-root.pem'
+                $certText = [Convert]::ToBase64String($Certificate.RawData, [Base64FormattingOptions]::InsertLineBreaks)
+                [IO.File]::WriteAllText($pem, "-----BEGIN CERTIFICATE-----`n$certText`n-----END CERTIFICATE-----`n")
+                & openssl verify -check_ss_sig -CAfile $pem $pem 2>&1 | Out-Null
+                return $LASTEXITCODE -eq 0
+            }
+        }
+        $testStore = @{ present = $false }
+        function Set-ClarkRootStore($Certificate, $Sha256, [switch] $Remove) {
+            $changed = $testStore.present -eq $Remove.IsPresent
+            $testStore.present = !$Remove
+            return $changed
+        }
+        Assert-ConfiguredTls
+        Check (!(Test-Path -LiteralPath $caDir)) 'check only creates no keys'
+        $tmp = Join-Path $work 'site'
+        $config = $text.Replace($base.Replace('\','/'), $tmp.Replace('\','/'))
+        Test-CaddyConfig $CaddyExe $config
+        Export-Authority $tmp
+        $pin = Get-AuthorityPin $tmp
+        Check ($pin -ceq (Get-FileHash -LiteralPath (Join-Path $tmp 'CLARK-RootCA.cer') -Algorithm SHA256).Hash) 'real public export and DER pin'
+        foreach ($attempt in 1,2) {
+            $entry = Install-ServerTrust $tmp $pin
+            try { Check ($entry.Added -eq ($attempt -eq 1)) "idempotent trust $attempt" }
+            finally { $entry.Certificate.Dispose() }
+        }
+        Test-CaddyConfig $CaddyExe $config
+        Check ((Get-AuthorityPin $tmp) -ceq $pin) 'repeated Caddy provisioning keeps the root'
+        Reject { Install-ServerTrust $tmp ('0' * 64) } 'unexpected root switch'
+        Put (Join-Path $tmp '.clark-root.sha256') ('0' * 64)
+        Reject { Get-AuthorityPin $tmp } 'modified pin refused'
+        Put (Join-Path $tmp '.clark-root.sha256') $pin
+        [IO.File]::Delete((Join-Path $tmp 'pki/pki/authorities/local/root.key'))
+        Reject { Get-AuthorityPin $tmp } 'missing private key refused'
+    }
+    function Install-ServerTrust($Root, $Expected) {
+        $events.Add('trust')
+        return @{ Certificate = [IO.MemoryStream]::new(); Sha256 = 'A' * 64; Added = $newTrust }
+    }
+    function Undo-ClarkRootTrust($Certificate, $Sha256) { $events.Add('undo') }
+    $failHealth = $true
+    foreach ($newTrust in $true,$false) {
+        $events.Clear()
+        foreach ($i in 1..4) { $states.Enqueue($true) }
+        Reject { Invoke-ServerUpgrade } 'failed auto TLS health check'
+        Check ($events.Contains('trust') -and $events.IndexOf('trust') -lt $events.IndexOf('start-ClarkJobWorker') -and
+            $events.Contains('undo') -eq $newTrust -and !(Test-Path -LiteralPath $caDir) -and !(Test-Path -LiteralPath $pinPath)) 'rollback only additions made during this switch'
+    }
+    $failHealth = $false
+    $newTrust = $true
+    $states.Enqueue($true); $states.Enqueue($true)
+    Invoke-ServerUpgrade
+    Check (!(Test-NewAuthority $base $true $null) -and (ReadText (Join-Path $base 'CLARK-RootCA.cer')) -eq 'public') 'first CA switched with public export'
+    $newTrust = $false
+    $freshCa = $false
+    $UseCurrent = $true
+    $fixtures = @($fixtures | Where-Object { $_ -notmatch '\.(pem|key)$' })
+    $states.Enqueue($true); $states.Enqueue($true)
+    Invoke-ServerUpgrade
+    Check ((ReadText (Join-Path $caDir 'private')) -eq 'original' -and (ReadText $pinPath) -eq ('A' * 64) -and
+        !(Test-Path -LiteralPath (Join-Path $base 'caddy/server.key'))) 'reuse CA without external key files'
 } finally {
     if ([IO.Directory]::Exists($work)) { [IO.Directory]::Delete($work, $true) }
 }

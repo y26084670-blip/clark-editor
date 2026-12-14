@@ -27,10 +27,11 @@ class ServerPublication(unittest.TestCase):
         self.writes = []
         self.failure = ""
 
-    def build(self):
+    def build(self, unchanged=()):
         with ZipFile(self.root / ARCHIVE, "w") as archive:
             for name in SETUP:
-                (self.root / name).write_text(name + self.main)
+                if name not in unchanged:
+                    (self.root / name).write_text(name + self.main)
                 archive.write(self.root / name, name)
             archive.writestr("server-bundle.json", json.dumps({"commit": self.main, "tag": TAG}))
         (self.root / (ARCHIVE + ".sha256")).write_text(f"{sha256(self.root / ARCHIVE)}  {ARCHIVE}\n")
@@ -72,7 +73,7 @@ class ServerPublication(unittest.TestCase):
             name = parse_qs(urlsplit(path).query)["name"][0]
             self.assertTrue(name.startswith("next-"))
             if self.tag:
-                self.assertTrue(set(FILES).issubset(item["name"] for item in self.assets.values()))
+                self.assertTrue(self.prior_names.issubset(item["name"] for item in self.assets.values()))
             if self.failure == "upload" and upload.name == ARCHIVE:
                 raise OSError("upload failed")
             if self.failure == "changed" and upload.name == ARCHIVE:
@@ -91,10 +92,13 @@ class ServerPublication(unittest.TestCase):
         if self.failure == "swap" and name == ARCHIVE:
             self.failure = ""
             raise OSError("rename failed")
+        if self.failure == "superseded" and name == ARCHIVE:
+            self.main = "c" * 40
         self.assertFalse(any(i != key and item["name"] == name for i, item in self.assets.items()))
         self.assets[key] = dict(self.assets[key], name=name)
 
     def run_publish(self):
+        self.prior_names = {item["name"] for item in self.assets.values()}
         with contextlib.redirect_stdout(io.StringIO()):
             publish(self.root, self.main, self.api)
 
@@ -113,6 +117,38 @@ class ServerPublication(unittest.TestCase):
         before = self.assets.copy()
         self.run_publish()
         self.assertEqual(self.assets, before)
+
+    def test_add_trust_script_to_five_file_release(self):
+        self.run_publish()
+        trust = "Install-ClarkTrust.ps1"
+        ids = {item["name"]: key for key, item in self.assets.items()}
+        del self.assets[ids[trust]]
+        old = self.assets.copy()
+        self.assertEqual(len(old), 5)
+        station = "workstations.example.json"
+        self.main = "b" * 40
+        self.build(unchanged=(station,))
+        self.failure = "tag"
+        with self.assertRaises(OSError):
+            self.run_publish()
+        self.assertEqual(self.assets, old)
+        self.assertEqual(self.tag, self.release["body"])
+        self.assertEqual(self.tag, "a" * 40)
+        self.failure = ""
+        self.run_publish()
+        self.assertEqual(self.assets[ids[station]], old[ids[station]])
+        self.assertEqual({a["name"]: a["digest"] for a in self.assets.values()},
+                         {name: "sha256:" + sha256(self.root / name) for name in FILES})
+        self.assertEqual(self.tag, self.main)
+        self.assertEqual(self.writes.count(("POST", "releases")), 1)
+
+    def test_incomplete_asset_is_replaced_on_rerun(self):
+        self.run_publish()
+        key = next(i for i, a in self.assets.items() if a["name"] == "Install-ClarkTrust.ps1")
+        self.assets[key].update(size=0, state="starter")
+        self.run_publish()
+        self.assertNotIn(key, self.assets)
+        self.assertEqual(set(FILES), {a["name"] for a in self.assets.values() if a["state"] == "uploaded"})
 
     def test_failed_first_upload_does_not_publish(self):
         self.failure = "hash"
@@ -141,7 +177,7 @@ class ServerPublication(unittest.TestCase):
         self.run_publish()
         previous = self.assets.copy()
         metadata = self.release.copy()
-        for failure in ("upload", "hash", "changed", "swap", "tag"):
+        for failure in ("upload", "hash", "changed", "swap", "superseded", "tag"):
             with self.subTest(failure=failure):
                 self.main = "b" * 40
                 self.build()

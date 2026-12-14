@@ -17,15 +17,22 @@ CADDY = "2.11.9"
 CADDY_SHA256 = "ad93112d335ee687100c4c9f11bced16ca590377976b7fe7883882b9e797e472"
 CADDY_URL = (f"https://github.com/caddyserver/caddy/releases/download/v{CADDY}/"
              f"caddy_{CADDY}_windows_amd64.zip")
-REQUIRED = {
+JOB_TEMPLATES = {
+    "Caddyfile", "Caddyfile.workstation", "Caddyfile.auto", "workstations.example.json",
+    "Install-CaddyJobServer.ps1", "Install-ClarkTrust.ps1", "Update-ClarkGui.ps1",
+}
+REQUIRED = JOB_TEMPLATES | {
     "JobServer.exe", "JobServer.dll", "JobServer.deps.json", "JobServer.runtimeconfig.json",
     "e_sqlite3.dll", "coreclr.dll", "hostfxr.dll", "hostpolicy.dll", "appsettings.json",
-    "Caddyfile", "Caddyfile.workstation", "workstations.example.json",
-    "Install-CaddyJobServer.ps1", "Update-ClarkGui.ps1",
 }
 ARCHIVE = "CLARK-Server.zip"
 TAG = "server-current"
-SETUP = ("Install-ClarkServer.ps1", "server-install.example.json", "workstations.example.json")
+SETUP = ("Install-ClarkServer.ps1", "Install-ClarkTrust.ps1",
+         "server-install.example.json", "workstations.example.json")
+# No client trust material is shared between schools. Each local Caddy creates
+# and keeps its own CA. Reject private state even inside nested GUI paths.
+LOCAL_FOLDERS = {"pki", "tls", "certificates", "acme", "private"}
+CERT_EXTENSIONS = (".key", ".pem", ".pfx", ".p12", ".cer", ".crt", ".der", ".csr", ".p7b")
 OWNER = "y26084670-blip"
 DOWNLOAD = f"https://github.com/{OWNER}/clark-editor/releases/download/{TAG}"
 VERSION = re.compile(r"5\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
@@ -126,10 +133,11 @@ def add_distribution(out, source, folder, digest, gui=None):
                     "Incomplete Caddy distribution")
         for item in z.infolist():
             name = item.filename
-            require(not name.lower().endswith((".key", ".pem", ".pfx", ".p12"))
-                    and (not gui or not {".git", "web.config", "caddyfile", "appsettings.json",
-                                         "server-install.json", "workstations.json"}
-                         .intersection(name.casefold().split("/"))), f"Unexpected file {name}")
+            parts = name.casefold().split("/")
+            require(not parts[-1].endswith(CERT_EXTENSIONS) and not LOCAL_FOLDERS.intersection(parts)
+                    and not {".git", "web.config", "caddyfile", "caddyfile.auto", "caddyfile.workstation",
+                             "appsettings.json", "server-install.json", "workstations.json"}.intersection(parts),
+                    f"Unexpected file {name}")
             with z.open(item) as src, out.open(f"{folder}/{name}", "w") as dst:
                 shutil.copyfileobj(src, dst, 1024 * 1024)
 
@@ -141,11 +149,10 @@ def add_job_server(out, published):
     expected = json.loads((SERVER / "JobServer/appsettings.json").read_bytes())
     require(settings == expected and not settings["JobServer"]["Groups"] and "Caddy" not in settings,
             "Not a clean publish")
-    for name in ("Install-CaddyJobServer.ps1", "Update-ClarkGui.ps1", "Caddyfile",
-                 "Caddyfile.workstation", "workstations.example.json"):
+    for name in JOB_TEMPLATES:
         # Git checkouts on the build and packaging hosts may use different line endings.
-        require((published / name).read_text(encoding="utf-8-sig")
-                == (SERVER / "deployment" / name).read_text(encoding="utf-8-sig"),
+        require((published / name).read_text(encoding="utf-8")
+                == (SERVER / "deployment" / name).read_text(encoding="utf-8"),
                 f"Different {name} in Windows artifact")
     deps = json.loads((published / "JobServer.deps.json").read_bytes())
     version, = [name.split("/")[1] for name in deps["libraries"] if name.startswith("JobServer/")]
@@ -156,7 +163,7 @@ def add_job_server(out, published):
         if path.is_dir():
             continue
         require(name in REQUIRED or name in {"web.config", "JobServer.staticwebassets.endpoints.json",
-                "createdump.exe", "JobServer.pdb"} or name.endswith(".dll")
+                "createdump.exe", "JobServer.pdb"} or ("/" not in name and name.endswith(".dll"))
                 or re.fullmatch(r"Notices/[\w.]+/(LICENSE|THIRD-PARTY-NOTICES)\.txt", name, re.I),
                 f"Unexpected file in dotnet publish: {name}")
         out.write(path, "JobServer/" + name)
@@ -168,13 +175,14 @@ def add_instructions(out, commit):
         out.write(SERVER / "deployment" / name, name)
     guide = (SERVER / "README.md").read_text(encoding="utf-8")
     quick = ("CLARK Server для Windows x64. Установка и обновление\n\n"
-             "В архив уже входят Install-ClarkServer.ps1 и оба образца JSON. "
+             "В архив входят Install-ClarkServer.ps1, Install-ClarkTrust.ps1 и образцы JSON. "
+             "В режиме автоматического HTTPS сертификаты создаются на вашем сервере. "
              "Подробные инструкции приведены в README.md.\n\n")
     quick += guide[guide.index('<a id="download-server">'):guide.index('<a id="github-build">')]
-    quick = re.sub(r'<a id="[^"]+"></a>\n|^```\w*\n', '', quick, flags=re.M)
+    quick = re.sub(r'<a id="[^"]+"></a>\n|^[ \t]*```\w*\n|^#{2,6} ', '', quick, flags=re.M)
+    quick = re.sub(r"<(https://[^>]+)>", r"\1", quick)
     quick = re.sub(r"\[([^\]]+)\]\((https://[^)]+)\)", r"\1 (\2)", quick)
     quick = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", quick).replace("`", "").replace("**", "")
-    quick = quick.replace("## ", "")
     out.writestr("START.txt", quick.replace("\n", "\r\n").encode("utf-8-sig"))
     # Keep source references usable in the copy outside GitHub.
     base = f"https://github.com/{OWNER}/clark-editor/blob/{commit}/"
@@ -216,7 +224,13 @@ def package(published, inputs, output, tag, commit, editor_version):
              f"Сохраните [Install-ClarkServer.ps1]({DOWNLOAD}/Install-ClarkServer.ps1) "
              "в `D:\\ClarkServerInstall`. Для установки без интернета скачайте туда же "
              f"[{ARCHIVE}]({DOWNLOAD}/{ARCHIVE}) и [SHA-256]({DOWNLOAD}/{ARCHIVE}.sha256). "
-             "Подготовьте таблицу рабочих мест, сертификат HTTPS и отдельно установленный Решатель.\n\n"
+             "Решатель установите отдельно на тот же диск. Для первого запуска на сервере "
+             "выберите доступ по рабочим местам с автоматическим HTTPS. "
+             "Установщик настроит доверие на самом сервере.\n\n"
+             f"Перенесите на учебные ПК [Install-ClarkTrust.ps1]({DOWNLOAD}/Install-ClarkTrust.ps1) "
+             "и открытый сертификат `CLARK-RootCA.cer` с вашего сервера. "
+             "Получите SHA-256 сертификата по независимому доверенному каналу и запустите скрипт. "
+             "Для проверки можно повторить эту процедуру на сервере. Закрытые ключи остаются на сервере.\n\n"
              f"[Инструкция](https://github.com/{OWNER}/clark-editor/blob/{commit}/server/README.md)\n\n"
              f"Сборка {meta['builtAt']} · commit `{commit}`\n\nSHA-256 `{digest}`\n")
     (output / "notes.md").write_text(notes, encoding="utf-8")

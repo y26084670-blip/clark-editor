@@ -1,6 +1,6 @@
 # Карта файлов и компонентов web-gui
 
-Обновлено: 2026-12-14 17:56 UTC+3.
+Обновлено: 2026-12-14 20:06 UTC+3.
 
 ## Интерактивная сцена «Лошадь», 4.90.0
 
@@ -147,18 +147,21 @@
 | Обновление одного выпуска `server-current` | [`publish_server.py`](../server/deployment/publish_server.py) |
 | Параметры единого установщика | [server-install.example.json](../server/deployment/server-install.example.json) |
 | Получение и проверка архива, установка, обновление, расписание | [`Install-ClarkServer.ps1`](../server/deployment/Install-ClarkServer.ps1) |
-| Установка и восстановление Caddy, API и обработчика очереди | `Install-CaddyJobServer.ps1`, `Caddyfile.workstation` для рабочих мест или `Caddyfile` для домена |
+| Установка и восстановление Caddy, API и обработчика очереди | `Install-CaddyJobServer.ps1`, `Caddyfile.auto` и `Caddyfile.workstation` для рабочих мест, `Caddyfile` для домена |
+| Проверка корневого сертификата и установка доверия на сервере и клиентах | [`Install-ClarkTrust.ps1`](../server/deployment/Install-ClarkTrust.ps1) |
 | Образец для администратора вне веб-корня | [workstations.example.json](../server/deployment/workstations.example.json) |
 | Проверка и отдельное обновление GUI для Caddy | `Update-ClarkGui.ps1` |
 | Установка варианта IIS | `Install-JobServer.ps1` |
 
 [Интеграционный тест](../server/JobServer.Tests/Program.cs),
 [проверки таблицы и DNS](../server/JobServer.Tests/WorkstationDirectoryTests.cs),
-[проверки сертификатов](../server/JobServer.Tests/DomainCertificateTests.cs),
+[проверки личных сертификатов](../server/JobServer.Tests/DomainCertificateTests.cs),
+[проверки доверия к корню Caddy](../server/JobServer.Tests/Test-ServerTrust.ps1),
 [обновления GUI](../server/JobServer.Tests/Test-GuiUpdate.ps1),
 [упаковки](../server/JobServer.Tests/test_server_package.py),
 [публикации](../server/JobServer.Tests/test_server_publish.py),
-[установщика комплекта](../server/JobServer.Tests/Test-ServerInstaller.ps1) и
+[установщика комплекта](../server/JobServer.Tests/Test-ServerInstaller.ps1),
+[смены версий и отката](../server/JobServer.Tests/Test-ServerUpgrade.ps1) и
 [процесс CI](../.github/workflows/job-server.yml) описаны в [методике приёмки](AI_VERIFICATION.md#verification-job-server).
 
 ## 3. Модель данных и сериализация

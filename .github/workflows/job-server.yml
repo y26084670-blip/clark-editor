@@ -42,6 +42,7 @@ jobs:
         run: |
           ./server/JobServer.Tests/Test-GuiUpdate.ps1
           ./server/JobServer.Tests/Test-ServerInstaller.ps1
+          ./server/JobServer.Tests/Test-ServerTrust.ps1
           ./server/JobServer.Tests/Test-ServerUpgrade.ps1
           Get-ChildItem server/deployment/*.ps1 | ForEach-Object {
             $errors = $null
@@ -53,7 +54,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           foreach ($file in 'JobServer.exe', 'web.config', 'appsettings.json', 'e_sqlite3.dll',
                            'Install-CaddyJobServer.ps1', 'Caddyfile', 'Update-ClarkGui.ps1',
-                           'Caddyfile.workstation', 'workstations.example.json') {
+                           'Caddyfile.workstation', 'Caddyfile.auto', 'Install-ClarkTrust.ps1',
+                           'workstations.example.json') {
             if (!(Test-Path -LiteralPath "$env:RUNNER_TEMP\published\$file")) { throw "Missing $file" }
           }
 
@@ -69,6 +71,29 @@ jobs:
             $dst = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\published\Notices\$id" -Force
             Copy-Item "$src\LICENSE.txt","$src\THIRD-PARTY-NOTICES.txt" -Destination $dst.FullName
           }
+
+      - name: Verify automatic TLS with the packaged Caddy on Windows
+        if: runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: powershell
+        run: |
+          @'
+          import os, sys
+          from pathlib import Path
+          from zipfile import ZipFile
+          sys.path.insert(0, "server/deployment")
+          from package_server import CADDY_URL, CADDY_SHA256, check_entries, download, require, sha256
+
+          work = Path(os.environ["RUNNER_TEMP"]) / "caddy-test"
+          work.mkdir(exist_ok=True)
+          archive = work / "caddy.zip"
+          download(CADDY_URL, archive, 64 * 2**20)
+          require(sha256(archive) == CADDY_SHA256, "Caddy ZIP SHA-256 mismatch")
+          with ZipFile(archive) as package:
+              check_entries(package)
+              package.extract("caddy.exe", work)
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./server/JobServer.Tests/Test-ServerUpgrade.ps1 -CaddyExe "$env:RUNNER_TEMP\caddy-test\caddy.exe"
 
       - name: Package autonomous JobServer for the administrator
         if: runner.os == 'Windows' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
