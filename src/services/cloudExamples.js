@@ -188,26 +188,3 @@ export async function copyCloudTask(source, parent, name, { signal, onFile } = {
   };
   return globalThis.navigator?.locks ? navigator.locks.request("clark.cloud-copy/" + key(parent.name) + "/" + key(name), copy) : copy();
 }
-
-async function readLocalJson(catalog, name) {
-  if (!catalog || catalog.cloud) return null;
-  try {
-    const file = await (await catalog.getFileHandle(name)).getFile();
-    return JSON.parse((await file.text()).replace(/^\uFEFF/, ""));
-  } catch { return null; }
-}
-
-export async function readZoneReport(catalog) {
-  const report = await readLocalJson(catalog, "clark.file-zones.json");
-  return {
-    request: report?.requestId,
-    blocked: new Set(report?.version === 1 && Array.isArray(report.blocked) ? report.blocked.map(key) : []),
-    unknown: new Set(report?.version === 1 && Array.isArray(report.unknown) ? report.unknown.map(key) : []),
-  };
-}
-
-export async function zoneWorkspace(catalog) {
-  const marker = await readLocalJson(catalog, "clark.workspace.json");
-  return marker?.bindingState === "bound" && marker.fileZonesVersion === 1
-    && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(marker.workspaceId) ? marker.workspaceId : "";
-}

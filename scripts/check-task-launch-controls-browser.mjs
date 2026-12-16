@@ -40,25 +40,25 @@ const idle = () => page.waitForFunction(() => !document.querySelector(".task-lau
 const reason = pattern => page.waitForFunction(pattern => document.querySelector(".task-launch-start").disabled
   && new RegExp(pattern).test(document.querySelector(".task-launch-start").title), pattern);
 const editable = async () => await remove.first().isEnabled() && await refresh.isEnabled()
-  && (await Promise.all(["запуск решателя", "запуск OM клиента", "импорт", "разблокировать"].map(name => mode(name).isEnabled()))).every(Boolean);
+  && (await Promise.all(["запуск решателя", "запуск OM клиента", "импорт"].map(name => mode(name).isEnabled()))).every(Boolean);
 try {
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__launch-controls`);
   await ready();
   check("ready queue enables launch and local controls", await start.isEnabled() && await editable() && await mpi.isEnabled());
-  check("the destination checkbox precedes four radio actions and defaults to local solver",
+  check("the destination checkbox precedes three radio actions and defaults to local solver",
     await onServer.isDisabled() && !await onServer.isChecked() && await mode("запуск решателя").isChecked()
       && (await start.innerText()) === "Выполнить"
       && await page.locator(".task-launch-modes").evaluate(el =>
-        [...el.querySelectorAll("input")].map(input => input.type).join() === "checkbox,radio,radio,radio,radio"
+        [...el.querySelectorAll("input")].map(input => input.type).join() === "checkbox,radio,radio,radio"
         && [...el.querySelectorAll("label")].map(label => label.textContent.trim()).join() ===
-          "расчёт на сервере,запуск решателя,запуск OM клиента,импорт,разблокировать"));
+          "расчёт на сервере,запуск решателя,запуск OM клиента,импорт"));
   check("all labels fit before iteration controls", await page.locator(".task-launch-runtime").evaluate(el => {
     const next = el.querySelector(".iteration-control-submit").getBoundingClientRect();
     return [...el.querySelectorAll(".task-launch-choice label")].every(label =>
       label.getBoundingClientRect().left + label.scrollWidth < next.left);
   }));
   for (const [name, pattern] of [["расчёт на сервере", /сервер/i], ["запуск решателя", /MPI/],
-    ["запуск OM клиента", /REAL64/], ["импорт", /перезаписаны/], ["разблокировать", /Расчёт не запускается/]]) {
+    ["запуск OM клиента", /REAL64/], ["импорт", /перезаписаны/]]) {
     const control = name === "расчёт на сервере" ? onServer : mode(name);
     await control.hover();
     const tooltip = page.getByRole("tooltip");
@@ -225,8 +225,7 @@ try {
   await page.evaluate(() => controls.hostRole(true));
   check("identifying a host enforces the queue for both calculations even with a bound solver",
     await onServer.isChecked() && await onServer.isDisabled() && await solver.isChecked()
-    && await om.isEnabled() && await mode("импорт").isEnabled()
-    && await mode("разблокировать").isEnabled() && await mpi.isDisabled());
+    && await om.isEnabled() && await mode("импорт").isEnabled() && await mpi.isDisabled());
   await checkSubmission("the host submits its solver list to the queue", "solver", ["Project/One", "Project/Two"]);
   await om.check(); await ready();
   await checkSubmission("the host submits its OM list to the queue", "modelica", ["Project/One", "Project/Two"]);
@@ -254,7 +253,7 @@ try {
   await onServer.check(); await ready();
   check("server mode runs without native binding and local MPI", await mpi.isDisabled()
     && await solver.isEnabled() && await om.isEnabled()
-    && await mode("импорт").isDisabled() && await mode("разблокировать").isDisabled());
+    && await mode("импорт").isDisabled());
   const attemptsBeforeSubmit = await page.evaluate(() => controls.attempts());
   await checkSubmission("an unbound PC submits to the solver", "solver", ["Project/One"]);
   await om.check(); await ready();

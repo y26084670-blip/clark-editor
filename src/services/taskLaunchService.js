@@ -4,7 +4,7 @@ export { TASK_LIST_FILE, PROOF_FILE, readTaskList, writeTaskList, refreshTaskLis
 export const WORKSPACE_FILE = "clark.workspace.json";
 export const RESULT_FILE = "clark.launch-result.json";
 export const SETTINGS_FILE = "clark.settings.json";
-export const LAUNCH_ACTIONS = Object.freeze(["solver", "circuit", "modelica", "import", "unblock"]);
+export const LAUNCH_ACTIONS = Object.freeze(["solver", "circuit", "modelica", "import"]);
 
 const SCHEMA_VERSION = 1;
 const GUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -113,7 +113,7 @@ export function createNativeLaunchUri(workspaceId, action, requestId, mpiRanks =
   });
   const ranks = parseMpiRanks(mpiRanks);
   if (ranks !== null) {
-    if (action === "import" || action === "unblock") throw new Error("Для импорта и разблокировки число процессов MPI не задаётся.");
+    if (action === "import") throw new Error("Для импорта число процессов MPI не задаётся.");
     query.set("mpiRanks", String(ranks));
   }
   return `clark://run?${query}`;

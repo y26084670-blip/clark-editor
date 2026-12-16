@@ -2,7 +2,7 @@ import { DIRECTORIES } from "./schemas/common/constants.js";
 
 import { eoCount, kvFlags } from "./solver/kvDerived.js";
 
-const SUMMARY_FILE_NAME = "_summary.txt";
+export const SUMMARY_FILE_NAME = "_summary.txt";
 const RESULTS_SUMMARY_FILE_NAME = "_summary_out.txt";
 
 export const TASK_SUMMARY_TEXT = Object.freeze({
@@ -107,7 +107,7 @@ export function formatTaskSummary(model, savedAt = new Date()) {
   return lines.join("\n") + "\n";
 }
 
-export async function writeTaskSummary(taskHandle, model, savedAt = new Date()) {
+export async function writeTaskSummary(taskHandle, model, savedAt = new Date(), onSaved) {
   const text = formatTaskSummary(model, savedAt);
   const input = await taskHandle.getDirectoryHandle(DIRECTORIES.INPUT, { create: true });
   const file = await input.getFileHandle(SUMMARY_FILE_NAME, { create: true });
@@ -119,4 +119,5 @@ export async function writeTaskSummary(taskHandle, model, savedAt = new Date()) 
     try { await stream.abort(); } catch { /* Preserve the original write error. */ }
     throw error;
   }
+  onSaved?.(SUMMARY_FILE_NAME, text);
 }

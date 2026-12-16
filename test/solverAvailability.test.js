@@ -62,7 +62,7 @@ test("local and LAN runs are independent and an internet installation alone cann
   }
 });
 
-test("only the host routes all calculations through the queue and keeps local file actions", () => {
+test("only the host routes all calculations through the queue and keeps local import", () => {
   const host = { deployment: "lan", isServerHost: true, solverInstalled: true, solverAvailable: true,
     queueAvailable: true, serverCalculationEnabled: true, canSubmit: true };
   assert.equal(canSubmitToServer(host), true);
@@ -73,7 +73,8 @@ test("only the host routes all calculations through the queue and keeps local fi
     assert.equal(localLaunchRestriction({ ...host, isServerHost: false }, action), "");
     assert.equal(localLaunchRestriction({ deployment: "internet" }, action), "");
   }
-  for (const action of ["import", "unblock"]) assert.equal(localLaunchRestriction(host, action), "");
+  assert.equal(localLaunchRestriction(host, "import"), "");
+  assert.equal(localLaunchRestriction({ ...host, queueAvailable: false }, "import"), "");
 });
 
 test("the queue accepts only supported calculations, never local file operations", () => {
@@ -89,5 +90,5 @@ test("the queue accepts only supported calculations, never local file operations
     assert.equal(canSubmitToServer({ ...om, queueAvailable: false }, action), false);
     assert.equal(canSubmitToServer({ ...om, canSubmit: false }, action), false);
   }
-  for (const action of ["import", "unblock", "other"]) assert.equal(canSubmitToServer(om, action), false);
+  for (const action of ["import", "other"]) assert.equal(canSubmitToServer(om, action), false);
 });

@@ -18,7 +18,6 @@ import {
 import { canSubmitToServer, localLaunchRestriction } from "../../services/solverAvailability.js";
 import { stationLabel } from "../../services/serverCapabilities.js";
 import { changeTaskList } from "../../services/taskListFile.js";
-import { readZoneReport } from "../../services/cloudExamples.js";
 import { TASK_DRAG_TYPE, createTaskQueueEntry, describeTaskQueue } from "../../services/taskQueueService.js";
 import "./TaskLaunchWindow.css";
 
@@ -27,10 +26,6 @@ const LAUNCH_CONTROLS = [
   ["solver", "запуск решателя", "Выполнить прямой расчёт всех включённых заданий на этом ПК с указанным числом процессов MPI."],
   ["modelica", "запуск OM клиента", "Запустить совместный расчёт поля и модели OpenModelica на этом ПК. Оставьте одно задание REAL64."],
   ["import", "импорт", "На этом ПК преобразовать данные из формата 2XX в 3XX. Одноимённые файлы в input3XX будут перезаписаны."],
-  ["unblock", "разблокировать",
-    "Снять метку Windows о загрузке из Интернета с файлов всех включённых заданий, включая вложенные каталоги. " +
-    "Используйте только для доверенных файлов. Editor обновит индикацию и покажет количество разблокированных файлов. " +
-    "Расчёт не запускается."],
 ];
 const isCalculation = mode => mode === "solver" || mode === "modelica";
 const omUnavailable = "OM-клиент недоступен на сервере. Проверьте версию JobServer и установку OM-модели.";
@@ -46,16 +41,6 @@ export function TaskLaunchWindow(props) {
     () => entries().map(entry => ({ key: entry.path, root: entry.rootHandle, path: entry.taskPath })),
     { refreshOnChange: false, read: readTaskSolutionEntry },
   );
-  const [blockedPaths, setBlockedPaths] = createSignal(new Set());
-  let zoneRevision = 0;
-  async function refreshZones(rows) {
-    const revision = ++zoneRevision;
-    const roots = [...new Set(rows.map(row => row.rootHandle).filter(Boolean))];
-    const reports = new Map(await Promise.all(roots.map(async root => [root, await readZoneReport(root)])));
-    if (revision === zoneRevision && !disposed) setBlockedPaths(new Set(rows.filter(row =>
-      reports.get(row.rootHandle)?.blocked.has(keyOf(row.taskPath.normalize("NFC")))).map(row => row.path)));
-  }
-  createEffect(() => { void refreshZones(entries()); });
   const [listExists, setListExists] = createSignal(false);
   const [listValid, setListValid] = createSignal(false);
   const [dragOver, setDragOver] = createSignal(false);
@@ -86,7 +71,7 @@ export function TaskLaunchWindow(props) {
   }
   function controlHint(mode, hint) {
     if (mode === "server") {
-      if (!isCalculation(launchMode())) return "Импорт и разблокировка выполняются только на этом ПК. Флажок действует только для расчётов.";
+      if (!isCalculation(launchMode())) return "Импорт выполняется только на этом ПК. Флажок действует только для расчётов.";
       if (host()) return "На этом сервере оба вида расчёта выполняются только через общую очередь.";
       return hint;
     }
@@ -178,7 +163,6 @@ export function TaskLaunchWindow(props) {
     if (!enabledEntries().length) return "Добавьте в список хотя бы одно задание.";
     if (launchBaseReason()) return launchBaseReason();
     if (!serverMode() && launchMode() === "modelica" && enabledEntries().length !== 1) return "Для запуска OM-клиента на этом ПК оставьте ровно одно задание в списке.";
-    if (launchMode() === "unblock" && binding()?.fileZonesVersion !== 1) return "Для разблокировки обновите Windows-обработчик Clark и повторите привязку.";
     if (usesMpi()) {
       if (mpiError()) return mpiError();
       if (mpiEdited() && parseMpiRanks(mpiValue()) !== null && binding()?.launchOptionsVersion !== 1) {
@@ -494,7 +478,7 @@ export function TaskLaunchWindow(props) {
     const prepared = proof();
     const snapshot = entries().map(entry => ({ ...entry }));
     try {
-      const ranks = action === "import" || action === "unblock" || !mpiEdited() ? null : parseMpiRanks(mpiValue());
+      const ranks = action === "import" || !mpiEdited() ? null : parseMpiRanks(mpiValue());
       if (ranks !== null && binding()?.launchOptionsVersion !== 1) {
         throw new Error("Для выбора числа процессов обновите установленный Clark и повторите привязку.");
       }
@@ -543,8 +527,7 @@ export function TaskLaunchWindow(props) {
       setNotice(result.message || "Выполнение завершено.");
     }
     try {
-      if (run.action === "unblock") await refreshZones(entries());
-      if (result.state === "completed" || run.action === "unblock" || (run.action === "import"
+      if (result.state === "completed" || (run.action === "import"
         && (run.state === "accepted" || Number.isInteger(result.exitCode)))) {
         if (run.action === "import" && result.state === "completed") {
           setNotice("Импорт данных завершён. Перенос используемых характеристик из XAP.lib…");
@@ -727,7 +710,7 @@ export function TaskLaunchWindow(props) {
           <For each={entries()} fallback={
             <div class="task-launch-empty">{busy() ? "Загрузка…" : "Перетащите сюда задания из списка выбранного проекта."}</div>
           }>{entry => (
-            <div role="listitem" class="task-launch-row" classList={{ "is-zone-blocked": blockedPaths().has(entry.path) }} tabIndex="0"
+            <div role="listitem" class="task-launch-row" tabIndex="0"
               title="Двойной щелчок — выбрать каталог, проект и задание"
               onDblClick={event => { if (!event.target.closest("button")) void navigateEntry(entry); }}
               onKeyDown={event => { if (event.key === "Enter" && event.target === event.currentTarget) void navigateEntry(entry); }}>
@@ -763,7 +746,7 @@ export function TaskLaunchWindow(props) {
               <input type="text" inputMode="numeric" aria-label="Число процессов MPI" value={serverMode() ? "сервер" : mpiValue()} disabled={locked() || !usesMpi()}
                 aria-invalid={usesMpi() && Boolean(mpiError())}
                 title={serverMode() ? "Число процессов MPI задаётся на сервере." :
-                  "Число процессов MPI для локального расчёта и ОМ-клиента. default — значение из настроек Clark. Импорт и разблокировка не используют MPI."}
+                  "Число процессов MPI для локального расчёта и ОМ-клиента. default — значение из настроек Clark. Импорт не использует MPI."}
                 onInput={event => { setMpiEdited(true); setMpiValue(event.currentTarget.value); }}
                 onBlur={() => { if (!mpiValue().trim()) setMpiValue("default"); }} />
             </label>

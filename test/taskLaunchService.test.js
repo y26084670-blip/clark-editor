@@ -2,19 +2,27 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   parseMpiRanks, formatMpiRanks, createNativeLaunchUri, createNativeSettingsRequest,
-  readRuntimeSettings, SETTINGS_FILE,
+  readRuntimeSettings, SETTINGS_FILE, readWorkspaceBinding, WORKSPACE_FILE, LAUNCH_ACTIONS,
 } from "../src/services/taskLaunchService.js";
 
 const workspaceId = "11111111-1111-4111-8111-111111111111";
 const requestId = "22222222-2222-4222-8222-222222222222";
 const request = { workspaceId, requestId };
-const rootWith = value => ({
+const rootWith = (value, file = SETTINGS_FILE) => ({
   kind: "directory",
   async getFileHandle(name) {
-    assert.equal(name, SETTINGS_FILE);
+    assert.equal(name, file);
     if (value === undefined) throw Object.assign(new Error("missing"), { name: "NotFoundError" });
     return { async getFile() { return { async text() { return JSON.stringify(value); } }; } };
   },
+});
+
+test("reading a native binding preserves support for saved input files and older bindings", async () => {
+  const marker = { schemaVersion: 1, workspaceId, bindingState: "bound", rootName: "clark.projects" };
+  for (const binding of [marker, { ...marker, savedInputVersion: 1 }]) {
+    assert.deepEqual(await readWorkspaceBinding(rootWith(binding, WORKSPACE_FILE)), binding);
+  }
+  assert.equal(await readWorkspaceBinding(rootWith(undefined, WORKSPACE_FILE)), null);
 });
 
 test("MPI count: explicit integer, default and invalid input", () => {
@@ -27,14 +35,16 @@ test("MPI count: explicit integer, default and invalid input", () => {
   for (const value of [null, undefined, "8", 0, 1.5, 2147483648]) assert.equal(formatMpiRanks(value), "default");
 });
 
-test("launch override applies to solver and circuit, with legacy URI for default", () => {
-  for (const action of ["solver", "circuit"]) {
+test("launch options allow MPI for calculations and keep the import local", () => {
+  assert.deepEqual(LAUNCH_ACTIONS, ["solver", "circuit", "modelica", "import"]);
+  assert.throws(() => createNativeLaunchUri(workspaceId, "other", requestId), /Неизвестное действие/);
+  for (const action of ["solver", "circuit", "modelica"]) {
     const url = new URL(createNativeLaunchUri(workspaceId, action, requestId, 12));
     assert.equal(url.searchParams.get("mpiRanks"), "12");
     assert.equal(url.searchParams.get("action"), action);
     assert.equal(url.searchParams.get("request"), requestId);
   }
-  for (const action of ["solver", "circuit", "import"]) {
+  for (const action of LAUNCH_ACTIONS) {
     const url = new URL(createNativeLaunchUri(workspaceId, action, requestId, "default"));
     assert.equal(url.searchParams.has("mpiRanks"), false);
     assert.equal([...url.searchParams].length, 3);

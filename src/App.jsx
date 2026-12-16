@@ -35,6 +35,7 @@ import { diagnosticService } from "./services/diagnosticService";
 import { dataService } from "./services/dataService";
 import { selectionContextService } from "./services/selectionContextService.js";
 import { unsavedChangesService } from "./services/unsavedChangesService.js";
+import { beginInputSave } from "./services/savedInputService.js";
 import { writeTaskSummary } from "./services/taskSummaryService.js";
 import { taskApprovalService } from "./services/taskApprovalService.js";
 import { clearPlanarModeMarker, refreshPlanarModeMarker } from "./services/taskPlanarModeService.js";
@@ -741,11 +742,25 @@ export default function App() {
       modelSnapshot,
     };
     let feedbackResult;
+    let inputSave;
+    async function finishInputSave() {
+      if (!inputSave) return;
+      try {
+        await inputSave.finish();
+      } catch (error) {
+        const detail = "Не удалось проверить метки Windows после записи. " + (error?.message ?? String(error));
+        const message = feedbackResult?.status === "error" ? feedbackResult.message : "Данные модели сохранены.";
+        feedbackResult = { status: "error", message: message + " " + detail };
+      } finally {
+        inputSave = null;
+      }
+    }
     setSavePending(context);
     clearSaveFeedback();
 
     try {
       try {
+        inputSave = await beginInputSave(dirHandle, tabRegistry, modelSnapshot);
         await taskApprovalService.markUnapproved(dirHandle);
         await clearPlanarModeMarker(dirHandle);
       } catch (error) {
@@ -755,7 +770,7 @@ export default function App() {
             + (error?.message ?? String(error)),
         };
         console.error(
-          "Сохранение отменено: не удалось создать маркер проверки",
+          "Сохранение отменено при подготовке записи",
           error,
         );
         return;
@@ -771,6 +786,7 @@ export default function App() {
             dirHandle,
             schema,
             itemModel,
+            inputSave?.record,
           );
           if (!saved) {
             saveFailed = true;
@@ -814,7 +830,7 @@ export default function App() {
           return;
         }
         try {
-          await writeTaskSummary(dirHandle, modelSnapshot);
+          await writeTaskSummary(dirHandle, modelSnapshot, undefined, inputSave?.record);
           setSavedSummary({ taskHandle: dirHandle });
         } catch (error) {
           feedbackResult = { status: "error", message: "Не удалось сохранить _summary.txt: "
@@ -831,6 +847,7 @@ export default function App() {
             : "Нет данных для сохранения",
         }
         : { status: "success", message: "Данные модели сохранены" };
+      await finishInputSave();
       if (saveFailed) return;
 
       let diagnostics;
@@ -869,6 +886,8 @@ export default function App() {
         );
       }
     } finally {
+      // A marker or summary failure can leave a subset of files committed.
+      if (inputSave) await finishInputSave();
       setSavePending(null);
       if (feedbackResult) {
         showSaveFeedback(context, feedbackResult.status, feedbackResult.message);

@@ -113,14 +113,18 @@ test("summary overwrites the input file and is readable through the existing rea
     return {async createWritable(){return {async write(text){pending=text},async close(){content=pending},async abort(){aborted=true}}},async getFile(){return {text:async()=>content}}};
   }};
   const handle={async getDirectoryHandle(name){assert.equal(name,"input3XX");return input}};
-  await writeTaskSummary(handle,summaryModel,savedAt);
+  const reports = [];
+  await writeTaskSummary(handle,summaryModel,savedAt,(name, text) => reports.push([name,text,content]));
+  assert.deepEqual(reports,[["_summary.txt",content,content]]);
   assert.equal((await readTaskSummary(handle)).summaryText,formatTaskSummary(summaryModel,savedAt));
   assert.equal(aborted,false);
 });
 test("summary aborts a failed write and propagates the error", async () => {
   let aborted=false;
   const handle={getDirectoryHandle:async()=>({getFileHandle:async()=>({createWritable:async()=>({write:async()=>{throw new Error("disk full")},abort:async()=>{aborted=true}})})})};
-  await assert.rejects(writeTaskSummary(handle,summaryModel,savedAt),/disk full/);
+  const reports = [];
+  await assert.rejects(writeTaskSummary(handle,summaryModel,savedAt,name => reports.push(name)),/disk full/);
+  assert.deepEqual(reports,[]);
   assert.ok(aborted);
 });
 

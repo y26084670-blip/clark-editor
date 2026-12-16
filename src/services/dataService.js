@@ -258,7 +258,7 @@ export const dataService = {
     },
 
     // Сохранение данных
-    async save(dirHandle, schema, baseModel) {
+    async save(dirHandle, schema, baseModel, onSaved) {
         if (!dirHandle) {
             throw new Error("Task directory not selected.");
         }
@@ -310,6 +310,7 @@ export const dataService = {
         }
         await writable.write(text);
         await writable.close();
+        onSaved?.(schema.config.file, text);
         return true;
     },
 

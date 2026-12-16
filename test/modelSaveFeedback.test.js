@@ -35,7 +35,7 @@ const createSaveRuntime = new Function("dependencies", `
   "use strict";
   const {
     createSignal, createEffect, onCleanup, selectionService, modelService,
-    taskApprovalService, clearPlanarModeMarker, refreshPlanarModeMarker, writeTaskSummary, dataService, unsavedChangesService, diagnosticService,
+    beginInputSave, taskApprovalService, clearPlanarModeMarker, refreshPlanarModeMarker, writeTaskSummary, dataService, unsavedChangesService, diagnosticService,
     collectModelDiagnostics, assertJweakLocalUnchanged, createError, TABS, tabRegistry, VALIDATION_LEVELS,
     setTimeout, clearTimeout, console,
   } = dependencies;
@@ -122,6 +122,7 @@ function createHarness(t, options = {}) {
       async assertJweakLocalUnchanged(handle, section) {
         return options.companion?.(handle, section);
       },
+      beginInputSave: options.beginInputSave ?? (() => null),
       taskApprovalService: {
         async markUnapproved(handle) {
           events.push({ type: "mark", handle });
@@ -140,14 +141,14 @@ function createHarness(t, options = {}) {
         events.push({ type: "planar-refresh", handle });
         return options.planarRefresh?.(handle);
       },
-      async writeTaskSummary(handle, snapshot) {
+      async writeTaskSummary(handle, snapshot, savedAt, onSaved) {
         events.push({ type: "summary", handle, snapshot });
-        return options.summary?.(handle, snapshot);
+        return options.summary?.(handle, snapshot, savedAt, onSaved);
       },
       dataService: {
-        async save(handle, schema, item) {
+        async save(handle, schema, item, onSaved) {
           events.push({ type: "write", handle, schema, item });
-          if (options.save) return options.save(handle, schema, item);
+          if (options.save) return options.save(handle, schema, item, onSaved);
           return item !== null && item !== undefined;
         },
       },
@@ -248,6 +249,7 @@ async function createStorageHarness(t, options = {}) {
   for (const schema of schemas) diagnostics.setLoadResult(schema.id, loadDiagnostics[schema.id]);
   diagnostics.setConstraintResult("moves", [{ level: "error", message: "retained constraint error" }]);
   const h = createHarness(t, { schemas, model, task, loadDiagnostics, diagnostics,
+    beginInputSave: options.beginInputSave,
     save: (...args) => dataService.save(...args),
     validate: (_task, snapshot) => {
       const messages = [];
@@ -771,4 +773,93 @@ test("2D marker follows saved geometry even with MED errors; marker write failur
   await denied.handleSave(); assertFeedback(denied, "error");
   assert.match(denied.saveFeedback().message, /_2d.e3d/);
   assert.equal(denied.calls("clear").length, 0);
+});
+
+test("the native preflight precedes every task write and the postflight holds the save lock", async t => {
+  const ready = deferred(), completed = deferred(), recorded = [];
+  let starts = 0, finishes = 0;
+  const h = createHarness(t, {
+    async beginInputSave(handle, schemas, model) {
+      starts++;
+      assert.equal(handle, h.initialTask);
+      assert.equal(model, h.initialModel);
+      assert.equal(schemas.length, 3);
+      await ready.promise;
+      return {
+        record(name) { recorded.push(name); },
+        finish() { finishes++; return completed.promise; },
+      };
+    },
+    save(_handle, schema, _item, record) { record(schema.id); return true; },
+    summary(_handle, _snapshot, _date, record) { record("_summary.txt"); },
+  });
+  const saving = h.handleSave();
+  await h.handleSave();
+  assert.equal(starts, 1);
+  assert.deepEqual(h.events, []);
+  assert.ok(h.savePending());
+  ready.resolve();
+  await flushMicrotasks();
+  assert.deepEqual(recorded, ["general", "regions", "optional", "_summary.txt"]);
+  assert.equal(finishes, 1);
+  assert.ok(h.savePending());
+  assert.equal(h.calls("validate").length, 0);
+  completed.resolve();
+  await saving;
+  assert.equal(finishes, 1);
+  assertFeedback(h, "success");
+});
+
+test("failure to prepare Windows inputs cancels the save before markers and data", async t => {
+  const h = createHarness(t, {
+    beginInputSave() { throw new Error("Windows отказала в доступе"); },
+  });
+  await h.handleSave();
+  assert.deepEqual(h.events, []);
+  assertFeedback(h, "error");
+  assert.match(h.saveFeedback().message, /Windows отказала/);
+  assert.equal(h.savePending(), null);
+});
+
+test("only successfully closed physical files are reported after a partial save", async t => {
+  const reports = [];
+  let finishes = 0;
+  const h = await createStorageHarness(t, {
+    beginInputSave: () => ({
+      record(name, text) { reports.push([name, text]); },
+      async finish() { finishes++; },
+    }),
+    close(name) { if (name === "conrab.txt") throw new Error("close failed"); },
+  });
+  await h.handleSave();
+  assert.deepEqual(reports, [["moves.txt", h.files.get("moves.txt")]]);
+  assert.equal(finishes, 1);
+  assert.equal(h.calls("summary").length, 0);
+  assertFeedback(h, "error");
+});
+
+test("early marker or summary failure still closes exactly one native session", async t => {
+  for (const step of ["mark", "planarClear", "planarRefresh", "summary"]) {
+    let count = 0;
+    const h = createHarness(t, {
+      beginInputSave: () => ({ async finish() { count++; } }),
+      [step]() { throw new Error(step + " failed"); },
+    });
+    await h.handleSave();
+    assert.equal(count, 1);
+    assertFeedback(h, "error");
+    assert.ok(h.saveFeedback().message.includes(step + " failed"));
+    assert.equal(h.calls("clear").length, 0);
+  }
+});
+
+test("a failed postflight reports committed data separately from Windows marks", async t => {
+  const h = createHarness(t, {
+    beginInputSave: () => ({ async finish() { throw new Error("no reply"); } }),
+  });
+  await h.handleSave();
+  assertFeedback(h, "error");
+  assert.match(h.saveFeedback().message, /Данные модели сохранены.*Windows.*no reply/);
+  assert.equal(h.calls("baseline").length, 3);
+  assert.equal(h.calls("clear").length, 1);
 });

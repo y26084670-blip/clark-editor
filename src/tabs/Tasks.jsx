@@ -12,6 +12,7 @@ import { TaskOperationDialog } from "../components/tasks/TaskOperationDialog.jsx
 import { TaskMediaPanel } from "../components/tasks/TaskMediaPanel.jsx";
 import { runProjectDirectoryOperation, runTaskDirectoryOperation, suggestTaskCopyName } from "../services/taskDirectoryService.js";
 import { initializeTaskDirectory } from "../services/taskTemplateService.js";
+import { rememberTaskCatalog } from "../services/savedInputService.js";
 import { selectionService } from "../services/selectionService";
 import { diagnosticService } from "../services/diagnosticService";
 import { modelService } from "../services/modelService";
@@ -564,7 +565,6 @@ export function Tasks(props) {
       const result = await readCatalogBindingResult(disk, expected);
       if (!result || !bindingIsCurrent(disk, revision) || bindingRequest() !== expected) return;
       const root = rootHandle();
-      void cloud.refreshZones();
       const marker = root && !root.cloud ? await readWorkspaceBinding(root) : null;
       const queueRoot = taskLaunchRoot();
       const queueMarker = queueRoot && queueRoot !== root ? await readWorkspaceBinding(queueRoot) : marker;
@@ -735,13 +735,13 @@ export function Tasks(props) {
         }
       });
       if (selected) await selectTaskCandidate(selected);
-      await Promise.all([taskStatus.refresh(), cloud.refreshZones()]);
+      await taskStatus.refresh();
     } catch (error) {
       if (!disposed && request === selectionRevision) showTaskError(`Не удалось обновить список ${refreshProjects ? "проектов" : "заданий"}: ${error.message}`);
     } finally { if (!disposed) setBusy(false); }
   }
   const refreshProjects = () => refreshDirectoryLists(true);
-  const refreshTasks = () => { cloud.checkZones(); return refreshDirectoryLists(false); };
+  const refreshTasks = () => refreshDirectoryLists(false);
 
   // выбор проекта
   const handleProjectChange = async (event) => {
@@ -794,11 +794,12 @@ export function Tasks(props) {
   }
 
   // выбор задания
-  const commitTaskLoad = ({ task, fullPath, openEditor = true, lastTaskSnapshot }) => {
+  const commitTaskLoad = ({ task, fullPath, openEditor = true, lastTaskSnapshot, root = rootHandle() }) => {
     batch(() => {
       clearLoadedTaskState();
       selectionService.setLoadedTaskIsDemo(task.isDemo === true);
       selectionService.setLoadedTaskPath(fullPath);
+      if (!task.isDemo) rememberTaskCatalog(task.handle, root);
       selectionService.setLoadedTaskHandle(task.handle);
     });
     if (openEditor && !task.isDemo && !task.handle.cloud) void lastTaskHistory.remember(lastTaskSnapshot);
@@ -886,7 +887,6 @@ export function Tasks(props) {
   };
 
   const handleLaunchComplete = async (entries, action, context) => {
-    if (action === "unblock") { await cloud.refreshZones(); return; }
     const isCurrent = context.isCurrent;
     if (!isCurrent()) return;
     let report;
@@ -976,7 +976,7 @@ export function Tasks(props) {
       ]);
       if (requestId !== taskLoadRevision) return;
 
-      offerTaskLoad({ task, fullPath, lastTaskSnapshot });
+      offerTaskLoad({ task, fullPath, lastTaskSnapshot, root });
     } catch (error) {
       if (requestId !== taskLoadRevision) return;
       if (error?.name === "NotFoundError") {
@@ -1093,7 +1093,6 @@ export function Tasks(props) {
                   classList={{
                     "listTask-item": true,
                     "task-status-row": true,
-                    "is-zone-blocked": cloud.blocked(selectedProject(), task.name),
                     selected: selectedTask()?.handle === task.handle,
                   }}
                   draggable={taskLaunchOpen() && !navigationBlocked() && !task.isDemo && !task.handle.cloud}
@@ -1111,7 +1110,7 @@ export function Tasks(props) {
                   onDblClick={() => {
                     if (selectedTask()?.handle === task.handle) void requestTaskLoad();
                   }}
-                  title={cloud.blocked(selectedProject(), task.name) ? "Windows обнаружила заблокированные файлы задания" : task.handle.cloud ? "Двойной щелчок — открыть облачное задание для чтения" : "Двойной щелчок — загрузить задание для редактирования"}
+                  title={task.handle.cloud ? "Двойной щелчок — открыть облачное задание для чтения" : "Двойной щелчок — загрузить задание для редактирования"}
                 >
                   <TaskStatusCells status={taskStatus(task.handle)} disabled={operationsBlocked() || Boolean(pendingTaskLoad())}
                     onOpenProtocols={() => { void openTestProtocols(task); }} />

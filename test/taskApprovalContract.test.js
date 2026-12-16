@@ -96,6 +96,7 @@ test("save keeps the fail-safe marker order", async () => {
         "utf8",
     );
     const saveStart = source.indexOf("async function handleSave()");
+    const prepare = source.indexOf("await beginInputSave(dirHandle,", saveStart);
     const marker = source.indexOf(
         "taskApprovalService.markUnapproved(dirHandle)",
         saveStart,
@@ -118,7 +119,8 @@ test("save keeps the fail-safe marker order", async () => {
     );
 
     assert.ok(saveStart >= 0);
-    assert.ok(marker > saveStart);
+    assert.ok(prepare > saveStart);
+    assert.ok(marker > prepare);
     assert.ok(write > marker);
     assert.ok(validate > write);
     assert.ok(errorLevel > validate);
