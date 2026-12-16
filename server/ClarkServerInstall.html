@@ -65,6 +65,7 @@ pre{margin:0;font:13.5px/1.56 var(--mono);white-space:pre-wrap;overflow-wrap:any
 .variants{margin:15px 0 0}.variants summary{font-weight:600;color:var(--blue);font-size:14px}details[open] summary{margin-bottom:10px}
 .file{display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-bottom:1px solid #e5ebf2;padding:11px 0}.file:last-child{border:0}.file .filename{min-width:135px;margin-right:auto}.file strong{font:600 14px var(--mono);display:block}.file .small{font-size:12.5px}.file .ico{height:16px;width:16px}
 .localOption{display:flex;align-items:flex-start;gap:9px;margin:14px 0 6px;cursor:pointer;color:var(--ink);font-weight:600}
+@media(max-width:530px){.simple.modes th,.simple.modes td{font-size:13px;padding:5px}.modes th:not(:first-child){width:25%;min-width:5.6em}}
 .fields{display:flex;gap:10px;margin:12px 0;flex-wrap:wrap}.fields label{font-size:13px;display:flex;flex-direction:column;flex:1;gap:4px;font-weight:600;min-width:120px}.fields input{width:100%;font-size:15px;font-weight:400}.field{display:block;color:var(--ink);font-weight:600;font-size:14px;margin:12px 0 4px}
 #formHost{max-width:340px;width:100%}.endnote{margin:18px auto 30px;font-size:12.5px;color:#647994}
 .floatnote{position:fixed;left:50%;bottom:25px;transform:translateX(-50%);background:#132941;color:white;border:1px solid #435b72;border-radius:9px;box-shadow:0 5px 30px #132f5140;padding:11px 18px;font-size:14px;z-index:5;pointer-events:none;max-width:90vw}
@@ -783,7 +784,16 @@ function settings(){return {dnsName:validHost()?state.host:'auto',accessMode:'wo
 const asJSON=obj=>JSON.stringify(obj,null,2)+'\n';
 function cfgTool(){return `<label class="field" for="formHost">Имя сервера в сети</label><input id="formHost" value="${esc(state.host)}" placeholder="Например, AMD" maxlength="253" spellcheck="false"><div id="hostmsg" class="small"></div>`}
 function stationsTool(){return `<label class="localOption"><input type="checkbox" id="allowLocal" data-field="allowLocal" ${state.allowLocal?'checked':''}>Разрешить также расчёты с этого сервера</label>
-<p class="small">Если флажок снят, в файл войдут только учебные ПК. Для отправки заданий через <code>localhost</code> включите флажок и укажите имя места на сервере.</p>
+<p class="small">Включите флажок, чтобы отправлять задания из Editor на самом сервере в его очередь. В таблицу добавится место с <code>"local": true</code>. Если флажок снят, в файл войдут только учебные ПК. Выбор действует после применения <code>workstations.json</code>.</p>
+<details class="variants"><summary>Какие расчёты доступны с флажком и без него</summary>
+<table class="simple modes"><tr><th>Вариант расчёта</th><th>Флажок снят</th><th>Флажок включён</th></tr>
+<tr><td>На учебном ПК · локальный Решатель</td><td>Да</td><td>Да</td></tr>
+<tr><td>На самом сервере · локальный Решатель</td><td>Да</td><td>Да</td></tr>
+<tr><td>С учебного ПК · через очередь сервера</td><td>Да</td><td>Да</td></tr>
+<tr><td><b>С самого сервера · через очередь сервера</b></td><td>Нет</td><td><b>Да</b></td></tr></table>
+<p>Для режима «локальный расчёт» установите Решатель на том ПК, где открыт Editor, и выполните «Связать с Решателем на этом ПК». Такие задания выполняются без очереди.</p>
+<p>Для режима «серверный расчёт» нужны работающая очередь и Решатель на сервере. Учебный ПК должен быть зарегистрирован по <code>ip</code> или <code>dns</code>. На нём устанавливать Решатель для этого режима не требуется.</p>
+</details>
 <div class="fields">
 <label>Аудитория<input data-field="room" id="fieldroom" maxlength="32" value="${esc(state.room)}"></label>
 <label>Занятие<input data-field="lesson" id="fieldlesson" maxlength="32" value="${esc(state.lesson)}"></label>
