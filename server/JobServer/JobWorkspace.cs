@@ -74,10 +74,22 @@ public sealed class JobWorkspace(string root)
         part.Length is > 0 and <= 240 && part.Trim() == part && !part.EndsWith('.') &&
         !part.Any(c => c < 32 || "<>:\"\\/|?*".Contains(c)) && !Reserved.IsMatch(part);
 
+    // The launcher stores private session files alongside the public OM channels.
+    // Even a manifest entry must never make an arbitrary file in that tree downloadable.
+    internal static bool OmTable(string name) =>
+        !name.Contains("..") && SafePart(name) &&
+        Regex.IsMatch(name, @"\A[A-Za-z0-9][A-Za-z0-9._-]{0,123}\.tsv\z",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     public static bool ValidFile(string path)
     {
         if (string.IsNullOrEmpty(path) || path.Length > 240) return false;
         string[] parts = path.Split('/');
+        if (parts[0] == "outputOM")
+            return path == "outputOM/latest.json" ||
+                parts.Length == 3 && Regex.IsMatch(parts[1], @"\Arun-[0-9]{8}-[0-9]{6}-[a-f0-9]{8}\z") &&
+                (parts[2] is "results.json" or "run.json" or "client-success.json" or "report.html"
+                    or "field-prot-iter.txt" or "field-timing.txt" or "field-_summary_out.txt" || OmTable(parts[2]));
         return parts.Length is >= 2 and <= 12 && parts.All(SafePart) &&
             parts[0] is "input3XX" or "output3XX" &&
             !Regex.IsMatch(path, @"\.(exe|com|bat|cmd|ps1|dll|vbs|js|lnk|msi|scr|hta)$",

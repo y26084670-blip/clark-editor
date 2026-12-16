@@ -47,10 +47,16 @@ public sealed class JobWorker(JobRepository repository, JobWorkspace workspace, 
         string message;
         try
         {
-            logger.LogInformation("Начало расчёта {JobId}", job.Id);
+            logger.LogInformation("Начало расчёта {JobId} ({CalculationType})", job.Id, job.CalculationType);
             exitCode = await runner.RunAsync(job, token);
             terminated = exitCode == unchecked((int)0xC000013A); // STATUS_CONTROL_C_EXIT
-            message = terminated ? "Выполнение прервано." : $"Код завершения Решателя: {exitCode}.";
+            message = terminated ? "Выполнение прервано." : job.CalculationType == "modelica"
+                ? $"Код завершения OM-клиента {exitCode}." : $"Код завершения Решателя: {exitCode}.";
+        }
+        catch (InvalidDataException ex) when (job.CalculationType == "modelica")
+        {
+            logger.LogWarning(ex, "Задание OM {JobId} отклонено перед запуском", job.Id);
+            message = "Проверьте исходные данные и установку модели OM на сервере.";
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {

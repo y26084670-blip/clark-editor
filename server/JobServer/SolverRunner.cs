@@ -24,6 +24,10 @@ public sealed class SolverRunner(SolverDiscovery discovery, JobWorkspace workspa
             throw new InvalidDataException("Недопустимый путь задания.");
         if (!Directory.Exists(Path.Combine(directory, "input3XX")))
             throw new DirectoryNotFoundException("Отсутствует input3XX.");
+        // Recheck the selected model after waiting in the FIFO. Never run a
+        // different launcher when the model or the OM tools have disappeared.
+        OmCalculation.ValidateInput(directory, job.CalculationType, discovery);
+        var launcher = job.CalculationType == "modelica" ? discovery.OmLauncher : discovery.Launcher;
 
         // В TXT попадает только путь, сформированный сервером. Повторный запуск
         // в том же каталоге запрещён, даже если предыдущий не успел завершиться.
@@ -33,7 +37,7 @@ public sealed class SolverRunner(SolverDiscovery discovery, JobWorkspace workspa
 
         var executable = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
         var commandLine = new StringBuilder(
-            $"\"{executable}\" -NoLogo -NoProfile -NonInteractive -File \"{discovery.Launcher}\" -TaskListPath \"{list}\"");
+            $"\"{executable}\" -NoLogo -NoProfile -NonInteractive -File \"{launcher}\" -TaskListPath \"{list}\"");
         var environment = Environment.GetEnvironmentVariables();
         foreach (var key in environment.Keys.Cast<string>().ToArray())
             if (key.StartsWith("CLARK_", StringComparison.OrdinalIgnoreCase)) environment.Remove(key);

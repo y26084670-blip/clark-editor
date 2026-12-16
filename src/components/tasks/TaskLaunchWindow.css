@@ -169,6 +169,7 @@
 
 .task-launch-error {
     color: #ffafaf;
+    white-space: pre-line;
 }
 
 .task-launch-notice {
@@ -204,6 +205,12 @@
 .task-launch-modes label, .iteration-control-options label { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
 .task-launch-choice { position: relative; }
 .task-launch-choice label { display: flex; }
+.task-launch-choice:has(input[type="checkbox"]) {
+    padding-block: 2px 3px;
+    margin-bottom: 2px;
+    border-bottom: 1px solid #536171;
+}
+.task-launch-choice input[type="checkbox"] { accent-color: #8fc7ff; }
 .task-launch-choice label:has(input:disabled) { color: #a7b2be; }
 .task-launch-mode-hint {
     position: absolute;

@@ -39,8 +39,10 @@ export async function inspectLocalSolver(disk) {
   }
 }
 
-export function canSubmitToServer(server) {
-  return server?.deployment === "lan" && server.serverCalculationEnabled === true &&
+export function canSubmitToServer(server, action = "solver") {
+  // An older JobServer accepts solver jobs only. Never send it an OM job as a solver job.
+  return (action === "solver" || (action === "modelica" && server?.omAvailable === true)) &&
+    server?.deployment === "lan" && server.serverCalculationEnabled === true &&
     server.solverInstalled === true && server.solverAvailable === true &&
     server.queueAvailable === true && server.canSubmit === true;
 }

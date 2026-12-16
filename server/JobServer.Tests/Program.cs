@@ -41,6 +41,7 @@ try
 {
     DomainCertificateTests.Run();
     await WorkstationDirectoryTests.Run();
+    await OmCalculationTests.RunAsync(root);
     var options = new JobServerOptions { Deployment = "lan", ServerCalculationEnabled = true };
     var workspace = new JobWorkspace(Path.Combine(root.FullName, "clark.jobs"));
     workspace.Initialize();
@@ -219,8 +220,21 @@ try
     await Rejected(first.GetAsync($"/api/jobs/{a}/manifest"), "No results while queued");
     await Rejected(first.PostAsync($"/api/jobs/{a}/receipt", null), "No receipt while queued");
 
+    // Reproduce the 1.4 schema with live queued requests, then start both services again.
+    using (var old = new SqliteConnection(new SqliteConnectionStringBuilder
+        { DataSource = database, Pooling = false }.ToString()))
+    {
+        old.Open();
+        using var drop = old.CreateCommand();
+        drop.CommandText = "ALTER TABLE jobs DROP COLUMN calculation_type";
+        drop.ExecuteNonQuery();
+    }
+    Check(CheckIdle(database) == 3, "Preflight still recognizes a busy pre-OM database");
     var reopened = new JobRepository(database);
     reopened.Initialize();
+    repository.Initialize();
+    Check(reopened.Get("anna", a)?.CalculationType == "solver" &&
+        reopened.Get("boris", b)?.CalculationType == "solver", "Migration preserves older jobs as direct calculations");
     var job = reopened.ClaimNext("2.01.06")!;
     Check(job.Id == a && job.Status == "RUNNING", "Persistent FIFO survives a database reopen");
     Check(repository.ClaimNext("2.01.06") == null, "Another worker cannot claim a second running job");
@@ -289,11 +303,76 @@ try
     Check(repository.Get("boris", failed)?.Status == "FAILED", "Worker handles a launch failure");
     Check(repository.Get("anna", completed)?.Status == "COMPLETED" &&
           runner.Started.SequenceEqual(new[] { failed, completed }), "The next student can finish after a failed job");
+    await VerifyOmSubmission();
     await app.StopAsync();
     await VerifyStationHost(automatic: false);
     await VerifyStationHost(automatic: true);
     if (OperatingSystem.IsWindows()) await VerifyWindowsRunner(solver);
     else Console.WriteLine("SKIP Windows PowerShell and Win32 Job Object checks on this platform.");
+
+    async Task VerifyOmSubmission()
+    {
+        repository.Heartbeat();
+        const string endpoint = "/api/jobs/modelica";
+        var caps = await first.GetFromJsonAsync<JsonElement>("/api/capabilities");
+        Check(caps.GetProperty("canSubmit").GetBoolean() && !caps.GetProperty("omAvailable").GetBoolean(),
+            "The solver remains available without the OM component");
+        await Rejected(first.PostAsync(endpoint, Upload(calculationType: "modelica")),
+            "OM submission cannot fall back to the solver when OM is missing");
+        foreach (var name in new[] { "Invoke-ClarkOM.ps1", "Invoke-ClarkCircuit.ps1", "ClarkOM.psm1",
+            "New-ClarkOMReport.ps1", "om-report.html" }) Install("commands/" + name);
+        Install("models/circuit/model.json",
+            """{"schema":"clark-om-model/2","platform":"windows-x86_64","model":"circuit","executable":"example.exe","initFile":"example.xml"}""");
+        Install("models/circuit/example.exe");
+        Install("models/circuit/example.xml");
+        caps = await first.GetFromJsonAsync<JsonElement>("/api/capabilities");
+        Check(caps.GetProperty("omAvailable").GetBoolean() &&
+            caps.GetProperty("omModels").EnumerateArray().Single().GetString() == "circuit",
+            "OM capabilities identify the installed server model");
+        Install("models/broken/model.json", "not-json");
+        Install("models/missing/model.json",
+            """{"schema":"clark-om-model/2","platform":"windows-x86_64","model":"missing","variants":[{"executable":"unknown.exe","initFile":"example.xml"}]}""");
+        Install("models/circuit/model.json",
+            """{"schema":"clark-om-model/2","platform":"windows-x86_64","model":"circuit","variants":[{"executable":"example.exe","initFile":"example.xml"}]}""");
+        Check(solver.OmModels().SequenceEqual(new[] { "circuit" }),
+            "Installed OM variants are recognized independently of broken packages");
+        var hidden = await anonymous.GetFromJsonAsync<JsonElement>("/api/capabilities");
+        Check(!hidden.GetProperty("omAvailable").GetBoolean() && hidden.GetProperty("omModels").GetArrayLength() == 0,
+            "Anonymous users do not receive the model inventory");
+        await Rejected(anonymous.PostAsync(endpoint, Upload(calculationType: "modelica")), "No anonymous OM job");
+        await Rejected(first.PostAsync(endpoint, Upload()), "OM route requires an explicit calculation type");
+        await Rejected(first.PostAsync("/api/jobs", Upload(calculationType: "modelica")), "OM rejected on solver route");
+        await Rejected(first.PostAsync("/api/jobs", Upload(calculationType: "import")), "Server rejects local operations");
+        await Rejected(first.PostAsync("/api/jobs", Upload(calculationType: "solver", om: true)),
+            "An active OM selector cannot run as a solver job");
+        await Rejected(first.PostAsync(endpoint, Upload(calculationType: "modelica", om: false)),
+            "OM requires an active selector");
+        await Rejected(first.PostAsync(endpoint, Upload(calculationType: "modelica", extra: "input3XX/_om-client.json")),
+            "OM rejects conflicting selectors");
+        await Rejected(first.PostAsync(endpoint, Upload(calculationType: "modelica", real64: false)), "OM requires REAL64");
+        Check(CheckIdle(database) == 0, "Invalid OM jobs never enter the queue");
+
+        var directId = await Submit(second);
+        var key = Guid.NewGuid().ToString();
+        var omId = await Submit(first, key, modelica: true);
+        Check(omId == await Submit(first, key, modelica: true), "OM retry uses the same queue item");
+        await Rejected(first.PostAsync("/api/jobs", Upload(key, calculationType: "solver", om: true)),
+            "An OM request ID cannot be reused for another type even with identical files");
+        var listed = (await first.GetFromJsonAsync<JsonElement>("/api/jobs?limit=1"))[0];
+        Check(listed.GetProperty("id").GetString() == omId &&
+            listed.GetProperty("calculationType").GetString() == "modelica" && listed.GetProperty("position").GetInt32() == 2,
+            "Server history includes the calculation type and global queue position");
+        var queue = new JobRepository(database);
+        queue.Initialize();
+        var direct = queue.ClaimNext("2.01.06")!;
+        Check(direct.Id == directId && direct.CalculationType == "solver", "Direct request keeps its FIFO position");
+        await JobCompletion.CompleteAsync(queue, workspace, direct, 1, false, "Test failure");
+        var om = queue.ClaimNext("2.01.06")!;
+        Check(om.Id == omId && om.CalculationType == "modelica" && queue.Running().Single().Id == omId,
+            "Worker reads the OM type after reopening the shared queue");
+        await JobCompletion.CompleteAsync(queue, workspace, om, 1, false, "Test failure");
+        Check(CheckIdle(database) == 0, "A failed OM attempt releases the queue");
+    }
 
     async Task VerifyStationHost(bool automatic)
     {
@@ -387,12 +466,13 @@ try
             loopback.DefaultRequestHeaders.Remove("Origin");
             loopback.DefaultRequestHeaders.Add("Origin", "https://localhost");
             var studentJob = await Submit(remote);
-            var job = await Submit(loopback);
+            var job = await Submit(loopback, modelica: true);
             Check(repository.QueuePosition(studentJob) is int position && repository.QueuePosition(job) == position + 1,
                 "Server submission joins the same FIFO after a classroom submission");
             Check((await named.GetFromJsonAsync<JsonElement>("/api/jobs")).EnumerateArray()
-                .Any(item => item.GetProperty("id").GetString() == job),
-                "Localhost submission is visible on the named site for the same workstation");
+                .Any(item => item.GetProperty("id").GetString() == job &&
+                    item.GetProperty("calculationType").GetString() == "modelica"),
+                "Localhost OM submission is visible on the named site for the same workstation");
 
             Lesson("L03");
             var legacy = await Caps(loopback);
@@ -504,9 +584,10 @@ try
         Check((int)response.StatusCode is >= 400 and < 500, $"{title} (HTTP {(int)response.StatusCode})");
     }
 
-    async Task<string> Submit(HttpClient client, string? key = null)
+    async Task<string> Submit(HttpClient client, string? key = null, bool modelica = false)
     {
-        using var response = await client.PostAsync("/api/jobs", Upload(key));
+        using var response = await client.PostAsync(modelica ? "/api/jobs/modelica" : "/api/jobs",
+            Upload(key, calculationType: modelica ? "modelica" : null));
         if (response.StatusCode is not (HttpStatusCode.Created or HttpStatusCode.OK))
             throw new InvalidOperationException($"Submission rejected: {response.StatusCode} {await response.Content.ReadAsStringAsync()}");
         return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
@@ -604,6 +685,29 @@ async Task VerifyWindowsRunner(SolverDiscovery solver)
         Check(log.Contains($"run={job.Id}", StringComparison.Ordinal),
             "Windows PowerShell receives the task list and run ID, redirects output and returns its exit code");
 
+        File.WriteAllText(solver.OmLauncher, """
+            [CmdletBinding()]
+            param([string] $TaskListPath)
+            $ErrorActionPreference = 'Stop'
+            $tasks = [IO.File]::ReadAllLines($TaskListPath)
+            if ($tasks.Length -ne 1 -or $tasks[0] -cne [IO.Path]::GetDirectoryName($TaskListPath)) { exit 2 }
+            if (![IO.File]::Exists((Join-Path $tasks[0] 'input3XX\om-client.json'))) { exit 3 }
+            [Console]::WriteLine("modelica=$env:CLARK_RESULT_RUN_ID")
+            exit 0
+            """);
+        var coupled = Prepare() with { CalculationType = "modelica" };
+        var omDirectory = jobs.DirectoryFor(coupled);
+        var input = Path.Combine(omDirectory, "input3XX");
+        File.WriteAllText(Path.Combine(input, "om-client.json"),
+            """{"schema":"clark-om-client/1","model":"circuit","dataFile":"data.json","couplingFile":"exchange.json"}""");
+        File.WriteAllText(Path.Combine(input, "general.txt"), "{\"doubleFloat\":true}\r\nsecond line");
+        foreach (var name in new[] { "data.json", "exchange.json", "conrab.txt" })
+            File.WriteAllText(Path.Combine(input, name), "{}");
+        int omCode = await runner.RunAsync(coupled, timeout.Token);
+        var omLog = File.ReadAllText(Path.Combine(omDirectory, "calculation.log"));
+        Check(omCode == 0 && omLog.Contains($"modelica={coupled.Id}", StringComparison.Ordinal),
+            "OM jobs invoke only the dedicated noninteractive launcher with exactly one task");
+
         var interrupt = Prepare();
         string directory = jobs.DirectoryFor(interrupt);
         File.WriteAllText(Path.Combine(directory, "wait"), "");
@@ -639,19 +743,31 @@ async Task VerifyWindowsRunner(SolverDiscovery solver)
 
 static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 
-static MultipartFormDataContent Upload(string? clientId = null, bool badHash = false, string? extra = null)
+static MultipartFormDataContent Upload(string? clientId = null, bool badHash = false, string? extra = null,
+    string? calculationType = null, bool? om = null, bool real64 = true)
 {
     var input = new Dictionary<string, byte[]> {
         ["input3XX/general.txt"] = "{}"u8.ToArray(),
         ["input3XX/conrab.txt"] = "{}"u8.ToArray(),
         ["input3XX/xapLibFMM/сталь.txt"] = "material"u8.ToArray()
     };
+    if (om ?? calculationType == "modelica")
+    {
+        input["input3XX/general.txt"] = JsonSerializer.SerializeToUtf8Bytes(new { doubleFloat = real64 });
+        input["input3XX/om-client.json"] =
+            """{"schema":"clark-om-client/1","model":"circuit","dataFile":"data.json","couplingFile":"server-config.json"}"""u8.ToArray();
+        input["input3XX/data.json"] = "{}"u8.ToArray();
+        input["input3XX/server-config.json"] = "{}"u8.ToArray();
+    }
     if (extra != null) input[extra] = [1];
     var files = input.Select(item => new {
         path = item.Key, size = item.Value.Length, sha256 = badHash ? new string('0', 64) : Hash(item.Value)
     }).ToArray();
     var body = new MultipartFormDataContent();
-    var manifest = JsonSerializer.Serialize(new { clientId = clientId ?? Guid.NewGuid().ToString(), name = "Модель", files });
+    clientId ??= Guid.NewGuid().ToString();
+    var manifest = calculationType == null
+        ? JsonSerializer.Serialize(new { clientId, name = "Модель", files })
+        : JsonSerializer.Serialize(new { clientId, name = "Модель", files, calculationType });
     body.Add(new StringContent(manifest, Encoding.UTF8), "manifest");
     int index = 0;
     foreach (var bytes in input.Values)

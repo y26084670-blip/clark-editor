@@ -56,7 +56,7 @@ public static class JobApi
         static JobOwner Owner(HttpContext c) => (JobOwner)c.Items[typeof(JobOwner)]!;
         object Public(JobRecord job) => new
         {
-            job.Id, job.ClientId, job.Name, job.Status, job.SubmittedAt, job.StartedAt,
+            job.Id, job.ClientId, job.Name, job.CalculationType, job.Status, job.SubmittedAt, job.StartedAt,
             job.FinishedAt, job.ExitCode, job.Message, job.SolverVersion, job.ReceivedAt,
             position = job.Status == "QUEUED" ? repo.QueuePosition(job.Id) : null
         };
@@ -67,6 +67,7 @@ public static class JobApi
             bool online = options.Lan && repo.IsWorkerOnline();
             var owner = http.Items[typeof(JobOwner)] as JobOwner;
             bool authorized = owner != null;
+            string[] omModels = authorized && state.Available ? solver.OmModels() : [];
             return Results.Json(new
             {
                 accessMode = identity.AccessMode,
@@ -75,6 +76,7 @@ public static class JobApi
                     ? new { place.Room, place.Name, place.Lesson, context = owner.Context } : null,
                 deployment = options.Deployment, solverInstalled = state.Installed, solverVersion = state.Version,
                 solverAvailable = state.Available, queueAvailable = online, serverCalculationEnabled = options.AcceptJobs,
+                omAvailable = omModels.Length > 0, omModels,
                 authorized, canSubmit = authorized && options.AcceptJobs && state.Available && online,
                 readyCount = authorized ? repo.ReadyCount(Owner(http).Id) : 0
             });
@@ -84,13 +86,18 @@ public static class JobApi
             if (limit is < 1 or > 100 || offset is < 0) return Error(400, "Недопустимый диапазон заданий.");
             return Results.Json(repo.List(Owner(http).Id, limit ?? 100, offset ?? 0).Select(Public).ToArray());
         });
-        api.MapPost("/jobs", async (HttpContext http) =>
+        async Task<IResult> Submit(HttpContext http, string calculationType)
         {
             if (!options.AcceptJobs || !repo.IsWorkerOnline() || !solver.Read().Available)
                 return Error(503, "Сервер временно не принимает задания.");
-            var job = await JobUpload.Receive(http.Request, Owner(http), repo, workspace, http.RequestAborted);
+            var job = await JobUpload.Receive(http.Request, Owner(http), repo, workspace, solver,
+                calculationType, http.RequestAborted);
             return Results.Json(Public(job));
-        });
+        }
+        api.MapPost("/jobs", Task<IResult> (HttpContext http) => Submit(http, "solver"));
+        // Older JobServers ignore extra JSON fields. A separate route prevents
+        // a Modelica request from being accepted there as a direct solver job.
+        api.MapPost("/jobs/modelica", Task<IResult> (HttpContext http) => Submit(http, "modelica"));
         IResult Result(HttpContext http, string id, int? index)
         {
             var job = repo.Get(Owner(http).Id, id);

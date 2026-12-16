@@ -43,8 +43,8 @@ const [blocked, setBlocked] = createSignal("");
 const [localSolver, setLocalSolver] = createSignal({ state: "ready", version: "2.01.06" });
 const [serverCapabilities, setServerCapabilities] = createSignal({ deployment: "internet" });
 const sent = [];
-async function submit(entries) {
-  sent.push(entries.map(entry => entry.path));
+async function submit(entries, calculationType) {
+  sent.push({ calculationType, paths: entries.map(entry => entry.path) });
   return "Задание отправлено";
 }
 async function workspace(change = {}) {
@@ -54,15 +54,15 @@ async function workspace(change = {}) {
 window.controls = {
   workspace, bindingBusy: setBindingBusy, blocked: setBlocked,
   sent,
-  hostRole(isServerHost, available = true) {
+  hostRole(isServerHost, available = true, omAvailable = true) {
     setServerCapabilities({ deployment: "lan", accessMode: "workstation", isServerHost,
-      solverInstalled: true, solverAvailable: true, serverCalculationEnabled: true,
+      solverInstalled: true, solverAvailable: true, serverCalculationEnabled: true, omAvailable,
       queueAvailable: available, canSubmit: available });
   },
   serverOnly() {
     setLocalSolver({ state: "missing" });
     setServerCapabilities({ deployment: "lan", solverInstalled: true, solverVersion: "2.01.06",
-      solverAvailable: true, queueAvailable: true, serverCalculationEnabled: true, canSubmit: true });
+      solverAvailable: true, queueAvailable: true, serverCalculationEnabled: true, canSubmit: true, omAvailable: true });
   },
   attempts: () => attempts, proof: () => read("clark.launch.json"),
   denyProof(value) { denied = value; },

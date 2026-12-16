@@ -22,16 +22,18 @@ import { readZoneReport } from "../../services/cloudExamples.js";
 import { TASK_DRAG_TYPE, createTaskQueueEntry, describeTaskQueue } from "../../services/taskQueueService.js";
 import "./TaskLaunchWindow.css";
 
-const LAUNCH_MODES = [
-  ["server", "серверный расчёт", "Передать исходные данные включённых заданий в очередь сервера. Число процессов MPI задаётся на сервере."],
-  ["solver", "локальный расчёт", "Запустить расчёт всех включённых заданий на этом ПК с указанным числом процессов MPI."],
-  ["modelica", "ОМ клиент", "Запустить совместный расчёт поля и модели OpenModelica. Оставьте одно задание REAL64."],
-  ["import", "импорт", "Преобразовать данные из формата 2XX в 3XX. Одноимённые файлы в input3XX будут перезаписаны."],
+const LAUNCH_CONTROLS = [
+  ["server", "расчёт на сервере", "Передать включённые задания в общую очередь. Число процессов MPI задаётся на сервере."],
+  ["solver", "запуск решателя", "Выполнить прямой расчёт всех включённых заданий на этом ПК с указанным числом процессов MPI."],
+  ["modelica", "запуск OM клиента", "Запустить совместный расчёт поля и модели OpenModelica на этом ПК. Оставьте одно задание REAL64."],
+  ["import", "импорт", "На этом ПК преобразовать данные из формата 2XX в 3XX. Одноимённые файлы в input3XX будут перезаписаны."],
   ["unblock", "разблокировать",
     "Снять метку Windows о загрузке из Интернета с файлов всех включённых заданий, включая вложенные каталоги. " +
     "Используйте только для доверенных файлов. Editor обновит индикацию и покажет количество разблокированных файлов. " +
     "Расчёт не запускается."],
 ];
+const isCalculation = mode => mode === "solver" || mode === "modelica";
+const omUnavailable = "OM-клиент недоступен на сервере. Проверьте версию JobServer и установку OM-модели.";
 
 const ACCEPT_TIMEOUT_MS = 45000;
 const keyOf = path => path.toLowerCase();
@@ -68,18 +70,37 @@ export function TaskLaunchWindow(props) {
   const stationChanged = () => props.serverCapabilities?.authorized &&
     props.launchStation !== props.serverCapabilities?.station?.context;
   const stationWarning = "Рабочее место или занятие изменилось. Для отправки на сервер закройте и заново откройте список заданий.";
-  const serverReady = () => !stationChanged() && typeof props.onServerSubmit === "function" && canSubmitToServer(props.serverCapabilities);
+  const serverReady = action => !stationChanged() && typeof props.onServerSubmit === "function" &&
+    canSubmitToServer(props.serverCapabilities, action);
   const restriction = mode => localLaunchRestriction(props.serverCapabilities, mode);
-  const preferredMode = () => props.serverCapabilities?.isServerHost ||
-    (serverReady() && (!localReady() || props.binding?.bindingState !== "bound")) ? "server" : "solver";
-  const [launchMode, setLaunchMode] = createSignal(preferredMode());
-  const serverMode = () => launchMode() === "server";
+  const host = () => props.serverCapabilities?.isServerHost === true;
+  const [launchMode, setLaunchMode] = createSignal("solver");
+  const [serverRequested, setServerRequested] = createSignal(false);
+  const serverChecked = () => host() || serverRequested();
+  const serverMode = () => serverChecked() && isCalculation(launchMode());
   const nativeMode = () => !serverMode() && localReady() && !restriction(launchMode());
-  function ensureMode() {
-    if (serverMode() ? !serverReady() : !nativeMode()) setLaunchMode(preferredMode());
+  function controlAvailable(mode) {
+    if (mode === "server") return !host() && (serverChecked() || serverReady());
+    if (serverChecked() && isCalculation(mode)) return serverReady(mode);
+    return localReady() && !restriction(mode);
   }
-  // The host can be identified after the list has already been opened.
-  createEffect(on(() => props.serverCapabilities?.isServerHost, ensureMode, { defer: true }));
+  function controlHint(mode, hint) {
+    if (mode === "server") {
+      if (!isCalculation(launchMode())) return "Импорт и разблокировка выполняются только на этом ПК. Флажок действует только для расчётов.";
+      if (host()) return "На этом сервере оба вида расчёта выполняются только через общую очередь.";
+      return hint;
+    }
+    if (!serverChecked() || !isCalculation(mode)) return restriction(mode) || hint;
+    if (mode === "modelica" && serverReady() && !serverReady(mode)) return omUnavailable;
+    return mode === "solver"
+      ? "Все включённые задания должны быть для прямого расчёта. Сервер выполнит их по очереди."
+      : "Для каждого задания нужны REAL64 и активная OM-модель, установленная на сервере. Сервер выполнит задания по очереди.";
+  }
+  // Keep the destination when the queue goes offline. Only the user may switch back to local.
+  createEffect(() => { if (host()) setServerRequested(true); });
+  createEffect(() => {
+    if (!localReady() && !isCalculation(launchMode())) setLaunchMode("solver");
+  });
   const [hintMode, setHintMode] = createSignal(null);
   createEffect(() => {
     if (!hintMode() || !props.open) return;
@@ -135,10 +156,14 @@ export function TaskLaunchWindow(props) {
     if (serverMode()) {
       if (stationChanged()) return stationWarning;
       if (!serverReady()) return "Серверный расчёт недоступен.";
+      if (!serverReady(launchMode())) return omUnavailable;
       if (enabledEntries().some(entry => !entry.rootHandle)) return "Каталог одного из заданий недоступен.";
       return "";
     }
     if (restriction(launchMode())) return restriction(launchMode());
+    if (isCalculation(launchMode()) && serverReady() && (!localReady() || binding()?.bindingState !== "bound")) {
+      return "Для отправки заданий в очередь отметьте «расчёт на сервере». Для запуска на этом ПК нужен связанный с каталогом Решатель.";
+    }
     if (!localReady()) return props.localSolver?.message || "Решатель на данном ПК недоступен.";
     if (binding()?.bindingState !== "bound") return "Свяжите каталог списка с Решателем на этом ПК.";
     if (!queueSupported()) return "Для запуска списка из нескольких каталогов обновите установленный Clark и повторите связывание с Решателем.";
@@ -148,11 +173,11 @@ export function TaskLaunchWindow(props) {
   });
   const launchReady = () => !launchBaseReason();
   const canLaunch = action => action === launchMode() && nativeMode() && launchReady() && enabledEntries().length > 0;
-  const usesMpi = () => nativeMode() && ["solver", "modelica"].includes(launchMode());
+  const usesMpi = () => nativeMode() && isCalculation(launchMode());
   const selectedLaunchReason = createMemo(() => {
     if (!enabledEntries().length) return "Добавьте в список хотя бы одно задание.";
     if (launchBaseReason()) return launchBaseReason();
-    if (launchMode() === "modelica" && enabledEntries().length !== 1) return "Для запуска ОМ-клиента оставьте ровно одно задание в списке.";
+    if (!serverMode() && launchMode() === "modelica" && enabledEntries().length !== 1) return "Для запуска OM-клиента на этом ПК оставьте ровно одно задание в списке.";
     if (launchMode() === "unblock" && binding()?.fileZonesVersion !== 1) return "Для разблокировки обновите Windows-обработчик Clark и повторите привязку.";
     if (usesMpi()) {
       if (mpiError()) return mpiError();
@@ -214,7 +239,6 @@ export function TaskLaunchWindow(props) {
     modelicaDialog?.close();
     untrack(() => {
       batch(() => {
-        ensureMode();
         setEntries([]);
         setListExists(false);
         setListValid(false);
@@ -243,8 +267,7 @@ export function TaskLaunchWindow(props) {
   }
   createEffect(on(() => props.open, open => {
     if (!open) return;
-    if (props.serverCapabilities?.isServerHost) setLaunchMode("server");
-    else ensureMode();
+    if (host() && !isCalculation(launchMode())) setLaunchMode("solver");
     readQueueOnReturn();
   }, { defer: true }));
 
@@ -420,12 +443,15 @@ export function TaskLaunchWindow(props) {
     return true;
   }
 
-  function selectLaunchMode(mode) {
-    if (mode !== "server" && restriction(mode)) return;
-    const wasServer = serverMode();
-    setConfirmImport(false);
-    setLaunchMode(mode);
-    if (wasServer && usesMpi()) props.onLocalSettings?.();
+  function changeLaunchControl(mode, checked) {
+    if (locked() || !controlAvailable(mode)) return;
+    if (mode === "server") {
+      setServerRequested(checked);
+      if (usesMpi()) props.onLocalSettings?.();
+    } else {
+      setConfirmImport(false);
+      setLaunchMode(mode);
+    }
   }
 
   async function submitServer() {
@@ -437,7 +463,7 @@ export function TaskLaunchWindow(props) {
     setImportMessages([]);
     setNotice("Передача заданий на сервер…");
     try {
-      const result = await props.onServerSubmit(snapshot);
+      const result = await props.onServerSubmit(snapshot, launchMode());
       if (current(root, revision)) setNotice(result || "Задания переданы в очередь сервера.");
     } catch (failure) {
       if (current(root, revision)) {
@@ -745,22 +771,24 @@ export function TaskLaunchWindow(props) {
             <button ref={modelicaButton} class="task-launch-start" type="button" disabled={!selectedLaunchReady()}
               title={selectedLaunchReason() || (serverMode() ? "Передать задания в очередь сервера" : "Выполнить выбранное действие на этом ПК")}
               onClick={requestLaunch}>Выполнить</button>
-            <div class="task-launch-modes" role="radiogroup" aria-label="Режим запуска">
-              <For each={LAUNCH_MODES}>{([mode, label, hint]) => (
+            <div class="task-launch-modes" role="group" aria-label="Режим запуска">
+              <For each={LAUNCH_CONTROLS}>{([mode, label, hint]) => (
                 <div class="task-launch-choice"
                   onPointerEnter={event => { if (event.pointerType !== "touch") setHintMode(mode); }}
                   onPointerLeave={() => setHintMode(null)}
                   onFocusIn={event => { if (event.target.matches(":focus-visible")) setHintMode(mode); }}
                   onFocusOut={() => setHintMode(null)}>
                   <label>
-                    <input type="radio" name={`${listId}-launch-mode`} checked={launchMode() === mode}
-                      disabled={locked() || (mode === "server" ? !serverReady() : !localReady() || !!restriction(mode))}
+                    <input type={mode === "server" ? "checkbox" : "radio"}
+                      name={mode === "server" ? undefined : `${listId}-launch-mode`}
+                      checked={mode === "server" ? serverChecked() : launchMode() === mode}
+                      disabled={locked() || !controlAvailable(mode)}
                       aria-describedby={`${listId}-hint-${mode}`}
-                      onChange={() => selectLaunchMode(mode)} />
+                      onChange={event => changeLaunchControl(mode, event.currentTarget.checked)} />
                     {label}
                   </label>
                   <span id={`${listId}-hint-${mode}`} role="tooltip" class="task-launch-mode-hint"
-                    hidden={hintMode() !== mode}>{mode === "server" ? hint : restriction(mode) || hint}</span>
+                    hidden={hintMode() !== mode}>{controlHint(mode, hint)}</span>
                 </div>
               )}</For>
             </div>

@@ -15,19 +15,32 @@ public static class JobCompletion
         // A crash between publishing the result manifest and committing SQLite is recoverable.
         var previous = File.Exists(record)
             ? JsonSerializer.Deserialize<JobRecord>(await File.ReadAllTextAsync(record), JobWorkspace.Json) : null;
-        if (previous?.Id == job.Id && ResultDownload.Finished(previous.Status))
-        {
-            await Publish(previous);
-            return;
-        }
+        var saved = previous?.Id == job.Id && ResultDownload.Finished(previous.Status) ? previous : null;
         // Every accepted request starts in its own new directory, without uploaded results.
         bool fresh = File.Exists(summary) && new FileInfo(summary).Length > 0;
-        string status = terminated ? "TERMINATED" : exitCode == 0 && fresh ? "COMPLETED" : "FAILED";
+        string status = saved?.Status ?? (terminated ? "TERMINATED" : exitCode == 0 && fresh ? "COMPLETED" : "FAILED");
+        JobFile[]? channels = null;
+        if (job.CalculationType == "modelica" && status == "COMPLETED")
+        {
+            // A field summary by itself cannot confirm that the OM client finished its time grid.
+            channels = await ResultDownload.CaptureOm(root);
+            if (channels == null)
+            {
+                status = "FAILED";
+                exitCode = saved?.ExitCode ?? exitCode;
+                message = "ОМ-клиент не подтвердил завершение расчёта или отсутствуют данные его запуска.";
+            }
+        }
+        if (saved?.Status == status)
+        {
+            await Publish(saved);
+            return;
+        }
         string reason = status switch
         {
             "COMPLETED" => "Расчёт завершён.",
             "TERMINATED" => string.IsNullOrWhiteSpace(message) ? "Расчёт прерван." : message,
-            _ when exitCode == 0 => "Решатель пропустил задание или не создал итоговую сводку.",
+            _ when exitCode == 0 && !fresh => "Решатель пропустил задание или не создал итоговую сводку.",
             _ => string.IsNullOrWhiteSpace(message) ? $"Код завершения Решателя {exitCode}." : message
         };
         reason = reason.Replace('\r', ' ').Replace('\n', ' ').Trim();
@@ -61,7 +74,7 @@ public static class JobCompletion
 
         async Task Publish(JobRecord final)
         {
-            await ResultDownload.Capture(root, final);
+            await ResultDownload.Capture(root, final, channels);
             repository.Finish(job.Id, final.Status, final.ExitCode, final.Message ?? "");
         }
     }

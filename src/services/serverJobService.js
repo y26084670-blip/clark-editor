@@ -1,4 +1,4 @@
-import { createTaskPackage, sha256 } from "./taskPackageService.js";
+import { checkServerTask, createTaskPackage, sha256 } from "./taskPackageService.js";
 import { serverJobsTitle } from "./serverCapabilities.js";
 
 const pending = new Map();
@@ -51,43 +51,64 @@ function pendingRequest(key) {
   return request;
 }
 
-async function sendTask(entry, stationContext, signal) {
+async function sendTask(entry, calculation, stationContext, signal) {
   signal?.throwIfAborted();
-  const { name, files, blobs } = await createTaskPackage(entry);
-  // Keep the old retry key for domain installations. A new lesson gets its own client IDs.
+  const { name, files, blobs } = await createTaskPackage(entry, calculation);
+  const { calculationType } = calculation;
+  const modelica = calculationType === "modelica";
+  // Keep the existing retry key for ordinary jobs, including requests pending across an upgrade.
   const fingerprint = [entry.rootHandle.name, entry.taskPath, files];
   if (stationContext) fingerprint.push(stationContext);
+  if (modelica) fingerprint.push(calculationType);
   const key = "clark.pending-upload." + await sha256(new Blob([JSON.stringify(fingerprint)]));
   signal?.throwIfAborted();
   const request = pendingRequest(key);
   if (request.confirmed) return key;
-  const manifest = JSON.stringify({ clientId: request.clientId, name, files });
+  const manifest = JSON.stringify({ clientId: request.clientId, name, calculationType, files });
   if (new TextEncoder().encode(manifest).length > 1024 * 1024) {
     throw new Error("Размер списка файлов превышает 1 МиБ.");
   }
   const body = new FormData();
   body.append("manifest", manifest);
   blobs.forEach((blob, index) => body.append("files", blob, `${index}.bin`));
-  const result = await serverRequest("/api/jobs", { method: "POST", body, stationContext, signal });
+  // A legacy server could ignore an unknown manifest field and run the direct solver.
+  const endpoint = modelica ? "/api/jobs/modelica" : "/api/jobs";
+  const result = await serverRequest(endpoint, { method: "POST", body, stationContext, signal });
   const job = await result.json();
   signal?.throwIfAborted();
-  if (!job?.id || !job.status || (job.clientId && job.clientId !== request.clientId)) {
+  if (!job?.id || !job.status || (job.clientId && job.clientId !== request.clientId)
+      || (job.calculationType ?? "solver") !== calculationType) {
     throw new Error("Сервер не подтвердил приём задания.");
   }
   request.confirmed = true;
   return key;
 }
 
-export async function submitServerJobs(entries, { stationContext, signal } = {}) {
+export async function submitServerJobs(entries, {
+  calculationType = "solver", omAvailable = false, omModels = [], stationContext, signal,
+} = {}) {
   if (submitting) throw new Error("Дождитесь завершения предыдущей отправки.");
   const selected = entries.filter(entry => entry.enabled);
   if (!selected.length) throw new Error("Включите хотя бы одно задание.");
+  if (!["solver", "modelica"].includes(calculationType)) throw new Error("Неизвестный тип серверного расчёта.");
+  if (calculationType === "modelica" && (omAvailable !== true || !Array.isArray(omModels) || !omModels.length)) {
+    throw new Error("Сервер не подтвердил доступность OM клиента.");
+  }
+  const calculation = { calculationType, omModels };
   submitting = true;
   const confirmed = [];
   try {
+    const errors = [];
+    for (const entry of selected) {
+      signal?.throwIfAborted();
+      try { await checkServerTask(entry, calculation); }
+      catch (error) { errors.push(`«${entry.displayPath ?? entry.taskPath}» — ${error.message}`); }
+    }
+    signal?.throwIfAborted();
+    if (errors.length) throw new Error(`Задания не отправлены. ${errors.join("\n")}`);
     for (const entry of selected) {
       try {
-        confirmed.push(await sendTask(entry, stationContext, signal));
+        confirmed.push(await sendTask(entry, calculation, stationContext, signal));
       } catch (error) {
         signal?.throwIfAborted();
         if (error.contextChanged) throw error;

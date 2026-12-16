@@ -90,6 +90,74 @@ for (const status of ["COMPLETED", "FAILED", "TERMINATED"]) {
   });
 }
 
+const run = "run-20261216-210000-1234abcd";
+function omFixture(t, status) {
+  const f = fixture(t, status);
+  f.job.calculationType = "modelica";
+  for (const [file, value] of [
+    ["latest.json", JSON.stringify({ schema: 1, directory: run })],
+    [run + "/run.json", '{"complete":true}'],
+    [run + "/client-success.json", '{"complete":true}'],
+    [run + "/results.json", JSON.stringify({ dataFile: "results.tsv", fieldRunId: run })],
+    [run + "/iterations.tsv", "steps"],
+    [run + "/dynamic-probes.tsv", "probes"],
+    [run + "/report.html", "report"],
+    [run + "/results.tsv", "t\ti\n0\t1\n"],
+  ]) {
+    f.values.push(value);
+    f.files.push({ path: "outputOM/" + file, size: Buffer.byteLength(value),
+      sha256: createHash("sha256").update(value).digest("hex") });
+  }
+  return f;
+}
+
+test("OM delivery preserves the field run ID and publishes latest.json and the summary after the checked data", async t => {
+  const f = omFixture(t);
+  const saved = f.values.at(-1);
+  f.values[f.values.length - 1] = "damaged";
+  await assert.rejects(f.receive, /контрольная сумма/);
+  const copy = [...f.copies().values()][0], om = copy.children.get("outputOM");
+  assert.equal(om.children.has("latest.json"), false);
+  assert.equal(copy.children.get("output3XX").children.has("_summary_out.txt"), false);
+  f.calls.length = 0;
+  f.values[f.values.length - 1] = saved;
+  await f.receive();
+  assert.deepEqual(f.calls, ["manifest", "11", "4", "0", "receipt"]);
+  const pointer = JSON.parse(await om.children.get("latest.json").file.text());
+  const contents = om.children.get(pointer.directory).children;
+  const channels = JSON.parse(await contents.get("results.json").file.text());
+  assert.equal(channels.fieldRunId, run);
+  assert.equal(await contents.get(channels.dataFile).file.text(), saved);
+  assert.equal(await contents.get("dynamic-probes.tsv").file.text(), "probes");
+});
+
+test("OM files are accepted only from a single complete OM run, never from direct jobs", async t => {
+  const f = omFixture(t);
+  f.job.calculationType = "solver";
+  await assert.rejects(f.receive, /Недопустимый/);
+  f.job.calculationType = "modelica";
+  const output = f.files.at(-1);
+  for (const path of ["session.bin", "tasks.txt", "ready.txt", "processes.log", "nested/table.tsv",
+    "../other.tsv", "client.exe", "wrong.json", "old.html", "bad..name.tsv"]) {
+    output.path = `outputOM/${run}/${path}`;
+    await assert.rejects(f.receive);
+  }
+  output.path = "outputOM/run-20261216-210000-abcd1234/results.tsv";
+  await assert.rejects(f.receive, /каталог/);
+  f.files.pop();
+  await assert.rejects(f.receive, /неполные/);
+  assert.equal(f.catalog.children.size, 0);
+});
+
+test("failed OM jobs can deliver diagnostics, without incomplete channels", async t => {
+  const failed = omFixture(t, "FAILED");
+  await assert.rejects(failed.receive, /Недопустимый/);
+  assert.equal(failed.catalog.children.size, 0);
+  failed.files.splice(4);
+  assert.equal((await failed.receive()).warning, "");
+  assert.deepEqual(failed.calls, ["manifest", "manifest", "1", "2", "3", "0", "receipt"]);
+});
+
 test("manifest, all result files and receipt carry the same lesson context", async t => {
   const f = fixture(t);
   const stationContext = "FA".repeat(32);

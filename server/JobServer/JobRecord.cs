@@ -14,4 +14,5 @@ public sealed record JobRecord(
     int? ExitCode,
     string? Message,
     string? SolverVersion,
-    DateTimeOffset? ReceivedAt);
+    DateTimeOffset? ReceivedAt,
+    string CalculationType = "solver");

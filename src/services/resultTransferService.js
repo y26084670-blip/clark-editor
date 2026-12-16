@@ -6,17 +6,46 @@ import { serverRequest } from "./serverJobService.js";
 const PROJECT = "Серверные расчёты";
 const MARKER = "clark.transfer.json";
 const SUMMARY = "output3XX/_summary_out.txt";
+const OM_LATEST = "outputOM/latest.json";
+const OM_FILES = new Set(["run.json", "results.json", "client-success.json", "report.html",
+  "iterations.tsv", "dynamic-probes.tsv", "field-prot-iter.txt", "field-timing.txt", "field-_summary_out.txt"]);
 const TERMINAL = ["COMPLETED", "FAILED", "TERMINATED"];
 const canonical = path => path.normalize("NFC").toUpperCase();
+
+function validateOMResult(records) {
+  const files = new Set();
+  let run, hasData = false;
+  for (const { parts, path, size } of records) {
+    if (parts[0] !== "outputOM" || path === OM_LATEST) continue;
+    const [, directory, name] = parts;
+    if (parts.length !== 3 || !/^run-\d{8}-\d{6}-[a-f0-9]{8}$/u.test(directory) || (run && directory !== run)) {
+      throw new Error("Недопустимый каталог результатов ОМ.");
+    }
+    run = directory;
+    if (!OM_FILES.has(name)) {
+      if (hasData || !size || OM_FILES.has(name.toLowerCase()) || name.includes("..") ||
+          !/^[A-Za-z0-9][A-Za-z0-9._-]{0,123}\.tsv$/i.test(name)) {
+        throw new Error("Недопустимый файл в результатах ОМ.");
+      }
+      hasData = true;
+    }
+    if (size) files.add(name);
+  }
+  if (!hasData || !records.some(item => item.path === OM_LATEST && item.size) ||
+      !["run.json", "results.json", "client-success.json"].every(name => files.has(name))) {
+    throw new Error("Сервер вернул неполные результаты ОМ.");
+  }
+}
 
 function validateManifest(job, manifest) {
   if (job.id !== manifest?.id || manifest.status !== job.status || !Array.isArray(manifest.files)) {
     throw new Error("Список файлов не соответствует выбранному расчёту.");
   }
   const names = new Map(), directories = new Set();
+  const om = job.calculationType === "modelica" && job.status === "COMPLETED";
   const records = manifest.files.map(({ path, size, sha256: digest }, index) => {
     const parts = validateRelativePath(path);
-    if (!["input3XX", "output3XX"].includes(parts[0]) || parts.length < 2 ||
+    if ((!["input3XX", "output3XX"].includes(parts[0]) && !(om && parts[0] === "outputOM")) || parts.length < 2 ||
         !Number.isSafeInteger(size) || size < 0 || !/^[a-f0-9]{64}$/i.test(digest) ||
         /\.(?:exe|com|bat|cmd|ps1|dll|vbs|js|lnk|msi|scr|hta)$/i.test(path)) {
       throw new Error("Недопустимый файл в ответе сервера.");
@@ -38,8 +67,11 @@ function validateManifest(job, manifest) {
   if (!summary?.size || !records.some(item => item.path.startsWith("input3XX/"))) {
     throw new Error("В ответе сервера нет исходных данных или сводки расчёта.");
   }
-  // Existing versions of Editor and Viewer use the summary as a completion marker.
-  const ordered = [...records.filter(item => item !== summary), summary];
+  if (om) validateOMResult(records);
+  // Publish the OM pointer only after its data, and the overall completion marker last.
+  const ordered = records.filter(item => item !== summary && item.path !== OM_LATEST);
+  if (om) ordered.push(records.find(item => item.path === OM_LATEST));
+  ordered.push(summary);
   const fingerprint = bytesToHex(sha256(new TextEncoder().encode(JSON.stringify(records))));
   return { ordered, directories, fingerprint };
 }

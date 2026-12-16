@@ -141,10 +141,11 @@ try {
     Math.abs(mpiInput.x + mpiInput.width - mpiRow.x - mpiRow.width) < 1
     && Math.abs(mpiInput.x - mpiLabel.x - mpiLabel.width) < 1 && mpiInput.width < mpiRow.width * 0.7
     && mpiRow.y + mpiRow.height <= execute.y + 1);
-  check("five launch modes fit without overlapping iteration controls", await queue.evaluate(root => {
+  check("server checkbox and four actions fit without overlapping iteration controls", await queue.evaluate(root => {
     const modes = root.querySelector(".task-launch-modes");
     const submit = root.querySelector(".iteration-control-submit").getBoundingClientRect();
-    return modes.querySelectorAll('input[type="radio"]').length === 5 && [...modes.querySelectorAll("label")].every(label =>
+    return modes.querySelector('input').type === "checkbox" && modes.querySelectorAll('input[type="radio"]').length === 4 &&
+      [...modes.querySelectorAll("label")].every(label =>
       label.getBoundingClientRect().left + label.scrollWidth < submit.left);
   }));
   await page.locator("#listTask .task-status-label").first().dragTo(list);

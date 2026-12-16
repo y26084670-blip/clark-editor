@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     message TEXT,
     solver_version TEXT,
     received_at TEXT,
+    calculation_type TEXT NOT NULL DEFAULT 'solver' CHECK (calculation_type IN ('solver','modelica')),
     UNIQUE (owner, client_id)
 );
 

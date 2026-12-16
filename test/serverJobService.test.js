@@ -2,14 +2,25 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { listServerJobs, serverRequest, submitServerJobs } from "../src/services/serverJobService.js";
 
-function task(name, data = "1") {
+function task(name, data = "1", extra = {}) {
   const input = {
     async *entries() {
-      for (const path of ["general.txt", "conrab.txt"]) yield [path, { kind: "file", getFile: () => new Blob([data]) }];
+      for (const [path, value] of Object.entries({ "general.txt": data, "conrab.txt": data, ...extra })) {
+        yield [path, { kind: "file", getFile: () => new Blob([value]) }];
+      }
     },
   };
   const rootHandle = { name: "clark.tasks", getDirectoryHandle: async part => part === "input3XX" ? input : rootHandle };
   return { rootHandle, enabled: true, taskPath: "P/" + name };
+}
+
+const omOptions = { calculationType: "modelica", omAvailable: true, omModels: ["circuit"] };
+function omTask(name, model = "circuit", extra = {}) {
+  return task(name, "1", {
+    "general.txt": '{"doubleFloat":true}', "data.json": "{}", "coupling.json": "{}",
+    "om-client.json": JSON.stringify({ schema: "clark-om-client/1", model, dataFile: "data.json", couplingFile: "coupling.json" }),
+    ...extra,
+  });
 }
 
 function server(t, handle) {
@@ -34,6 +45,7 @@ test("only enabled tasks are posted as independent multipart requests in list or
     assert.equal(options.headers.has("X-Clark-Context"), false);
     assert.equal(options.headers.has("content-type"), false);
     const manifest = JSON.parse(options.body.get("manifest"));
+    assert.equal(manifest.calculationType, "solver");
     const files = options.body.getAll("files");
     names.push(manifest.name);
     assert.equal(files.length, 2);
@@ -47,6 +59,62 @@ test("only enabled tasks are posted as independent multipart requests in list or
   assert.match(result, /2/);
   assert.deepEqual(names, ["Куб", "Поле"]);
   await assert.rejects(submitServerJobs([]), /Включите/);
+});
+
+test("mixed and invalid selections are diagnosed together before the first POST", async t => {
+  let requests = 0;
+  server(t, () => { requests++; });
+  const direct = task("direct"), om = omTask("joint");
+  await assert.rejects(submitServerJobs([direct, om]), /P\/joint/);
+  await assert.rejects(submitServerJobs([om, direct, omTask("missing", "dynamic"),
+    omTask("single", "circuit", { "general.txt": '{"doubleFloat":false}' })], omOptions),
+  /P\/direct.*P\/missing.*dynamic.*P\/single.*REAL64/s);
+  for (const bad of [{ omAvailable: undefined }, { omAvailable: "true" }, { omModels: [] }, { calculationType: "import" }]) {
+    await assert.rejects(submitServerJobs([om], { ...omOptions, ...bad }));
+  }
+  assert.equal(requests, 0);
+});
+
+test("each OM job is queued separately in order via the OM endpoint, even after response loss", async t => {
+  const sent = [], stationContext = "F".repeat(64);
+  server(t, (path, { body, headers }) => {
+    const manifest = JSON.parse(body.get("manifest"));
+    sent.push(manifest);
+    assert.equal(path, "/api/jobs/modelica");
+    assert.equal(headers.get("X-Clark-Context"), stationContext);
+    assert.equal(manifest.calculationType, "modelica");
+    if (sent.length === 2) throw new TypeError("разрыв связи");
+    return Response.json({ id: sent.length, status: "QUEUED", calculationType: "modelica", clientId: manifest.clientId });
+  });
+  const entries = [omTask("one"), { ...task("direct"), enabled: false }, omTask("two")];
+  const options = { ...omOptions, stationContext };
+  await assert.rejects(submitServerJobs(entries, options), /1 из 2.*разрыв связи/);
+  await submitServerJobs(entries, options);
+  assert.deepEqual(sent.map(item => item.name), ["one", "two", "two"]);
+  assert.equal(sent[1].clientId, sent[2].clientId);
+  assert.notEqual(sent[0].clientId, sent[1].clientId);
+});
+
+test("server must acknowledge the requested OM type and the client never falls back to direct calculation", async t => {
+  const calls = [];
+  server(t, (path, { body }) => {
+    calls.push(path);
+    return accepted("old", JSON.parse(body.get("manifest")).clientId);
+  });
+  await assert.rejects(submitServerJobs([omTask("legacy")], omOptions), /не подтвердил/);
+  assert.deepEqual(calls, ["/api/jobs/modelica"]);
+});
+
+test("a selector enabled after checking the list cannot enter the direct queue", async t => {
+  let calls = 0;
+  const changed = task("late");
+  server(t, (_path, { body }) => {
+    calls++;
+    changed.rootHandle = omTask("late").rootHandle;
+    return accepted("ok", JSON.parse(body.get("manifest")).clientId);
+  });
+  await assert.rejects(submitServerJobs([task("first"), changed]), /1 из 2.*P\/late.*ОМ-модель/);
+  assert.equal(calls, 1);
 });
 
 test("retry preserves clientId after a lost response and skips the confirmed part of a group", async t => {

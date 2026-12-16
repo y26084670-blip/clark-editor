@@ -1,4 +1,5 @@
 import { DIRECTORIES } from "./schemas/common/constants.js";
+import { OM_SELECTION_FILE, OM_DISABLED_SELECTION_FILE, parseOMJson, validateOMSelection } from "./omClientService.js";
 
 const MAX_BYTES = 128 * 1024 * 1024;
 const MAX_FILES = 4096;
@@ -46,10 +47,15 @@ async function collectInput(input) {
     }
   }
   await visit(input, DIRECTORIES.INPUT);
+  for (const fileName of ["general.txt", "conrab.txt"]) {
+    if (!entries.some(item => item.path.toLowerCase() === `input3xx/${fileName}`)) {
+      throw new Error(`В input3XX отсутствует ${fileName}.`);
+    }
+  }
   return entries.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 }
 
-export async function createTaskPackage({ rootHandle, taskPath }) {
+async function openTaskInput({ rootHandle, taskPath }) {
   if (!rootHandle || rootHandle.cloud) throw new Error("Недоступен локальный каталог задания.");
   const parts = validateRelativePath(taskPath);
   const name = parts.at(-1);
@@ -58,12 +64,52 @@ export async function createTaskPackage({ rootHandle, taskPath }) {
   for (const part of [...parts, DIRECTORIES.INPUT]) {
     input = await input.getDirectoryHandle(part, { create: false });
   }
-  const sources = await collectInput(input);
-  for (const fileName of ["general.txt", "conrab.txt"]) {
-    if (!sources.some(item => item.path.toLowerCase() === `input3xx/${fileName}`)) {
-      throw new Error(`В input3XX отсутствует ${fileName}.`);
-    }
+  return { name, input };
+}
+
+async function validateCalculation(sources, { calculationType = "solver", omModels = [] }) {
+  const files = new Map(sources.map(({ path, file }) => [path.toLowerCase(), file]));
+  const get = name => files.get(`input3xx/${name.toLowerCase()}`);
+  const active = get(OM_SELECTION_FILE);
+  if (active && get(OM_DISABLED_SELECTION_FILE)) {
+    throw new Error("В input3XX одновременно найдены om-client.json и _om-client.json.");
   }
+  if (calculationType === "solver") {
+    if (active) throw new Error("Включена ОМ-модель. Выберите запуск OM клиента или исключите задание из списка.");
+    return;
+  }
+  if (calculationType !== "modelica") throw new Error("Неизвестный тип серверного расчёта.");
+  if (!active) throw new Error("Для запуска OM клиента включите ОМ-модель в input3XX/om-client.json.");
+  async function read(name, firstLine = false) {
+    const file = get(name);
+    if (!file) throw new Error(`В input3XX отсутствует ${name}.`);
+    if (file.size > 4 * 1024 * 1024) throw new Error(`${name} превышает 4 МиБ.`);
+    const text = await file.text();
+    return parseOMJson(firstLine ? text.split(/[\r\n]/u, 1)[0] : text, name);
+  }
+  const selection = validateOMSelection(await read(OM_SELECTION_FILE));
+  if (!omModels.includes(selection.model)) {
+    throw new Error(`На сервере недоступна ОМ-модель «${selection.model}».`);
+  }
+  if ((await read("general.txt", true))?.doubleFloat !== true) {
+    throw new Error("Для запуска OM клиента требуется REAL64 (doubleFloat=true в первой строке general.txt).");
+  }
+  for (const name of [selection.dataFile, selection.couplingFile]) {
+    const value = await read(name);
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`В ${name} ожидается объект JSON.`);
+  }
+}
+
+// Before uploading the first task, inspect every selected directory. Only OM settings
+// need to be read here. Large data sets are copied and hashed one task at a time.
+export async function checkServerTask(entry, options = {}) {
+  const { input } = await openTaskInput(entry);
+  await validateCalculation(await collectInput(input), options);
+}
+
+export async function createTaskPackage(entry, options = {}) {
+  const { name, input } = await openTaskInput(entry);
+  const sources = await collectInput(input);
   // Hash and upload exactly the same bytes. File-backed File objects can be
   // invalidated by a concurrent save after the hash has already been computed.
   const files = [], blobs = [];
@@ -72,6 +118,8 @@ export async function createTaskPackage({ rootHandle, taskPath }) {
     files.push({ path, size: file.size, sha256: await sha256(bytes) });
     blobs.push(new Blob([bytes]));
   }
+  // Recheck the frozen bytes even if a selector was edited after checking the list.
+  await validateCalculation(files.map(({ path }, i) => ({ path, file: blobs[i] })), options);
   const after = await collectInput(input);
   if (sources.length !== after.length || sources.some(({ path, file }, index) =>
     path !== after[index].path || file.size !== after[index].file.size ||

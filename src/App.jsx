@@ -75,10 +75,12 @@ export default function App() {
     });
     onCleanup(() => { capabilities.stop(); session.abort(); });
   });
-  async function submitJobs(entries) {
+  async function submitJobs(entries, calculationType) {
+    const server = serverCapabilities();
     try {
       return await submitServerJobs(entries, {
-        stationContext: serverCapabilities()?.station?.context, signal: session.signal,
+        calculationType, omAvailable: server?.omAvailable, omModels: server?.omModels,
+        stationContext: server?.station?.context, signal: session.signal,
       });
     } finally { void capabilities?.refresh(); }
   }

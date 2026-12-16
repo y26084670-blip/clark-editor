@@ -12,12 +12,20 @@ const states = {
 };
 const terminal = job => ["COMPLETED", "FAILED", "TERMINATED"].includes(job.status);
 const columns = [
+  ["calculationType", "Тип расчёта"],
   ["submittedAt", "Отправлено"], ["startedAt", "Начало"], ["finishedAt", "Окончание"],
   ["solverVersion", "Версия Решателя"], ["exitCode", "Код выхода"], ["id", "Номер задания"],
 ];
 const formatTime = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "medium" });
 function dateText(value) {
   return value && Number.isFinite(Date.parse(value)) ? formatTime.format(new Date(value)) : "—";
+}
+function columnText(job, key) {
+  if (key === "calculationType") {
+    if (job.calculationType === "modelica") return "OM клиент";
+    return !job.calculationType || job.calculationType === "solver" ? "Решатель" : "—";
+  }
+  return key.endsWith("At") ? dateText(job[key]) : job[key] ?? "—";
 }
 function errorText(error) {
   return error?.message && !(error instanceof TypeError) ? error.message : "Нет связи с сервером. Повторите попытку.";
@@ -38,7 +46,7 @@ export function ServerJobsWindow(props) {
   const titleId = createUniqueId();
   const [jobs, setJobs] = createStore([]);
   const [results, setResults] = createStore({});
-  const [visible, setVisible] = createStore({ submittedAt: true, finishedAt: true });
+  const [visible, setVisible] = createStore({ calculationType: true, submittedAt: true, finishedAt: true });
   const [offset, setOffset] = createSignal(0);
   const [hasNext, setHasNext] = createSignal(false);
   const [loading, setLoading] = createSignal(false);
@@ -211,7 +219,7 @@ export function ServerJobsWindow(props) {
                 <Show when={job.message}><small>{job.message}</small></Show>
               </td>
               <For each={activeColumns()}>{([key]) =>
-                <td>{key.endsWith("At") ? dateText(job[key]) : job[key] ?? "—"}</td>
+                <td>{columnText(job, key)}</td>
               }</For>
               <td>
                 {result()?.progress ? "Получение…" : job.receivedAt ? "Получено " + dateText(job.receivedAt)

@@ -75,3 +75,19 @@ test("only the host routes all calculations through the queue and keeps local fi
   }
   for (const action of ["import", "unblock"]) assert.equal(localLaunchRestriction(host, action), "");
 });
+
+test("the queue accepts only supported calculations, never local file operations", () => {
+  const server = { deployment: "lan", solverInstalled: true, solverAvailable: true,
+    queueAvailable: true, serverCalculationEnabled: true, canSubmit: true };
+  assert.equal(canSubmitToServer(server, "solver"), true);
+  for (const omAvailable of [undefined, false, "true", 1]) {
+    assert.equal(canSubmitToServer({ ...server, omAvailable }, "modelica"), false);
+  }
+  const om = { ...server, omAvailable: true };
+  for (const action of ["solver", "modelica"]) {
+    assert.equal(canSubmitToServer(om, action), true);
+    assert.equal(canSubmitToServer({ ...om, queueAvailable: false }, action), false);
+    assert.equal(canSubmitToServer({ ...om, canSubmit: false }, action), false);
+  }
+  for (const action of ["import", "unblock", "other"]) assert.equal(canSubmitToServer(om, action), false);
+});

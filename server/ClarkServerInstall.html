@@ -124,14 +124,14 @@ dialog::backdrop{background:#0d213c75}#dialogHead{border-bottom:1px solid var(--
 <div class="asideFoot"><button class="ghost" data-guide="diagnostics"><i data-icon="activity"></i>Диагностика</button><button class="ghost" data-reset><i data-icon="reset"></i>Сбросить</button></div>
 </div><div class="footnote"><i data-icon="save"></i><span id="saved"></span></div></aside>
 <div id="pane" class="box"></div></div>
-<div class="split endnote"><span>CLARK Server 1.4.0 &nbsp;·&nbsp; Windows x64 &nbsp;·&nbsp; PowerShell 5.1</span><button class="link" data-guide="server-update">Обновление и восстановление</button>
+<div class="split endnote"><span>CLARK Server 1.5.0 &nbsp;·&nbsp; Windows x64 &nbsp;·&nbsp; PowerShell 5.1</span><button class="link" data-guide="server-update">Обновление и восстановление</button>
 <div class="mobileTools" style="display:none"><button class="ghost" data-guide="diagnostics">Диагностика</button><button data-reset class="ghost">Сбросить отметки</button></div></div>
 </main>
 <dialog id="manual" aria-label="Руководство CLARK Server"><div class="split" id="dialogHead"><strong>Руководство администратора</strong><button id="exitBook" aria-label="Закрыть" class="ghost"><i data-icon="close"></i></button></div><div class="manualLayout"><div class="manualL"><input type="search" id="filter" placeholder="Поиск по разделам" aria-label="Поиск по разделам"><div id="toc"></div></div><article id="book"></article></div></dialog>
 <div id="printPages" class="printOnly"></div><div class="floatnote" id="toasts" aria-live="polite" hidden></div>
 <template id="readme"><h1 id="clark-server-сборка-и-развёртывание-в-локальной-сети">CLARK Server. Сборка и развёртывание в локальной сети</h1>
 <p>Обновлено: 2026-12-16.</p>
-<p><strong>Установка и обновление на Windows x64</strong> выполняются одной командой <code>.\Install-ClarkServer.ps1</code>. Для первой установки пройдите <a href="#download-server">шаги 1–4</a>. Для работающего сервера см. <a href="#server-update">повторный запуск</a>. В комплект входят Caddy, JobServer 1.4.0 с библиотеками .NET и SQLite, Editor 5.2.0 и Viewer. Решатель администратор устанавливает отдельно.</p>
+<p><strong>Установка и обновление на Windows x64</strong> выполняются одной командой <code>.\Install-ClarkServer.ps1</code>. Для первой установки пройдите <a href="#download-server">шаги 1–4</a>. Для работающего сервера см. <a href="#server-update">повторный запуск</a>. В комплект входят Caddy, JobServer 1.5.0 с библиотеками .NET и SQLite, Editor 5.3.0 и Viewer. Решатель администратор устанавливает отдельно.</p>
 <p><strong>После установки</strong> <a href="#first-job">проверьте сервер</a>, <a href="#classroom">подключите учебные ПК</a> и <a href="#test-calculation">выполните пробный расчёт</a>. При работе на одном ПК достаточно пунктов 4.1 и 4.4.</p>
 <p>В доверенной сети учебного класса администратор задаёт рабочие места на сервере. На учебных ПК после <a href="#trust">настройки доверия</a> достаточно браузера и доступа к проектам. Домен Windows, персональные сертификаты, файлы идентификации и вход в CLARK для этого режима не требуются. Кому доступны результаты, зависит от рабочего места и занятия. Если нужна привязка к человеку, выберите <a href="#domain-caddy">доменный режим Caddy</a> или <a href="#install-iis">IIS</a>.</p>
 <p><a href="#workstations">Рабочие места и смена занятия</a> · <a href="#certificates">HTTPS</a> · <a href="#github-build">Сформировать архив на GitHub</a> · <a href="#schedule">Расписание</a> · <a href="#gui-update">Обновление GUI</a> · <a href="#unpacked">Из распакованного архива</a> · <a href="#build-job-server">Отдельные пакеты</a> · <a href="#diagnostics">Диагностика</a></p>
@@ -248,6 +248,10 @@ Invoke-RestMethod https://localhost/api/capabilities</code></pre>
 <td>Оба значения равны <code>True</code>. Сервер распознал место и готов принять задание.</td>
 </tr>
 <tr class="even">
+<td><code>omAvailable</code>, <code>omModels</code></td>
+<td>Для запуска OM на сервере ожидаются <code>True</code> и имя установленной модели в списке. Обычный расчёт доступен и без OM.</td>
+</tr>
+<tr class="odd">
 <td><code>readyCount</code></td>
 <td>Число завершённых заданий этого места и занятия, результаты которых ещё не получены. При первом запуске <code>0</code> — нормальное значение.</td>
 </tr>
@@ -309,9 +313,9 @@ Invoke-RestMethod https://localhost/api/capabilities</code></pre>
 <h3 id="test-calculation">4.4. Выполнить пробный расчёт и получить результат</h3>
 <p>Выполните проверку на сервере, затем на одном из зарегистрированных учебных ПК. На учебном ПК достаточно доступа к папке с проектами. Устанавливать Решатель и связывать диск с Решателем не требуется.</p>
 <ol type="1">
-<li>В Editor выберите диск с проектами, подготовьте одно небольшое задание, выберите «Серверный расчёт» и нажмите «Выполнить».</li>
+<li>В Editor выберите диск с проектами и подготовьте небольшое задание. На учебном ПК установите флажок «расчёт на сервере». На самом сервере он уже установлен и заблокирован. Выберите «запуск решателя» или «запуск OM клиента» и нажмите «Выполнить». Все включённые задания должны подходить выбранному типу расчёта.</li>
 <li>В окне «Расчёты рабочего места» (для домена — «Мои серверные расчёты») через «Столбцы» включите номер задания и версию Решателя. Дождитесь успешного завершения расчёта.</li>
-<li>Выберите каталог и нажмите «Получить». Проверьте отметку «Получено», каталог <code>input3XX</code> и файл <code>output3XX/_summary_out.txt</code> в проекте «Серверные расчёты». Откройте результат в Viewer.</li>
+<li>Выберите каталог и нажмите «Получить». Проверьте отметку «Получено», каталог <code>input3XX</code> и файл <code>output3XX/_summary_out.txt</code> в проекте «Серверные расчёты». Для расчёта OM проверьте также файл <code>outputOM/latest.json</code> и данные в указанной там папке запуска. Откройте результат в Viewer.</li>
 <li>В режиме <code>workstation</code> откройте список на другом месте и убедитесь, что задания первого места в нём отсутствуют.</li>
 </ol>
 <p><a target="_blank" rel="noopener noreferrer" href="https://y26084670-blip.github.io/clark-editor/user-guide/user.html#server-jobs">Инструкция учащемуся</a> объясняет, как повторно получить результаты и запустить расчёт на своём ПК.</p>
@@ -388,7 +392,7 @@ $settings = @{
 Set-Location %%DRIVE%%:\Build\clark-editor
 dotnet publish server/JobServer/JobServer.csproj -c Release -r win-x64 --self-contained true -o %%DRIVE%%:\Build\CLARK-JobServer</code></pre>
 <p>Перенесите <strong>всё содержимое</strong> <code>%%DRIVE%%:\Build\CLARK-JobServer</code> в <code>%%DRIVE%%:\ClarkServerInstall\JobServer</code> на сервере. Рядом с <code>JobServer.exe</code> должны лежать библиотеки .NET и SQLite, <code>appsettings.json</code>, <code>Caddyfile</code>, <code>Caddyfile.workstation</code>, <code>Caddyfile.auto</code>, <code>workstations.example.json</code>, <code>Install-CaddyJobServer.ps1</code>, <code>Install-ClarkTrust.ps1</code> и <code>Update-ClarkGui.ps1</code>. На сервере с этим комплектом не нужны IIS, .NET SDK, Git и Node.js.</p>
-<p>Для раздельной установки по примеру со <a href="#certificates">своим сертификатом</a> выполните <a href="#prepare">шаг 2</a>. Пример таблицы возьмите из <code>%%DRIVE%%:\ClarkServerInstall\JobServer</code>. Распакуйте <a target="_blank" rel="noopener noreferrer" href="https://caddyserver.com/download">Caddy для Windows x64</a> в <code>%%DRIVE%%:\ClarkServerInstall</code>. Скачайте готовые GUI 5.x или <a href="#build-gui">соберите их из исходников</a>. Для рабочих мест используйте Editor 5.x начиная с версии 5.2.0. Для Viewer и доменного режима подходят все версии 5.x.</p>
+<p>Для раздельной установки по примеру со <a href="#certificates">своим сертификатом</a> выполните <a href="#prepare">шаг 2</a>. Пример таблицы возьмите из <code>%%DRIVE%%:\ClarkServerInstall\JobServer</code>. Распакуйте <a target="_blank" rel="noopener noreferrer" href="https://caddyserver.com/download">Caddy для Windows x64</a> в <code>%%DRIVE%%:\ClarkServerInstall</code>. Скачайте готовые GUI 5.x или <a href="#build-gui">соберите их из исходников</a>. Для рабочих мест используйте Editor 5.x начиная с версии 5.2.0. Для совместного расчёта OM через очередь нужны Editor 5.3.0 и JobServer 1.5.0 или новее. Для Viewer и доменного режима подходят все версии 5.x.</p>
 <div class="scrolltable"><table>
 <thead>
 <tr class="header">
@@ -725,20 +729,21 @@ const release='https://github.com/y26084670-blip/clark-editor/releases/download/
 const nav=['Папка установки','Файлы поставки','Подготовка сервера','Установка CLARK','Проверка сервера','Рабочие места','Учебные ПК','Пробный расчёт'];
 const defaults=()=>({page:0,checked:{},host:'AMD',room:'A101',lesson:'L01',local:'SERVER',peers:''});
 let disk='D',off=false,state,canSave=true,toastTimer,bookItems=[],stepRows=[],fileRun=0;
-const key='clark.setup.1.4.0',priorKey='clark.setup.1.3.0.rev1';
+const key='clark.setup.1.5.0',priorKey='clark.setup.1.4.0',legacyKey='clark.setup.1.3.0.rev1';
 function get(k){try{return JSON.parse(localStorage.getItem(k))}catch{canSave=false;return null}}
-const config=get(key)??get(priorKey);
+const config=get(key)??get(priorKey)??get(legacyKey);
 const letter=v=>typeof v==='string'&&/^[A-Z]$/.test(v);
 if(config&&letter(config.disk)){disk=config.disk;off=config.off===true}
 const scope=(prefix=key)=>prefix+'.'+disk+(off?'.offline':'.online');
 function restore(){
-  const saved=get(scope()),o=saved??get(scope(priorKey));state=defaults();
+  const saved=get(scope()),prior=saved??get(scope(priorKey)),o=prior??get(scope(legacyKey));state=defaults();
   if(o&&typeof o==='object'){
     if(Number.isInteger(o.page)&&o.page>=0&&o.page<nav.length)state.page=o.page;
     if(o.checked&&typeof o.checked==='object')state.checked=o.checked;
     for(const k of ['host','room','lesson','peers'])if(typeof o[k]==='string')state[k]=o[k];
-    if((saved||o.allowLocal===true)&&typeof o.local==='string')state.local=o.local;
-    if(!saved)delete state.checked.table;
+    if((prior||o.allowLocal===true)&&typeof o.local==='string')state.local=o.local;
+    if(!prior)delete state.checked.table;
+    if(!saved)for(const step of ['verifyfile','install','installed','api','send','job','result'])delete state.checked[step];
   }
 }
 function persist(){
@@ -788,7 +793,7 @@ function stationsTool(){return `<div class="fields">
 </div>
 <div class="serverSeat">
  <label>1. Сервер<input data-field="local" id="fieldlocal" maxlength="32" value="${esc(state.local)}" aria-describedby="seatHelp" spellcheck="false"></label>
- <div class="seatHelp" id="seatHelp">Первое место всегда принадлежит серверу. Его задания поступают в общую очередь без приоритета. В Editor на сервере прямой запуск Решателя и ОМ-клиента отключён.</div>
+ <div class="seatHelp" id="seatHelp">Первое место всегда принадлежит серверу. Его задания поступают в общую очередь без приоритета. В Editor на сервере оба типа расчёта доступны только через очередь.</div>
 </div>
 <details class="variants"><summary>Как выполняются расчёты в учебной сети</summary>
 <table class="simple"><tr><th>Где открыт Editor</th><th>Прямой запуск</th><th>Общая очередь</th></tr>
@@ -1013,7 +1018,8 @@ function createRows(){
  ['На сервере','Подготовьте сервер','Четыре пункта подготовки из руководства. При проверке только на этом ПК пункты 3 и 4 можно отложить до подключения класса.','',[
  ['solver',0,'1. Установите и проверьте Решатель',`<p>Получите <code>ClarkInstaller.exe</code> у администратора. Установите Решатель в <code>${solver}</code>, закройте учащимся доступ на запись в этот каталог. Пробный расчёт выполните на этапе 8 через очередь.</p>${ps(String.raw`Get-Content -LiteralPath '${solver}\config\runtime.json' -Raw |
   ConvertFrom-Json | Select-Object mpiRanks, mpiexec`)}
- <p>Проверьте, что <code>mpiRanks</code> больше нуля, а путь к mpiexec равен <code>mpi\\bin\\mpiexec.exe</code>. Решатель поставляется отдельно.</p>`],
+ <p>Проверьте, что <code>mpiRanks</code> больше нуля, а путь к mpiexec равен <code>mpi\\bin\\mpiexec.exe</code>. Решатель поставляется отдельно.</p>
+ <details class="variants"><summary>Если на занятии используется OM-клиент</summary><p>Установите нужную готовую модель OM на сервере в <code>${solver}\\models</code>. Для совместного расчёта в <code>${solver}\\commands</code> нужен <code>Invoke-ClarkOM.ps1</code>. На этапе 5 проверьте список моделей. Для расчёта через очередь устанавливать модель на учебных ПК не требуется.</p></details>`],
  ['ports',1,'2. Проверьте порты 443 и 5180',`<p>Выполните команду на сервере от администратора. Она покажет для каждого занятого порта PID, имя процесса и соответствующую службу Windows.</p>
  ${ps(portCheck(),true)}
  <p><b>Первая установка.</b> Оба порта должны быть свободны. Если порт занят, определите владельца по столбцам <code>Process</code> и <code>Service</code>. Например, для PID 7792 выполните <code>Get-Process -Id 7792</code>. Подставьте текущий номер из <code>OwningProcess</code>.</p>
@@ -1053,7 +1059,7 @@ function createRows(){
  ${ps(startServer(),false,'Запуск CLARK')}
  </details>`],
  ['api',2,'Проверьте готовность к расчёту',`${ps('Invoke-RestMethod https://localhost/api/capabilities')}
- <table class="simple"><tr><th>Поле</th><th>Ожидаемое значение</th></tr><tr><td>deployment / accessMode</td><td>lan / workstation</td></tr><tr><td>isServerHost</td><td>True на сервере, False на учебном ПК</td></tr><tr><td>station</td><td>${localPlace}</td></tr><tr><td>solverInstalled, solverAvailable</td><td>True, проверьте solverVersion</td></tr><tr><td>queueAvailable, serverCalculationEnabled</td><td>True</td></tr><tr><td>authorized, canSubmit</td><td>True на сервере при работающих очереди и Решателе</td></tr><tr><td>readyCount</td><td>Число неполученных результатов. При первом запуске 0.</td></tr></table>
+ <table class="simple"><tr><th>Поле</th><th>Ожидаемое значение</th></tr><tr><td>deployment / accessMode</td><td>lan / workstation</td></tr><tr><td>isServerHost</td><td>True на сервере, False на учебном ПК</td></tr><tr><td>station</td><td>${localPlace}</td></tr><tr><td>solverInstalled, solverAvailable</td><td>True, проверьте solverVersion</td></tr><tr><td>queueAvailable, serverCalculationEnabled</td><td>True</td></tr><tr><td>authorized, canSubmit</td><td>True на сервере при работающих очереди и Решателе</td></tr><tr><td>omAvailable, omModels</td><td>Для OM нужны True и имя нужной модели в списке. Без OM доступен обычный расчёт.</td></tr><tr><td>readyCount</td><td>Число неполученных результатов. При первом запуске 0.</td></tr></table>
  <p>Сверьте место с действующей таблицей. При обновлении существующее имя места сервера сохраняется. Если в старой таблице нет <code>"local": true</code>, сервер получит отдельное место в первой аудитории. ${guide('diagnostics','Разобрать другие отклонения')}</p>`],
  ['browse',0,'Откройте приложения в Edge или Chrome',`<p>Проверьте отсутствие предупреждений HTTPS. Доверие на сервере установлено автоматически.</p>${links('localhost')}<p>Если в Editor указано место сервера, можно перейти к <button class="link" data-page="7">пробному расчёту</button>. Этапы 6 и 7 останутся доступны для подключения класса.</p>`]
  ]],
@@ -1073,11 +1079,15 @@ function createRows(){
  ]],
  ['На сервере и в классе','Выполните пробный расчёт','Начните с небольшого проверенного задания. Убедитесь, что API возвращает canSubmit = True.','',[
  ['editor',0,'Подготовьте одно задание в Editor',`<p>На сервере откройте <a target="_blank" rel="noopener" href="https://localhost/clark-editor/">Editor через localhost</a>. На учебном ПК откройте <a target="_blank" rel="noopener" href="https://${h}/clark-editor/">Editor через ${h}</a>. Сверьте место и занятие.</p><p>Выберите диск с проектами, нажмите «Продолжить». На вкладке «Выбор задания» выберите локальный каталог и проект. Нажмите зелёную кнопку «Формирование списка заданий и запуск приложений». Перетащите сохранённое задание в список.</p>`],
- ['send',0,'Передайте задание в очередь',`<p>На сервере уже выбран режим <b>«серверный расчёт»</b>. Проверьте, что «локальный расчёт» и «ОМ клиент» недоступны. На учебном ПК выберите «серверный расчёт». В поле MPI появится «сервер». Нажмите «Выполнить» и дождитесь сообщения «Сервер принял заданий — 1».</p>`],
+ ['send',0,'Передайте задание в очередь',`<p>На учебном ПК установите флажок <b>«расчёт на сервере»</b>. На сервере он уже установлен и заблокирован. В поле MPI появится «сервер».</p>
+ <ul><li><b>«запуск решателя»</b> — обычный расчёт без активного <code>om-client.json</code>.</li>
+ <li><b>«запуск OM клиента»</b> — совместный расчёт REAL64 с активным <code>input3XX/om-client.json</code>. Модель должна быть в списке <code>omModels</code> на сервере.</li></ul>
+ <p>Выберите один тип для всех отмеченных заданий. Если список смешанный, снимите отметки с неподходящих заданий. Нажмите «Выполнить». Для пробного запуска дождитесь сообщения «Сервер принял заданий — 1».</p>
+ <p>Каждое задание поступает в общую очередь отдельно. Импорт и разблокировка выполняются на этом ПК независимо от флажка.</p>`],
  ['job',2,'Проверьте номер и состояние расчёта',`<p>Откройте «Расчёты рабочего места» → «Столбцы». Включите номер задания, версию Решателя и код выхода. Нажмите «Обновить». Статусы могут смениться быстрее, чем обновится список.</p>
  ${hint('В очереди → Выполняется → Завершён. Для успешного расчёта код выхода равен 0.','success')}
- <details class="variants"><summary>Проверить последние пять заданий через API</summary><p>Выполните на том же рабочем месте и сравните <code>id</code> с номером в Editor.</p>${ps(`$site = 'https://localhost'\n$c = Invoke-RestMethod "$site/api/capabilities"\n$headers = @{ 'X-Clark-Context' = $c.station.context }\n$jobs = Invoke-RestMethod "$site/api/jobs?limit=5" -Headers $headers\n$jobs | Format-List id,name,status,position,submittedAt,startedAt,finishedAt,exitCode,solverVersion`,false,'На сервере')}<p>На клиенте в первой строке укажите <code>https://${h}</code>. Ожидаются <code>COMPLETED</code> и заполненные времена старта и завершения.</p></details>`],
- ['result',0,'Получите результат и откройте его в Viewer',`<p>Выберите каталог и нажмите «Получить» в строке задания. Проверьте отметку «Получено». В проекте «Серверные расчёты» найдите сохранённую копию с номером запуска.</p><p>Проверьте <code>input3XX</code> и <code>output3XX\\_summary_out.txt</code>. Сопоставьте <code>RUN_ID</code> с номером в очереди. В сводке ожидаются <code>STATUS = COMPLETED</code> и код завершения 0. Загрузите копию в Viewer. С другого места убедитесь, что первое задание в списке отсутствует.</p>`],
+ <details class="variants"><summary>Проверить последние пять заданий через API</summary><p>Выполните на том же рабочем месте и сравните <code>id</code> с номером в Editor.</p>${ps(`$site = 'https://localhost'\n$c = Invoke-RestMethod "$site/api/capabilities"\n$headers = @{ 'X-Clark-Context' = $c.station.context }\n$jobs = Invoke-RestMethod "$site/api/jobs?limit=5" -Headers $headers\n$jobs | Format-List id,name,calculationType,status,position,submittedAt,startedAt,finishedAt,exitCode,solverVersion`,false,'На сервере')}<p>На клиенте в первой строке укажите <code>https://${h}</code>. Сверьте <code>calculationType</code> с выбором в Editor. Значение <code>solver</code> означает запуск Решателя, <code>modelica</code> — запуск OM-клиента. Ожидаются <code>COMPLETED</code> и заполненные времена старта и завершения.</p></details>`],
+ ['result',0,'Получите результат и откройте его в Viewer',`<p>Выберите каталог и нажмите «Получить» в строке задания. Проверьте отметку «Получено». В проекте «Серверные расчёты» найдите сохранённую копию с номером запуска.</p><p>Проверьте <code>input3XX</code> и <code>output3XX\\_summary_out.txt</code>. Сопоставьте <code>RUN_ID</code> с номером в очереди. В сводке ожидаются <code>STATUS = COMPLETED</code> и код завершения 0. Для OM проверьте также <code>outputOM\\latest.json</code> и папку запуска с <code>results.json</code> и данными TSV. Загрузите копию в Viewer. С другого места убедитесь, что первое задание в списке отсутствует.</p>`],
  ['maintain',0,'Сохраните данные для обслуживания',`<p>Защитите <code>${root}\\pki</code> и <code>${root}\\.clark-root.sha256</code> общей резервной копией. Следите за свободным местом в <code>${root}\\jobs</code>. Не останавливайте Worker во время расчёта.</p><div class="toolsRow">${guide('server-update','Обновление')} · ${guide('gui-update','Обновление GUI')} · ${guide('diagnostics','Диагностика')}</div>`]
  ]]
  ];

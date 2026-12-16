@@ -48,6 +48,24 @@ test("an API outage retains the machine role but never grants queue access", asy
   }
 });
 
+test("OM requires an explicit capability and an authorized list of installed models", async () => {
+  const read = overrides => readServerCapabilities("lan", async () => Response.json({
+    deployment: "lan", authorized: true, solverInstalled: true, solverAvailable: true,
+    canSubmit: true, serverCalculationEnabled: true, queueAvailable: true, ...overrides,
+  }));
+  for (const change of [{}, { omAvailable: true }, { omAvailable: "true", omModels: ["circuit"] },
+    { omAvailable: true, omModels: [null, "../x", ""] }, { omAvailable: true, omModels: "circuit" }]) {
+    const server = await read(change);
+    assert.equal(server.omAvailable, false);
+    assert.deepEqual(server.omModels, []);
+    assert.equal(canSubmitToServer(server), true);
+  }
+  const full = { omAvailable: true, omModels: ["circuit", "dynamic"] };
+  assert.deepEqual((await read(full)).omModels, full.omModels);
+  assert.equal((await read(full)).omAvailable, true);
+  assert.deepEqual((await read({ ...full, authorized: false })).omModels, []);
+});
+
 test("A static fallback, bad JSON and loss of connection do not imply an absent solver", async () => {
   for (const fetcher of [async () => new Response("<html/>"), async () => Response.json({}),
     async () => { throw Error("offline"); }]) {

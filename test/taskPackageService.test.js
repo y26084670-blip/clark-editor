@@ -72,3 +72,28 @@ test("snapshot fails if inputs change before upload", async () => {
   let version = 0;
   await assert.rejects(createTaskPackage(task({ dynamic: () => new Blob(["a".repeat(++version)]) })), /изменились/);
 });
+
+test("active OM selector, user-specified configuration files and REAL64 are checked in the uploaded bytes", async () => {
+  const options = { calculationType: "modelica", omModels: ["circuit"] };
+  const selector = JSON.stringify({ schema: "clark-om-client/1", model: "circuit",
+    dataFile: "task.json", couplingFile: "exchange.json" });
+  const om = { "om-client.json": selector, "general.txt": '\ufeff{"doubleFloat":true}\r\nextra',
+    "task.json": "{}", "exchange.json": "{}" };
+  const pkg = await createTaskPackage(task(om), options);
+  assert.equal(pkg.files.length, 5);
+  assert.equal(await pkg.blobs[pkg.files.findIndex(item => item.path.endsWith("om-client.json"))].text(), selector);
+  await assert.rejects(createTaskPackage(task(om)), /ОМ-модель/);
+  await assert.rejects(createTaskPackage(task(om), { ...options, omModels: ["dynamic"] }), /недоступна.*circuit/);
+  const disabled = task({ "_om-client.json": selector });
+  await createTaskPackage(disabled);
+  await assert.rejects(createTaskPackage(disabled, options), /om-client\.json/);
+  for (const [extra, expected] of [
+    [{ "_om-client.json": selector }, /одновременно/],
+    [{ "general.txt": '{"doubleFloat":"true"}' }, /REAL64/],
+    [{ "general.txt": '{"doubleFloat":false}\n{"doubleFloat":true}' }, /REAL64/],
+    [{ "om-client.json": selector.replace("task.json", "../bad.json") }, /dataFile/],
+    [{ "om-client.json": selector.replace("task.json", "other.json") }, /other\.json/],
+    [{ "exchange.json": "invalid" }, /exchange\.json/],
+    [{ "task.json": '{"a":1,"a":2}' }, /повторное/],
+  ]) await assert.rejects(createTaskPackage(task({ ...om, ...extra }), options), expected);
+});

@@ -69,6 +69,17 @@ public sealed class JobRepository(string databasePath)
         command.Transaction = transaction;
         command.CommandText = source.ReadToEnd();
         command.ExecuteNonQuery();
+        // Both services initialize the queue. Check and upgrade under the same write
+        // transaction so neither can observe an incomplete change to an older database.
+        command.CommandText = "SELECT 1 FROM pragma_table_info('jobs') WHERE name='calculation_type'";
+        if (command.ExecuteScalar() is null)
+        {
+            command.CommandText = """
+                ALTER TABLE jobs ADD COLUMN calculation_type TEXT NOT NULL DEFAULT 'solver'
+                CHECK (calculation_type IN ('solver','modelica'))
+                """;
+            command.ExecuteNonQuery();
+        }
         transaction.Commit();
     }
 
@@ -113,7 +124,8 @@ public sealed class JobRepository(string databasePath)
                 (string)reader["status"], reader.GetDateTimeOffset(reader.GetOrdinal("submitted_at")),
                 Time("started_at"), Time("finished_at"),
                 reader["exit_code"] is DBNull ? null : reader.GetInt32(reader.GetOrdinal("exit_code")),
-                reader["message"] as string, reader["solver_version"] as string, Time("received_at")));
+                reader["message"] as string, reader["solver_version"] as string, Time("received_at"),
+                (string)reader["calculation_type"]));
         }
         return jobs;
     }
@@ -122,12 +134,12 @@ public sealed class JobRepository(string databasePath)
     {
         if (job.Status != "QUEUED") throw new ArgumentException("Ожидается новое задание QUEUED.", nameof(job));
         return Execute("""
-            INSERT INTO jobs (id, owner, group_code, client_id, name, relative_path, status, submitted_at)
-            VALUES ($id, $owner, $group, $client, $name, $path, 'QUEUED', $submitted)
+            INSERT INTO jobs (id, owner, group_code, client_id, name, relative_path, status, submitted_at, calculation_type)
+            VALUES ($id, $owner, $group, $client, $name, $path, 'QUEUED', $submitted, $type)
             ON CONFLICT (owner, client_id) DO NOTHING
             """, Changed, ("$id", job.Id), ("$owner", job.Owner), ("$group", job.GroupCode),
             ("$client", job.ClientId), ("$name", job.Name), ("$path", job.RelativePath),
-            ("$submitted", job.SubmittedAt.ToUniversalTime()));
+            ("$submitted", job.SubmittedAt.ToUniversalTime()), ("$type", job.CalculationType));
     }
 
     public JobRecord? FindByClient(string owner, string clientId) =>

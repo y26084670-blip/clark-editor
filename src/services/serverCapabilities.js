@@ -11,7 +11,7 @@ async function readJson(path, request) {
 }
 
 const offline = Object.freeze({ deployment: "lan", apiAvailable: false, solverInstalled: null, solverAvailable: false,
-  queueAvailable: false, authorized: false, canSubmit: false, readyCount: 0 });
+  omAvailable: false, omModels: [], queueAvailable: false, authorized: false, canSubmit: false, readyCount: 0 });
 
 function readStation(value) {
   const code = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/u;
@@ -59,6 +59,10 @@ export async function readServerCapabilities(deployment, request = fetch, previo
     }
     const station = accessMode === "workstation" && reply.authorized === true ? readStation(reply.station) : null;
     const authorized = accessMode === "domain" ? reply.authorized === true : station !== null;
+    // Older servers only understand ordinary calculations. Never infer OM from solver availability.
+    const omModels = authorized && reply.omAvailable === true && Array.isArray(reply.omModels)
+      ? reply.omModels.filter(model => typeof model === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u.test(model)
+        && !model.includes("..")) : [];
     return {
       ...offline,
       apiAvailable: true,
@@ -68,6 +72,8 @@ export async function readServerCapabilities(deployment, request = fetch, previo
       solverInstalled: reply.solverInstalled,
       solverVersion: typeof reply.solverVersion === "string" ? reply.solverVersion : null,
       solverAvailable: reply.solverAvailable === true,
+      omAvailable: omModels.length > 0,
+      omModels,
       authorized,
       serverCalculationEnabled: reply.serverCalculationEnabled === true,
       queueAvailable: reply.queueAvailable === true,
