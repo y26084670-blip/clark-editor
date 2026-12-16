@@ -83,6 +83,78 @@ class ServerPackage(unittest.TestCase):
                 self.assertEqual(constant("installerHashes"),
                                  [hashlib.sha256(data).hexdigest() for data in (published, lf)])
 
+    @unittest.skipUnless(shutil.which("node"), "Requires Node.js")
+    def test_wizard_local_station_is_optional(self):
+        html = (bundle.SERVER / bundle.WIZARD).read_text(encoding="utf-8")
+        functions = html[html.index("const defaults="):html.index("let disk=")]
+        functions += html[html.index("const isDns="):html.index("function settings(")]
+        js = functions + """
+            const assert = require('node:assert/strict');
+            const state = defaults();
+            assert.equal(state.allowLocal, false);
+            state.peers = 'PC02 192.168.1.12';
+            const stations = () => stationData().rooms[0].stations;
+            const serverPC = {name:'PC01', local:true};
+            const studentPC = {name:'PC02', ip:'192.168.1.12'};
+            assert.deepEqual(stations(), [studentPC]);
+            state.allowLocal = true;
+            assert.deepEqual(stations(), [serverPC, studentPC]);
+            state.peers = '';
+            assert.deepEqual(stations(), [serverPC]);
+            state.allowLocal = false;
+            assert.throws(stations);
+            state.peers = 'PC01 pc01.class.example';
+            assert.deepEqual(stations(), [{name:'PC01', dns:'pc01.class.example'}]);
+            state.allowLocal = true;
+            assert.throws(stations);
+        """
+        subprocess.run(["node"], input=js.encode(), check=True, timeout=10)
+
+    @unittest.skipUnless(shutil.which("node") and shutil.which("pwsh"), "Requires Node.js and PowerShell")
+    def test_wizard_service_commands(self):
+        html = (bundle.SERVER / bundle.WIZARD).read_text(encoding="utf-8")
+        functions = html[html.index("function portCheck("):html.index("function tableChanges(")]
+        js = functions + r"""
+            console.log(JSON.stringify([portCheck(), stopServer('F:\\CLARK-Server'), startServer()]));
+        """
+        commands = subprocess.check_output(["node"], input=js.encode(), timeout=10)
+        ports, stop, start = json.loads(commands)
+        self.assertIn("OwningProcess", ports)
+        self.assertIn(r"F:\CLARK-Server", stop)
+        self.assertIn("--check-idle", stop)
+        self.assertIn("Stop-Service", stop)
+        self.assertIn("Start-Service", start)
+        # Parse the original commands. Exercise the stop sequence with fake services and queue.
+        check = r"""
+            $ErrorActionPreference = 'Stop'
+            $commands = [Console]::In.ReadToEnd() | ConvertFrom-Json
+            foreach ($command in $commands) { [void][scriptblock]::Create($command) }
+            function Get-CimInstance {
+                [pscustomobject]@{ State='Running'; PathName='F:\CLARK-Server\web\JobServer.exe --caddy' }
+            }
+            function Stop-Service($Name) { $script:events += "stop $Name" }
+            function Start-Service($Name) { $script:events += "start $Name" }
+            function Get-Service($Name) {}
+            $stop = [scriptblock]::Create($commands[1].Replace(
+                '& $exe --check-idle $db', '$LASTEXITCODE = $script:codes.Dequeue()'))
+            function Check-Stop($first, $second, $expected) {
+                $script:codes = [Collections.Queue]::new(@($first, $second))
+                $script:events = @()
+                $failed = $false
+                try { & $stop } catch { $failed = $true }
+                if ($failed -ne ($first -ne 0 -or $second -ne 0) -or
+                    ($script:events -join ',') -ne $expected) {
+                    throw "Unexpected stop sequence ($first, $second) $script:events"
+                }
+            }
+            Check-Stop 3 0 ''
+            Check-Stop 0 3 'stop ClarkJobApi,start ClarkJobApi'
+            Check-Stop 0 2 'stop ClarkJobApi,start ClarkJobApi'
+            Check-Stop 0 0 'stop ClarkJobApi,stop ClarkJobWorker,stop ClarkCaddy'
+        """
+        subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command", check],
+                       input=commands, check=True, timeout=30)
+
     @unittest.skipUnless(shutil.which("node") and shutil.which("pwsh"), "Requires Node.js and PowerShell")
     def test_wizard_folder_check(self):
         self.build()

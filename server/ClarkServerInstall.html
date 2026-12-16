@@ -64,6 +64,7 @@ pre{margin:0;font:13.5px/1.56 var(--mono);white-space:pre-wrap;overflow-wrap:any
 .warn{background:#fff5e3;color:#7a4e0e}.success{background:#e8f7ef;color:#116044}.error{background:#fff0ee;color:#aa3329}
 .variants{margin:15px 0 0}.variants summary{font-weight:600;color:var(--blue);font-size:14px}details[open] summary{margin-bottom:10px}
 .file{display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-bottom:1px solid #e5ebf2;padding:11px 0}.file:last-child{border:0}.file .filename{min-width:135px;margin-right:auto}.file strong{font:600 14px var(--mono);display:block}.file .small{font-size:12.5px}.file .ico{height:16px;width:16px}
+.localOption{display:flex;align-items:flex-start;gap:9px;margin:14px 0 6px;cursor:pointer;color:var(--ink);font-weight:600}
 .fields{display:flex;gap:10px;margin:12px 0;flex-wrap:wrap}.fields label{font-size:13px;display:flex;flex-direction:column;flex:1;gap:4px;font-weight:600;min-width:120px}.fields input{width:100%;font-size:15px;font-weight:400}.field{display:block;color:var(--ink);font-weight:600;font-size:14px;margin:12px 0 4px}
 #formHost{max-width:340px;width:100%}.endnote{margin:18px auto 30px;font-size:12.5px;color:#647994}
 .floatnote{position:fixed;left:50%;bottom:25px;transform:translateX(-50%);background:#132941;color:white;border:1px solid #435b72;border-radius:9px;box-shadow:0 5px 30px #132f5140;padding:11px 18px;font-size:14px;z-index:5;pointer-events:none;max-width:90vw}
@@ -149,9 +150,9 @@ dialog::backdrop{background:#0d213c75}#dialogHead{border-bottom:1px solid var(--
 <h2 id="prepare">2. Подготовить сервер и задать параметры</h2>
 <ol type="1">
 <li>Получите у администратора <code>ClarkInstaller.exe</code>, установите Решатель на диск <code>%%DRIVE%%:</code> и выполните пробный расчёт. В <code>%%DRIVE%%:\clark.app\config\runtime.json</code> нужны положительное число процессов <code>mpiRanks</code> и комплектный <code>"mpiexec": "mpi\\bin\\mpiexec.exe"</code>. Закройте учащимся доступ на запись в <code>%%DRIVE%%:\clark.app</code>.</li>
-<li>Для первой установки освободите порты 443 и 5180. Порт 5180 используется только локально. Для проверки на самом сервере переходите к <a href="#install-caddy">шагу 3</a>. Заранее готовить DNS, сертификат и JSON-файлы не требуется.</li>
+<li>Для первой установки освободите порты 443 и 5180. При повторной установке останавливать CLARK вручную не нужно. Порт 443 обычно занимает <code>ClarkCaddy</code>, локальный порт 5180 — <code>ClarkJobApi</code>. Для проверки на самом сервере переходите к <a href="#install-caddy">шагу 3</a>. Заранее готовить DNS, сертификат и JSON-файлы не требуется.</li>
 <li>Для работы в классе разрешите HTTPS из сети класса на TCP 443. Убедитесь, что с учебных ПК имя сервера разрешается в его адрес. Если системное имя ПК не подходит, назначьте имя в локальном DNS и укажите его при установке. Caddy должен видеть отдельный адрес каждого ПК. Общий NAT или прокси, скрывающий адреса, для этого режима не подходит.</li>
-<li>Для класса скопируйте <code>workstations.example.json</code> в <code>workstations.json</code> и замените данные примера. В <a href="#workstations">таблице рабочих мест</a> укажите аудиторию и занятие. Для каждого удалённого места задайте имя и <code>dns</code> или <code>ip</code>. Файл UTF-8 разместите рядом с установщиком. Можно <a href="#classroom">добавить места позже</a>.</li>
+<li>Для класса отредактируйте <code>%%DRIVE%%:\ClarkServerInstall\workstations.example.json</code> и переименуйте в <code>workstations.json</code>. В <a href="#workstations">таблице рабочих мест</a> укажите аудиторию и занятие. Для каждого удалённого места задайте имя и <code>dns</code> или <code>ip</code>. Файл UTF-8 разместите рядом с установщиком. Можно <a href="#classroom">добавить места позже</a>.</li>
 </ol>
 <h3 id="задать-параметры-заранее">Задать параметры заранее</h3>
 <p>Чтобы пропустить диалог, скопируйте <code>server-install.example.json</code> в <code>server-install.json</code> рядом с установщиком. Сохраните изменения в UTF-8.</p>
@@ -718,7 +719,7 @@ const ico=k=>`<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${icons[k]
 document.querySelectorAll('i[data-icon]').forEach(x=>x.outerHTML=ico(x.dataset.icon));
 const release='https://github.com/y26084670-blip/clark-editor/releases/download/server-current/';
 const nav=['Папка установки','Файлы поставки','Подготовка сервера','Установка CLARK','Проверка сервера','Рабочие места','Учебные ПК','Пробный расчёт'];
-const defaults=()=>({page:0,checked:{},host:'AMD',room:'A101',lesson:'L01',local:'PC01',peers:''});
+const defaults=()=>({page:0,checked:{},host:'AMD',room:'A101',lesson:'L01',local:'PC01',allowLocal:false,peers:''});
 let disk='D',off=false,state,canSave=true,toastTimer,bookItems=[],stepRows=[],fileRun=0;
 const key='clark.setup.1.3.0.rev1';
 function get(k){try{return JSON.parse(localStorage.getItem(k))}catch{canSave=false;return null}}
@@ -731,6 +732,8 @@ function restore(){
   if(o&&typeof o==='object'){
     if(Number.isInteger(o.page)&&o.page>=0&&o.page<nav.length)state.page=o.page;
     if(o.checked&&typeof o.checked==='object')state.checked=o.checked;
+    state.allowLocal=o.allowLocal===true;
+    if(typeof o.allowLocal!=='boolean')delete state.checked.table;
     for(const k of ['host','room','lesson','local','peers'])if(typeof o[k]==='string')state[k]=o[k];
   }
 }
@@ -753,8 +756,12 @@ const server=()=>validHost()?state.host:'CLARK01';
 function stationData(){
  const room=state.room.trim(),lesson=state.lesson.trim(),local=state.local.trim();
  const code=s=>/^[a-z0-9][a-z0-9_-]{0,31}$/i.test(s);
- if(![room,lesson,local].every(code))throw Error('Для кодов используйте 1–32 латинские буквы и цифры. Со второго символа допустимы также дефис и подчёркивание.');
- const names=new Set([local.toLowerCase()]),addr=new Set(),stations=[{name:local,local:true}];
+ if(!code(room)||!code(lesson)||(state.allowLocal&&!code(local)))throw Error('Для кодов используйте 1–32 латинские буквы и цифры. Со второго символа допустимы также дефис и подчёркивание.');
+ const names=new Set(),addr=new Set(),stations=[];
+ if(state.allowLocal){
+   names.add(local.toLowerCase());
+   stations.push({name:local,local:true});
+ }
  state.peers.split(/\r?\n/).forEach((line,i)=>{
    if(!line.trim())return;
    const cols=line.trim().split(/\s+/),[name,host]=cols,err=msg=>{throw Error('Строка '+(i+1)+'. '+msg)};
@@ -768,13 +775,20 @@ function stationData(){
    if(addr.has(addrKey))err('Этот адрес уже указан.');
    names.add(name.toLowerCase());addr.add(addrKey);stations.push({name,[v4||v6?'ip':'dns']:host});
  });
+ if(!stations.length)throw Error('Для сохранения таблицы добавьте учебный ПК или разрешите расчёты с этого сервера.');
  if(stations.length>1024)throw Error('Допустимо до 1024 мест с учётом локального.');
  return {schemaVersion:1,rooms:[{room,lesson,stations}]};
 }
 function settings(){return {dnsName:validHost()?state.host:'auto',accessMode:'workstation',certificateMode:'auto',workstations:'workstations.json',autoUpdateGui:!off,updateTime:'03:00',autoUpdateServer:false}}
 const asJSON=obj=>JSON.stringify(obj,null,2)+'\n';
 function cfgTool(){return `<label class="field" for="formHost">Имя сервера в сети</label><input id="formHost" value="${esc(state.host)}" placeholder="Например, AMD" maxlength="253" spellcheck="false"><div id="hostmsg" class="small"></div>`}
-function stationsTool(){return `<div class="fields">${[['room','Аудитория'],['lesson','Занятие'],['local','Место на сервере']].map(([k,t])=>`<label>${t}<input data-field="${k}" id="field${k}" maxlength="32" value="${esc(state[k])}"></label>`).join('')}</div>
+function stationsTool(){return `<label class="localOption"><input type="checkbox" id="allowLocal" data-field="allowLocal" ${state.allowLocal?'checked':''}>Разрешить также расчёты с этого сервера</label>
+<p class="small">Если флажок снят, в файл войдут только учебные ПК. Для отправки заданий через <code>localhost</code> включите флажок и укажите имя места на сервере.</p>
+<div class="fields">
+<label>Аудитория<input data-field="room" id="fieldroom" maxlength="32" value="${esc(state.room)}"></label>
+<label>Занятие<input data-field="lesson" id="fieldlesson" maxlength="32" value="${esc(state.lesson)}"></label>
+<label id="localField" ${state.allowLocal?'':'hidden'}>Место на сервере<input data-field="local" id="fieldlocal" maxlength="32" value="${esc(state.local)}"></label>
+</div>
 <label class="field" for="peers">Учебные ПК · по одному в строке</label>
 <textarea data-field="peers" id="peers" rows="3" placeholder="PC02 192.168.1.102&#10;PC03 pc03.class.example" spellcheck="false">${esc(state.peers)}</textarea>
 <p class="small">Имя места, пробел, фиксированный IP или DNS-имя ПК. Примеры в пустом поле не входят в файл.</p>
@@ -891,6 +905,60 @@ function checkFolder(p){
   }
 ${off?archiveCheck:onlineCheck}
 }`}
+function portCheck(){return String.raw`& {
+  $ErrorActionPreference = 'Stop'
+  $ports = @(Get-NetTCPConnection -State Listen |
+    Where-Object { $_.LocalPort -in 443, 5180 })
+  if (!$ports.Count) {
+    Write-Host 'Порты 443 и 5180 свободны.'
+    return
+  }
+  $services = Get-CimInstance Win32_Service -Filter "State='Running'"
+  $ports | ForEach-Object {
+    $ownerId = $_.OwningProcess
+    $process = Get-Process -Id $ownerId -ErrorAction SilentlyContinue
+    $owner = $services | Where-Object { $_.ProcessId -eq $ownerId }
+    [pscustomobject]@{
+      LocalAddress  = $_.LocalAddress
+      LocalPort     = $_.LocalPort
+      OwningProcess = $ownerId
+      Process       = $process.ProcessName
+      Service       = $owner.Name -join ', '
+    }
+  } | Format-Table -AutoSize
+}`}
+function stopServer(root){return String.raw`& {
+  $ErrorActionPreference = 'Stop'
+  $exe = '${root}\web\JobServer.exe'
+  $db = '${root}\jobs\queue.sqlite'
+  $api = Get-CimInstance Win32_Service -Filter "Name='ClarkJobApi'"
+  if (!$api -or $api.PathName -ne "$exe --caddy") {
+    throw 'Проверьте выбранный диск и путь к службе ClarkJobApi.'
+  }
+  function Assert-ClarkQueueIdle {
+    & $exe --check-idle $db
+    if ($LASTEXITCODE -eq 3) { throw 'Дождитесь завершения всех заданий и повторите остановку.' }
+    if ($LASTEXITCODE -ne 0) { throw 'Не удалось проверить общую очередь. Остановка отменена.' }
+  }
+  Assert-ClarkQueueIdle
+  Stop-Service -Name ClarkJobApi
+  try {
+    Assert-ClarkQueueIdle
+  } catch {
+    if ($api.State -eq 'Running') { Start-Service -Name ClarkJobApi }
+    throw
+  }
+  Stop-Service -Name ClarkJobWorker
+  Stop-Service -Name ClarkCaddy
+  Get-Service -Name ClarkJobApi, ClarkJobWorker, ClarkCaddy
+}`}
+function startServer(){return String.raw`& {
+  $ErrorActionPreference = 'Stop'
+  Start-Service -Name ClarkJobWorker
+  Start-Service -Name ClarkJobApi
+  Start-Service -Name ClarkCaddy
+  Get-Service -Name ClarkJobWorker, ClarkJobApi, ClarkCaddy
+}`}
 function tableChanges(root,inst){return String.raw`& {
   $ErrorActionPreference = 'Stop'
   $live = '${root}\web\workstations.json'
@@ -907,6 +975,9 @@ function createRows(){
  
  const launch=`& '${inst}\\Install-ClarkServer.ps1'${tagMode}`;
  const links=s=>`<div class="toolsRow">${source('https://'+s+'/clark-editor/','Editor')}${source('https://'+s+'/clark-viewer/','Viewer')}${source('https://'+s+'/api/capabilities','Состояние API')}</div>`;
+ const clientsOnly=!state.allowLocal&&!!state.peers.trim();
+ const localPlace=clientsOnly?'Нет места на сервере':state.allowLocal?
+   [state.room,state.local,state.lesson].map(t=>esc(t.trim())).join(' / '):'A101 / PC01 / L01 при первом запуске без файла';
  const hostNote=!validHost()?hint('В примерах CLARK01 замените именем, которое напечатал установщик. Его можно указать на этапе 3.','warn'):'';
  return [
  ['На сервере','Создайте папку установки',`Выберите локальный диск NTFS для установщика, Решателя и сервера. Укажите, будет ли у сервера доступ к GitHub при установке.`,pathBox(inst),[
@@ -937,29 +1008,48 @@ function createRows(){
  ['solver',0,'1. Установите и проверьте Решатель',`<p>Получите <code>ClarkInstaller.exe</code> у администратора. Установите Решатель в <code>${solver}</code>, выполните пробный локальный расчёт и закройте учащимся доступ на запись в этот каталог.</p>${ps(String.raw`Get-Content -LiteralPath '${solver}\config\runtime.json' -Raw |
   ConvertFrom-Json | Select-Object mpiRanks, mpiexec`)}
  <p>Проверьте, что <code>mpiRanks</code> больше нуля, а путь к mpiexec равен <code>mpi\\bin\\mpiexec.exe</code>. Решатель поставляется отдельно.</p>`],
- ['ports',1,'2. Проверьте порты 443 и 5180',`<p>Перед первой установкой убедитесь, что оба порта свободны.</p>${ps(`Get-NetTCPConnection -State Listen |\n  Where-Object { $_.LocalPort -in 443, 5180 } |\n  Select-Object LocalAddress, LocalPort, OwningProcess`)}<p>Пустой список означает, что порты свободны. Иначе определите программу по OwningProcess и освободите порт. Порт 5180 нужен только внутри сервера.</p>`],
+ ['ports',1,'2. Проверьте порты 443 и 5180',`<p>Выполните команду на сервере от администратора. Она покажет для каждого занятого порта PID, имя процесса и соответствующую службу Windows.</p>
+ ${ps(portCheck(),true)}
+ <p><b>Первая установка.</b> Оба порта должны быть свободны. Если порт занят, определите владельца по столбцам <code>Process</code> и <code>Service</code>. Например, для PID 7792 выполните <code>Get-Process -Id 7792</code>. Подставьте текущий номер из <code>OwningProcess</code>.</p>
+ <p><b>Повторная установка или обновление.</b> Если работают службы CLARK из таблицы, останавливать сервер вручную не нужно.</p>
+ <table class="simple"><tr><th>Адрес и порт</th><th>Процесс</th><th>Служба Windows</th></tr>
+ <tr><td><code>[::]:443</code> · HTTPS</td><td>caddy</td><td>ClarkCaddy</td></tr>
+ <tr><td><code>127.0.0.1:5180</code> · локальный API</td><td>JobServer</td><td>ClarkJobApi</td></tr></table>
+ <p class="small">Адрес <code>::</code> означает все локальные IPv6-интерфейсы. Порт 5180 нужен только внутри сервера. PID может меняться. Если служба другая или не указана, проверьте владельца до установки. Не завершайте процессы по одному лишь имени.</p>
+ <p>Перед заменой файлов установщик проверит общую очередь, сам остановит и запустит службы. При коде <code>3</code> дождитесь окончания всех заданий и повторите установку.</p>
+ <button class="link noPrint" data-maintenance>Как остановить и снова запустить сервер вручную</button>`],
  ['dns',0,'3. Настройте доступ из сети класса',`<p>Разрешите в брандмауэре входящий TCP 443 из сети класса. Каждый учебный ПК должен иметь свой видимый серверу адрес. Исключите общий NAT и прокси, скрывающие адреса.</p>
  ${cfgTool()}<p>С учебного ПК проверьте имя командой <code id="dnsCommand"></code>. При необходимости настройте локальный DNS. Имя должно указывать на IP сервера.</p>`],
- ['table',0,'4. Подготовьте таблицу рабочих мест',`<p>Заполните таблицу ниже или скопируйте <code>workstations.example.json</code> под именем <code>workstations.json</code> и замените данные примера. Поместите полученный файл UTF-8 в <code>${inst}</code>.</p>
- ${stationsTool()}<p>Для проверки только на сервере можно пропустить создание файла. Если его нет, установщик создаст единственное место A101 / PC01 / L01. Для нескольких аудиторий добавьте в массив <code>rooms</code> по объекту на каждую аудиторию.</p>`]
+ ['table',0,'4. Подготовьте таблицу рабочих мест',`<p>Заполните таблицу ниже или отредактируйте <code>${inst}\\workstations.example.json</code> и переименуйте в <code>workstations.json</code>. Удалите лишние строки примера. Сохраните файл в UTF-8 в папке <code>${inst}</code>.</p>
+ ${stationsTool()}
+ <p>Если нужны расчёты только на сервере, при первой установке можно пропустить создание файла. При отсутствии <code>workstations.json</code> установщик создаст единственное место A101 / PC01 / L01.</p>
+ <p>При повторной установке сохраняется действующая таблица. Чтобы изменить её, перейдите к <button class="link" data-page="5">этапу 6</button>. Для нескольких аудиторий добавьте в массив <code>rooms</code> по объекту на каждую аудиторию.</p>`]
  ]],
 
  ['На сервере','Установите CLARK Server',`Готовая поставка Windows x64 включает Caddy, JobServer, Editor и Viewer. Выбран режим рабочих мест с автоматическим HTTPS.`,'',[
  ['config',0,off?'Подготовьте автономные настройки':'Выберите способ настройки',`<p>${off?'Сохраните подготовленный файл рядом с установщиком до запуска. В нём отключены обновления GUI и сервера. Ключ -Offline сам по себе расписание не отключает.':'Для первого запуска можно обойтись без JSON. Если хотите пропустить диалог, сохраните подготовленный файл в папку установки. В нём выбрана ежедневная проверка Editor и Viewer в 03:00. Обновление всего сервера отключено.'}</p>
  <div class="toolsRow">${cmdButton('settings','server-install.json','primary')}${guide('schedule','Расписание')}</div>
  ${ps(asJSON(settings()).trim(),false,'server-install.json')}<p>Имя задаётся на этапе 3. Значение <code>auto</code> подставляет имя компьютера. Если файл попал в «Загрузки», скопируйте его с правами администратора в <code>${inst}</code>. Не перезаписывайте действующие настройки при обычном обновлении.</p><p>Caddy сам выпускает сертификаты. Папка <code>tls</code> нужна только для ${guide('certificates','внешних сертификатов')}. Также доступны ${guide('domain-caddy','доменный режим')} и ${guide('install-iis','IIS')}.</p>`],
- ['install',1,'Запустите установщик от администратора',`<p>Выполните в Windows PowerShell 5.1 x64 на сервере. ${off?'Архив и сумма должны находиться рядом с установщиком.':'Установщик проверит локальную копию и при необходимости загрузит комплект с GitHub.'}</p>
+ ['install',1,'Запустите установщик от администратора',`<p>Выполните в Windows PowerShell 5.1 x64 на сервере. При переустановке оставьте службы CLARK запущенными. Если тот же комплект уже установлен, при обычном запуске установщик проверит службы без замены файлов. ${off?'Архив и сумма должны находиться рядом с установщиком.':'Установщик проверит локальную копию и при необходимости загрузит комплект с GitHub.'}</p>
  ${ps(launch)}
  <details class="variants"><summary>Предварительная проверка без установки</summary><p>Если она нужна, сначала выполните эту команду, затем основную.</p>${ps(launch+' -CheckOnly')}</details>`],
  ['dialog',0,'Ответьте на вопросы, если они появились',`<p>Если <code>server-install.json</code> отсутствует, подтвердите имя ПК клавишей Enter или укажите выбранное имя DNS. Затем нажмите Enter для режима рабочих мест с автоматическим HTTPS. При наличии готовых настроек диалог пропускается.</p>`],
  ['installed',2,'Дождитесь завершения шага [4/4]',`<p>Сохраните адреса Editor и Viewer и <b>SHA-256 корня CLARK</b>. Для доверия на клиентах нужен этот отпечаток. Сумма ZIP используется только для проверки поставки.</p><p>При ошибке откройте <code>${inst}\\logs</code> и ${guide('diagnostics','диагностику')}. Код 3 при обновлении означает, что нужно дождаться освобождения очереди.</p>`]
  ]],
  ['На сервере','Проверьте службы и сайт','После успешной установки сервер уже работает. Службы запускаются автоматически при включении ПК. Окно установщика можно закрыть.','',[
- ['running',1,'Проверьте три службы Windows',`${ps('Get-Service -Name ClarkCaddy, ClarkJobApi, ClarkJobWorker')}<p>Ожидается <code>Running</code> для каждой службы. Caddy обслуживает HTTPS, API принимает задания, Worker запускает Решатель.</p>`],
+ ['running',1,'Проверьте три службы Windows',`${ps('Get-Service -Name ClarkCaddy, ClarkJobApi, ClarkJobWorker')}<p>Ожидается <code>Running</code> для каждой службы. Caddy обслуживает HTTPS, API принимает задания, Worker запускает Решатель.</p>
+ <details id="maintenance" class="variants"><summary>Остановка и повторный запуск сервера</summary>
+ <p>Это команды для обслуживания. Для штатной переустановки ручная остановка не требуется. Выполняйте команды отдельно в Windows PowerShell от администратора на сервере.</p>
+ <p><b>Остановить сервер.</b> Предупредите пользователей и дождитесь завершения заданий. Не прерывайте <code>ClarkJobWorker</code> во время расчёта. Показатель <code>readyCount</code> отражает только неполученные результаты текущего рабочего места.</p>
+ ${ps(stopServer(root),true,'Остановка CLARK')}
+ <p>Команда проверяет всю очередь до и после остановки приёма новых заданий. При занятой очереди повторите команду позже. После успешной остановки у всех трёх служб будет статус <code>Stopped</code>. Сайт и API станут недоступны. Автозапуск при включении ПК сохранится.</p>
+ <p><b>Запустить сервер.</b> Выполните после обслуживания и проверьте, что у всех трёх служб появился статус <code>Running</code>. Затем повторите проверку API ниже.</p>
+ ${ps(startServer(),false,'Запуск CLARK')}
+ </details>`],
  ['api',2,'Проверьте готовность к расчёту',`${ps('Invoke-RestMethod https://localhost/api/capabilities')}
- <table class="simple"><tr><th>Поле</th><th>Ожидаемое значение</th></tr><tr><td>deployment / accessMode</td><td>lan / workstation</td></tr><tr><td>station</td><td>${esc(state.room)} / ${esc(state.local)} / ${esc(state.lesson)} при установке с вашей таблицей</td></tr><tr><td>solverInstalled, solverAvailable</td><td>True, проверьте solverVersion</td></tr><tr><td>queueAvailable, serverCalculationEnabled</td><td>True</td></tr><tr><td>authorized, canSubmit</td><td>True для разрешённого места</td></tr><tr><td>readyCount</td><td>Число неполученных результатов. При первом запуске 0.</td></tr></table>
- <p>Если в вашей таблице нет <code>"local": true</code>, выполните пробный расчёт с зарегистрированного учебного ПК. ${guide('diagnostics','Разобрать другие отклонения')}</p>`],
- ['browse',0,'Откройте приложения в Edge или Chrome',`<p>Проверьте отсутствие предупреждений HTTPS и номер рабочего места в Editor. Доверие на сервере установлено автоматически.</p>${links('localhost')}<p>Для испытания на одном ПК можно перейти к <button class="link" data-page="7">пробному расчёту</button>. Этапы 6 и 7 останутся доступны для подключения класса.</p>`]
+ <table class="simple"><tr><th>Поле</th><th>Ожидаемое значение</th></tr><tr><td>deployment / accessMode</td><td>lan / workstation</td></tr><tr><td>station</td><td>${localPlace}</td></tr><tr><td>solverInstalled, solverAvailable</td><td>True, проверьте solverVersion</td></tr><tr><td>queueAvailable, serverCalculationEnabled</td><td>True</td></tr><tr><td>authorized, canSubmit</td><td>${clientsOnly?'False на сервере, True на разрешённом учебном ПК':'True для разрешённого места'}</td></tr><tr><td>readyCount</td><td>Число неполученных результатов. При первом запуске 0.</td></tr></table>
+ <p>Сверяйте результат с действующей таблицей. Если в ней нет <code>"local": true</code>, с сервера можно открыть сайт, но <code>station</code> будет пустым, а <code>authorized</code> и <code>canSubmit</code> будут равны <code>False</code>. Запускайте расчёт с зарегистрированного учебного ПК. ${guide('diagnostics','Разобрать другие отклонения')}</p>`],
+ ['browse',0,'Откройте приложения в Edge или Chrome',`<p>Проверьте отсутствие предупреждений HTTPS. Доверие на сервере установлено автоматически.</p>${links('localhost')}<p>${clientsOnly?'В созданной таблице указаны только учебные ПК. Проверьте таблицу и настройте доступ на учебных ПК на этапах 6 и 7.':'Если в Editor указано место сервера, можно перейти к <button class="link" data-page="7">пробному расчёту</button>. Этапы 6 и 7 останутся доступны для подключения класса.'}</p>`]
  ]],
  ['На сервере','Проверьте рабочие места','После установки JobServer использует рабочую копию таблицы. Изменения в исходной папке установки автоматически не применяются.',pathBox(root+'\\web\\workstations.json'),[
  ['live',1,'Сверьте места, аудиторию и занятие',`${ps(String.raw`Get-Content -LiteralPath '${root}\web\workstations.json' -Encoding UTF8`)}<p>Если все ПК уже перечислены, переходите к проверке доступа. Для каждого места допускается только одно из полей <code>local</code>, <code>ip</code> или <code>dns</code>.</p>`],
@@ -975,12 +1065,12 @@ function createRows(){
  ['trust',1,'Установите доверие на клиенте',`<p>Откройте Windows PowerShell 5.1 x64 от администратора в папке с двумя файлами. Один раз для всех пользователей данного ПК выполните команду.</p>${ps('.\\Install-ClarkTrust.ps1')}<p>Введите все 64 символа полученного отпечатка без пробелов. При несовпадении остановитесь и проверьте источник. При смене корня повторите настройку. ${guide('trust','Правила доверия')}</p>`],
  ['student',2,'Войдите под обычной учётной записью',`<p>Откройте <code>https://${h}/clark-editor/</code> и <code>https://${h}/clark-viewer/</code>. Используйте сетевое имя сервера. На клиенте localhost указывает на сам клиент.</p>${links(h)}${ps('Invoke-RestMethod https://'+h+'/api/capabilities')}<p>Сверьте станцию и занятие. Для зарегистрированного места <code>authorized</code> и <code>canSubmit</code> равны True. На ПК вне таблицы открываются оба интерфейса, а отправка в очередь недоступна.</p>`]
  ]],
- ['На сервере и в классе','Выполните пробный расчёт','Начните с небольшого проверенного задания. Затем повторите проверку на зарегистрированном учебном ПК.','',[
- ['editor',0,'Подготовьте одно задание в Editor',`<p>На сервере откройте <a target="_blank" rel="noopener" href="https://localhost/clark-editor/">Editor через localhost</a>. На учебном ПК откройте <a target="_blank" rel="noopener" href="https://${h}/clark-editor/">Editor через ${h}</a>. Сверьте место и занятие.</p><p>Выберите диск с проектами, нажмите «Продолжить». На вкладке «Выбор задания» выберите локальный каталог и проект. Нажмите зелёную кнопку «Формирование списка заданий и запуск приложений». Перетащите сохранённое задание в список.</p>`],
+ [clientsOnly?'На учебном ПК':'На сервере и в классе','Выполните пробный расчёт',clientsOnly?'В таблице мастера нет места для сервера. Выполните проверку на зарегистрированном учебном ПК.':'Начните с небольшого проверенного задания. Используйте рабочее место, на котором API возвращает canSubmit = True.','',[
+ ['editor',0,'Подготовьте одно задание в Editor',`<p>${clientsOnly?'':'Если разрешены расчёты с самого сервера, откройте на нём <a target="_blank" rel="noopener" href="https://localhost/clark-editor/">Editor через localhost</a>. '}На учебном ПК откройте <a target="_blank" rel="noopener" href="https://${h}/clark-editor/">Editor через ${h}</a>. Сверьте место и занятие.</p><p>Выберите диск с проектами, нажмите «Продолжить». На вкладке «Выбор задания» выберите локальный каталог и проект. Нажмите зелёную кнопку «Формирование списка заданий и запуск приложений». Перетащите сохранённое задание в список.</p>`],
  ['send',0,'Передайте задание в очередь',`<p>Под кнопкой «Выполнить» выберите <b>«серверный расчёт»</b>. В поле MPI появится «сервер». Нажмите «Выполнить» и дождитесь сообщения «Сервер принял заданий — 1».</p>`],
  ['job',2,'Проверьте номер и состояние расчёта',`<p>Откройте «Расчёты рабочего места» → «Столбцы». Включите номер задания, версию Решателя и код выхода. Нажмите «Обновить». Статусы могут смениться быстрее, чем обновится список.</p>
  ${hint('В очереди → Выполняется → Завершён. Для успешного расчёта код выхода равен 0.','success')}
- <details class="variants"><summary>Проверить последние пять заданий через API</summary><p>Выполните на том же рабочем месте и сравните <code>id</code> с номером в Editor.</p>${ps(`$site = 'https://localhost'\n$c = Invoke-RestMethod "$site/api/capabilities"\n$headers = @{ 'X-Clark-Context' = $c.station.context }\n$jobs = Invoke-RestMethod "$site/api/jobs?limit=5" -Headers $headers\n$jobs | Format-List id,name,status,position,submittedAt,startedAt,finishedAt,exitCode,solverVersion`,false,'На сервере')}<p>На клиенте в первой строке укажите <code>https://${h}</code>. Ожидаются <code>COMPLETED</code> и заполненные времена старта и завершения.</p></details>`],
+ <details class="variants"><summary>Проверить последние пять заданий через API</summary><p>Выполните на том же рабочем месте и сравните <code>id</code> с номером в Editor.</p>${ps(`$site = 'https://${clientsOnly?h:'localhost'}'\n$c = Invoke-RestMethod "$site/api/capabilities"\n$headers = @{ 'X-Clark-Context' = $c.station.context }\n$jobs = Invoke-RestMethod "$site/api/jobs?limit=5" -Headers $headers\n$jobs | Format-List id,name,status,position,submittedAt,startedAt,finishedAt,exitCode,solverVersion`,false,clientsOnly?'На учебном ПК':'На сервере')}<p>${clientsOnly?'':`На клиенте в первой строке укажите <code>https://${h}</code>. `}Ожидаются <code>COMPLETED</code> и заполненные времена старта и завершения.</p></details>`],
  ['result',0,'Получите результат и откройте его в Viewer',`<p>Выберите каталог и нажмите «Получить» в строке задания. Проверьте отметку «Получено». В проекте «Серверные расчёты» найдите сохранённую копию с номером запуска.</p><p>Проверьте <code>input3XX</code> и <code>output3XX\\_summary_out.txt</code>. Сопоставьте <code>RUN_ID</code> с номером в очереди. В сводке ожидаются <code>STATUS = COMPLETED</code> и код завершения 0. Загрузите копию в Viewer. С другого места убедитесь, что первое задание в списке отсутствует.</p>`],
  ['maintain',0,'Сохраните данные для обслуживания',`<p>Защитите <code>${root}\\pki</code> и <code>${root}\\.clark-root.sha256</code> общей резервной копией. Следите за свободным местом в <code>${root}\\jobs</code>. Не останавливайте Worker во время расчёта.</p><div class="toolsRow">${guide('server-update','Обновление')} · ${guide('gui-update','Обновление GUI')} · ${guide('diagnostics','Диагностика')}</div>`]
  ]]
@@ -1008,12 +1098,19 @@ function navStatus(){
 function updateStations(){
  if(!$('stationmsg'))return;
  const btn=document.querySelector('[data-action="workstations"]');
+ $('localField').hidden=!state.allowLocal;
+ $('fieldlocal').disabled=!state.allowLocal;
+ const empty=!state.allowLocal&&!state.peers.trim();
  try{
-   const t=stationData(),c=t.rooms[0].stations.length;
+   const t=stationData(),c=t.rooms[0].stations.length,local=Number(state.allowLocal);
    $('stationPreview').textContent=asJSON(t);
-   $('stationmsg').innerHTML=hint(`Всего мест в таблице — ${c}. На сервере — 1, на учебных ПК — ${c-1}.`,'success');
+   $('stationmsg').innerHTML=hint(`Всего мест в таблице — ${c}. На сервере — ${local}, на учебных ПК — ${c-local}.`,'success');
    btn.disabled=false;
- }catch(e){$('stationmsg').innerHTML=hint(esc(e.message),'error');$('stationPreview').textContent='Исправьте данные.';btn.disabled=true}
+ }catch(e){
+   $('stationmsg').innerHTML=hint(esc(e.message),empty?'':'error');
+   $('stationPreview').textContent=empty?'В таблице пока нет рабочих мест.':'Исправьте данные.';
+   btn.disabled=true;
+ }
 }
 function updateHost(){
  if(!$('hostmsg'))return;
@@ -1170,7 +1267,7 @@ document.addEventListener('input',e=>{
  const el=e.target;
  if(el.id==='formHost'||el.dataset.field){
   if(el.id==='formHost'){state.host=el.value.trim();updateHost();delete state.checked.dns;delete state.checked.config;delete state.checked.net;delete state.checked.student}
-  else {state[el.dataset.field]=el.value;delete state.checked.table}
+  else {state[el.dataset.field]=el.type==='checkbox'?el.checked:el.value;delete state.checked.table}
   updateStations();for(const x of $('pane').querySelectorAll('[data-mark]'))x.checked=!!state.checked[x.dataset.mark];
   persist();navStatus();
  }
@@ -1179,7 +1276,12 @@ document.addEventListener('click',e=>{
  const el=e.target.closest('button,a');if(!el)return;
  const d=el.dataset;
  if(el.matches('#book a[href^="#"]')){e.preventDefault();toChapter(decodeURIComponent(el.getAttribute('href').substring(1)));return}
- if('page'in d)move(+d.page);
+ if('maintenance'in d){
+   move(4);
+   const panel=$('maintenance');panel.open=true;
+   panel.querySelector('summary').focus();panel.scrollIntoView({block:'start'});
+ }
+ else if('page'in d)move(+d.page);
  else if('guide'in d)showBook(d.guide);
  else if('target'in d)toChapter(d.target);
  else if('copytext'in d)copyText(d.copytext);
