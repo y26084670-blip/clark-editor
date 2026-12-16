@@ -1,8 +1,10 @@
 # Clark E3D Editor
 
-Обновлено: 2026-12-14 20:04 UTC+3.
+Обновлено: 2026-12-16 14:05 UTC+3.
 
 [Открыть Editor](https://y26084670-blip.github.io/clark-editor/) · [Руководство CLARK](https://y26084670-blip.github.io/clark-editor/user-guide/index.html) · [Установить сервер в учебной сети](server/README.md)
+
+[Скачать HTML-мастер установки сервера учебной сети](https://github.com/y26084670-blip/clark-editor/releases/download/server-current/ClarkServerInstall.html)
 
 В Editor 5.1.0 можно подготовить исходные данные `input3XX`, проверить геометрию и материалы, запустить задания и получить результаты. Editor и Viewer открываются без регистрации. Расчёт выполняет отдельно установленный Решатель Clark.
 

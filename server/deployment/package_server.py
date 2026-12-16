@@ -27,8 +27,9 @@ REQUIRED = JOB_TEMPLATES | {
 }
 ARCHIVE = "CLARK-Server.zip"
 TAG = "server-current"
+WIZARD = "ClarkServerInstall.html"
 SETUP = ("Install-ClarkServer.ps1", "Install-ClarkTrust.ps1",
-         "server-install.example.json", "workstations.example.json")
+         "server-install.example.json", "workstations.example.json", WIZARD)
 # No client trust material is shared between schools. Each local Caddy creates
 # and keeps its own CA. Reject private state even inside nested GUI paths.
 LOCAL_FOLDERS = {"pki", "tls", "certificates", "acme", "private"}
@@ -170,11 +171,17 @@ def add_job_server(out, published):
     return version
 
 
+def setup_source(name):
+    return SERVER / name if name == WIZARD else SERVER / "deployment" / name
+
+
 def add_instructions(out, commit):
     for name in SETUP:
-        out.write(SERVER / "deployment" / name, name)
+        out.write(setup_source(name), name)
     guide = (SERVER / "README.md").read_text(encoding="utf-8")
     quick = ("CLARK Server для Windows x64. Установка и обновление\n\n"
+             f"Откройте {WIZARD} из корня архива в браузере.\n"
+             f"Скачать мастер отдельно — {DOWNLOAD}/{WIZARD}\n\n"
              "В архив входят Install-ClarkServer.ps1, Install-ClarkTrust.ps1 и образцы JSON. "
              "В режиме автоматического HTTPS сертификаты создаются на вашем сервере. "
              "Подробные инструкции приведены в README.md.\n\n")
@@ -218,9 +225,11 @@ def package(published, inputs, output, tag, commit, editor_version):
     digest = sha256(target)
     (output / (ARCHIVE + ".sha256")).write_text(f"{digest}  {ARCHIVE}\n", encoding="ascii")
     for name in SETUP:
-        shutil.copyfile(SERVER / "deployment" / name, output / name)
+        shutil.copyfile(setup_source(name), output / name)
     notes = (f"**Windows x64** · JobServer {meta['jobServer']} · Caddy {CADDY} · "
              f"Editor {meta['editor']['version']} · Viewer {meta['viewer']['version']}\n\n"
+             f"[Скачать мастер установки {WIZARD}]({DOWNLOAD}/{WIZARD}). "
+             f"Откройте файл в браузере. Мастер также входит в {ARCHIVE}.\n\n"
              f"Сохраните [Install-ClarkServer.ps1]({DOWNLOAD}/Install-ClarkServer.ps1) "
              "в `D:\\ClarkServerInstall`. Для установки без интернета скачайте туда же "
              f"[{ARCHIVE}]({DOWNLOAD}/{ARCHIVE}) и [SHA-256]({DOWNLOAD}/{ARCHIVE}.sha256). "

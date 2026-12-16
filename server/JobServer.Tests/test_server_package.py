@@ -69,7 +69,7 @@ class ServerPackage(unittest.TestCase):
         self.assertEqual((self.out / (bundle.ARCHIVE + ".sha256")).read_text().split(),
                          [bundle.sha256(archive), bundle.ARCHIVE])
         with ZipFile(archive) as z:
-            for name in ("Install-ClarkServer.ps1", "JobServer/JobServer.exe",
+            for name in ("ClarkServerInstall.html", "Install-ClarkServer.ps1", "JobServer/JobServer.exe",
                          "JobServer/Install-CaddyJobServer.ps1", "JobServer/Update-ClarkGui.ps1",
                          "Editor/index.html", "Viewer/index.html", "Caddy/caddy.exe", "Caddy/LICENSE",
                          "JobServer/Caddyfile.workstation", "JobServer/Caddyfile.auto",
@@ -81,8 +81,15 @@ class ServerPackage(unittest.TestCase):
                          "server-install.example.json", "workstations.example.json"):
                 self.assertEqual(z.read(name), (self.out / name).read_bytes())
                 self.assertEqual(z.read(name), (bundle.SERVER / "deployment" / name).read_bytes())
+            wizard = "ClarkServerInstall.html"
+            self.assertEqual(z.read(wizard), (bundle.SERVER / wizard).read_bytes())
+            self.assertEqual(z.read(wizard), (self.out / wizard).read_bytes())
+            link = f"]({bundle.DOWNLOAD}/{wizard})"
+            introduction = z.read("README.md").decode("utf-8").split('<a id="download-server">')[0]
+            self.assertIn(link, introduction)
             self.assertNotIn("server-install.json", z.namelist())
             notes = (self.out / "notes.md").read_text(encoding="utf-8")
+            self.assertIn(link, notes)
             self.assertIn(bundle.DOWNLOAD + "/Install-ClarkTrust.ps1", notes)
             self.assertIn("CLARK-RootCA.cer", notes)
             quick = z.read("START.txt").decode("utf-8-sig")

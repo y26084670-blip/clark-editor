@@ -119,12 +119,18 @@ class ServerPublication(unittest.TestCase):
         self.assertEqual(self.assets, before)
 
     def test_add_trust_script_to_five_file_release(self):
+        self.check_added_assets("Install-ClarkTrust.ps1", "ClarkServerInstall.html")
+
+    def test_add_wizard_to_six_file_release(self):
+        self.check_added_assets("ClarkServerInstall.html")
+
+    def check_added_assets(self, *missing):
         self.run_publish()
-        trust = "Install-ClarkTrust.ps1"
         ids = {item["name"]: key for key, item in self.assets.items()}
-        del self.assets[ids[trust]]
+        for name in missing:
+            del self.assets[ids[name]]
         old = self.assets.copy()
-        self.assertEqual(len(old), 5)
+        self.assertEqual({item["name"] for item in old.values()}, set(FILES).difference(missing))
         station = "workstations.example.json"
         self.main = "b" * 40
         self.build(unchanged=(station,))
@@ -189,10 +195,13 @@ class ServerPublication(unittest.TestCase):
                 self.assertEqual(self.tag, "a" * 40)
 
     def test_changed_bootstrap_never_uploaded(self):
-        (self.root / SETUP[0]).write_text("wrong")
-        with self.assertRaises(ValueError):
-            self.run_publish()
-        self.assertFalse(self.writes)
+        for name in SETUP:
+            with self.subTest(name=name):
+                self.build()
+                (self.root / name).write_text("wrong")
+                with self.assertRaises(ValueError):
+                    self.run_publish()
+                self.assertFalse(self.writes)
 
     def test_immutable_release_untouched(self):
         self.run_publish()
