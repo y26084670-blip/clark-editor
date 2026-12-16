@@ -1,10 +1,13 @@
 """Offline checks for the Windows server distribution. No network or domain required."""
+import base64
 import contextlib
+import hashlib
 import io
 import json
 from pathlib import Path
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -62,6 +65,57 @@ class ServerPackage(unittest.TestCase):
         with self.assertRaises((ValueError, KeyError, FileNotFoundError)):
             self.build()
         self.assertFalse((self.out / bundle.ARCHIVE).exists())
+
+    def test_wizard_embedded_files_match_release(self):
+        html = (bundle.SERVER / bundle.WIZARD).read_text(encoding="utf-8")
+
+        def constant(name):
+            return json.JSONDecoder().raw_decode(html.split(f"const {name}=", 1)[1].lstrip())[0]
+
+        files = constant("packageFiles")
+        self.assertEqual(set(files), set(bundle.SETUP) - {bundle.WIZARD})
+        for name, encoded in files.items():
+            # Mirror .gitattributes even when testing directly from LF Git blobs.
+            lf = (bundle.SERVER / "deployment" / name).read_bytes().replace(b"\r\n", b"\n")
+            published = lf.replace(b"\n", b"\r\n") if name.endswith(".ps1") else lf
+            self.assertEqual(base64.b64decode(encoded, validate=True), published, name)
+            if name == "Install-ClarkServer.ps1":
+                self.assertEqual(constant("installerHashes"),
+                                 [hashlib.sha256(data).hexdigest() for data in (published, lf)])
+
+    @unittest.skipUnless(shutil.which("node") and shutil.which("pwsh"), "Requires Node.js and PowerShell")
+    def test_wizard_folder_check(self):
+        self.build()
+        html = (bundle.SERVER / bundle.WIZARD).read_text(encoding="utf-8")
+        functions = html[html.index("const installerHashes="):html.index("function tableChanges(")]
+        js = ("function command(off) {\n" + functions + "\nreturn checkFolder('.'); }\n"
+              "console.log(JSON.stringify([command(false), command(true)]));")
+        online, offline = json.loads(subprocess.check_output(["node"], input=js.encode(), timeout=10))
+
+        def check(command, success):
+            result = subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command", command],
+                                    cwd=self.out, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    encoding="utf-8", timeout=30)
+            self.assertEqual(result.returncode == 0, success, result.stdout)
+            return result.stdout
+
+        archive = self.out / bundle.ARCHIVE
+        self.assertIn("Комплект проверен", check(offline, True))
+        archive.write_bytes(b"damaged")
+        check(offline, False)
+        archive.unlink()
+        (self.out / (bundle.ARCHIVE + ".sha256")).unlink()
+        report = check(online, True)
+        self.assertIn("Установщик проверен", report)
+        self.assertIn("этапе 4", report)
+        missing = check(offline, False)
+        self.assertIn(bundle.ARCHIVE + ".sha256", missing)
+        self.assertIn(bundle.ARCHIVE, missing.replace(bundle.ARCHIVE + ".sha256", ""))
+        installer = self.out / "Install-ClarkServer.ps1"
+        installer.write_bytes(b"modified")
+        check(online, False)
+        installer.unlink()
+        self.assertIn(installer.name, check(offline, False))
 
     def test_ready_to_extract(self):
         self.build()
