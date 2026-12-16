@@ -1,4 +1,5 @@
 import { DIRECTORIES, FILES } from "./schemas/common/constants.js";
+import { publishInputZone } from "./taskFileZones.js";
 import { readWorkspaceBinding } from "./taskLaunchService.js";
 import { readTextFile, writeTextFile } from "./taskListFile.js";
 import { SUMMARY_FILE_NAME } from "./taskSummaryService.js";
@@ -41,6 +42,8 @@ export async function beginInputSave(task, schemas, model, {
 
   const workspaceId = binding.workspaceId, requestId = crypto.randomUUID();
   const header = { schemaVersion: 1, workspaceId, requestId };
+  const taskPath = path.join("/");
+  let inputZone = "unknown";
   const base = `clark.saved-input-${requestId}`;
   const request = base + ".json", result = base + ".result.json", written = base + ".written.json";
   const send = (file, payload) => writeTextFile(root, file, JSON.stringify({ ...header, ...payload }));
@@ -67,6 +70,11 @@ export async function beginInputSave(task, schemas, model, {
         const response = JSON.parse(text.replace(/^\uFEFF/u, ""));
         if (response.schemaVersion !== 1 || response.workspaceId !== workspaceId
           || response.requestId !== requestId) throw new Error("Ответ CLARK не относится к этому сохранению.");
+        // An error may still include a successful check of the actual files.
+        // Never interpret successful writing alone as proof that the marks are gone.
+        if (response.state === "error" || (state === "completed" && response.state === state)) {
+          inputZone = response.inputZone;
+        }
         if (response.state === state) return;
         if (response.state === "error") throw new Error(response.message || "Не удалось снять метки Windows.");
         if (!(state === "completed" && response.state === "ready")) {
@@ -80,10 +88,11 @@ export async function beginInputSave(task, schemas, model, {
   }
 
   try {
-    await send(request, { taskPath: path.join("/"), files });
+    await send(request, { taskPath, files });
     openProtocol(`clark://saved-input?workspace=${workspaceId}&request=${requestId}`);
     await waitFor("ready");
   } catch (error) {
+    publishInputZone(workspaceId, taskPath, inputZone);
     await cleanup();
     throw error;
   }
@@ -100,6 +109,7 @@ export async function beginInputSave(task, schemas, model, {
         await send(written, { files: committed });
         await waitFor("completed");
       } finally {
+        publishInputZone(workspaceId, taskPath, inputZone);
         await cleanup();
       }
     },

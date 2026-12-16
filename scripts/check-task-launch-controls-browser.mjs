@@ -88,6 +88,34 @@ try {
     && await page.evaluate(() => controls.attempts()) === attempts);
   await page.evaluate(() => controls.workspace({ taskQueueVersion: 1 })); await ready();
   check("cross-catalog readiness recovers when launcher support appears", await start.isEnabled());
+  await page.evaluate(async () => {
+    await controls.zoneReports();
+    await controls.queue(["Project/One", "../clark.other/Project/One", "Project/Two"]);
+  });
+  const rows = page.locator(".task-launch-row");
+  const red = page.locator(".task-launch-row.is-zone-blocked .task-status-name");
+  const uncertain = page.locator(".task-launch-row.is-zone-unknown");
+  await red.waitFor();
+  await uncertain.filter({ hasText: "Project/Two" }).waitFor();
+  check("only the correct catalog's input mark colors the queued name red", await red.textContent() === "clark.projects/Project/One"
+    && await red.evaluate(label => getComputedStyle(label).color === "rgb(255, 113, 120)")
+    && !await rows.nth(1).evaluate(row => row.classList.contains("is-zone-blocked")));
+  check("unknown input state is explained and never inferred from the old full-task report",
+    await uncertain.locator(".task-status-name").textContent() === "clark.projects/Project/Two"
+    && await uncertain.evaluate(row => [row, ...row.querySelectorAll("[title]")].some(el => /метки Windows/i.test(el.title))));
+  await page.evaluate(() => controls.saveStatus("clear"));
+  await red.waitFor({ state: "detached" });
+  await page.evaluate(() => controls.saveStatus("blocked"));
+  await red.waitFor();
+  await page.evaluate(() => controls.saveStatus("unknown"));
+  await page.locator(".task-launch-row.is-zone-blocked.is-zone-unknown").waitFor();
+  check("loss of verification after a failed save retains the last confirmed red name",
+    await red.textContent() === "clark.projects/Project/One");
+  await page.evaluate(() => controls.saveStatus("clear"));
+  await red.waitFor({ state: "detached" });
+  await ready();
+  check("successful save clears the warning without a second protocol request",
+    await uncertain.count() === 1 && await editable() && nativeLaunches.length === 0);
   await page.evaluate(() => controls.queue(["Project/One"])); await ready();
   await mpi.fill("0"); await reason("Число процессов");
   check("invalid MPI blocks launching, not list editing or mode selection", await editable() && await mpi.isEnabled());

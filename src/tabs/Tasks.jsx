@@ -12,6 +12,7 @@ import { TaskOperationDialog } from "../components/tasks/TaskOperationDialog.jsx
 import { TaskMediaPanel } from "../components/tasks/TaskMediaPanel.jsx";
 import { runProjectDirectoryOperation, runTaskDirectoryOperation, suggestTaskCopyName } from "../services/taskDirectoryService.js";
 import { initializeTaskDirectory } from "../services/taskTemplateService.js";
+import { useTaskFileZones } from "../services/taskFileZones.js";
 import { rememberTaskCatalog } from "../services/savedInputService.js";
 import { selectionService } from "../services/selectionService";
 import { diagnosticService } from "../services/diagnosticService";
@@ -146,6 +147,8 @@ export function Tasks(props) {
   const [settingsRequest, setSettingsRequest] = createSignal(null);
   const [previewRevision, setPreviewRevision] = createSignal(1);
   const [workspaceBinding, setWorkspaceBinding] = createSignal(null);
+  const fileZones = useTaskFileZones(() => [rootHandle()], workspaceBinding);
+  const taskZone = task => fileZones(rootHandle(), `${selectedProject()}/${task.name}`);
   const [bindingBusy, setBindingBusy] = createSignal(false);
   const [bindingNotice, setBindingNotice] = createSignal("");
   const [launchBusy, setLaunchBusy] = createSignal(false);
@@ -741,7 +744,10 @@ export function Tasks(props) {
     } finally { if (!disposed) setBusy(false); }
   }
   const refreshProjects = () => refreshDirectoryLists(true);
-  const refreshTasks = () => refreshDirectoryLists(false);
+  const refreshTasks = () => {
+    void fileZones.check(rootHandle(), workspaceBinding());
+    return refreshDirectoryLists(false);
+  };
 
   // выбор проекта
   const handleProjectChange = async (event) => {
@@ -1078,7 +1084,8 @@ export function Tasks(props) {
                 disabled={!selectedProject() || navigationBlocked() || taskStatus.busy()}
                 aria-label="Обновить список заданий"
                 aria-busy={taskListBusy() || taskStatus.busy()}
-                title="Обновить список заданий"
+                title={workspaceBinding()?.inputZonesVersion === 1
+                  ? "Обновить список заданий и проверить метки Windows через CLARK" : "Обновить список заданий"}
                 onClick={refreshTasks}
               >↻</button>
             </div>
@@ -1093,6 +1100,8 @@ export function Tasks(props) {
                   classList={{
                     "listTask-item": true,
                     "task-status-row": true,
+                    "is-zone-blocked": taskZone(task).blocked,
+                    "is-zone-unknown": taskZone(task).unknown,
                     selected: selectedTask()?.handle === task.handle,
                   }}
                   draggable={taskLaunchOpen() && !navigationBlocked() && !task.isDemo && !task.handle.cloud}
@@ -1110,7 +1119,8 @@ export function Tasks(props) {
                   onDblClick={() => {
                     if (selectedTask()?.handle === task.handle) void requestTaskLoad();
                   }}
-                  title={task.handle.cloud ? "Двойной щелчок — открыть облачное задание для чтения" : "Двойной щелчок — загрузить задание для редактирования"}
+                  title={[taskZone(task).message, task.handle.cloud ? "Двойной щелчок — открыть облачное задание для чтения"
+                    : "Двойной щелчок — загрузить задание для редактирования"].filter(Boolean).join("\n")}
                 >
                   <TaskStatusCells status={taskStatus(task.handle)} disabled={operationsBlocked() || Boolean(pendingTaskLoad())}
                     onOpenProtocols={() => { void openTestProtocols(task); }} />

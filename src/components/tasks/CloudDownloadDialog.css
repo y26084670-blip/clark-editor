@@ -6,3 +6,16 @@
 .cloud-download-disk, .cloud-download-dialog footer { display: flex; align-items: center; gap: .5rem; }
 .cloud-download-dialog footer { justify-content: flex-end; margin-top: .75rem; }
 .cloud-download-dialog p { overflow-wrap: anywhere; }
+
+.task-status-row.is-zone-blocked .task-status-label,
+.task-launch-row.is-zone-blocked .task-status-name {
+  color: #ff7178;
+  font-weight: 650;
+}
+.task-status-row.is-zone-blocked:is(.selected, :hover) .task-status-label { color: #ffa4a4; }
+.task-status-row.is-zone-unknown .task-status-label::after,
+.task-launch-row.is-zone-unknown .task-status-name::after {
+  content: " ⚠";
+  color: #ffd166;
+  font-weight: 600;
+}

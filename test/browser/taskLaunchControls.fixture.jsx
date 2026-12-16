@@ -1,6 +1,8 @@
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { TaskLaunchWindow } from "../../src/components/tasks/TaskLaunchWindow.jsx";
+import "../../src/components/tasks/CloudDownloadDialog.css";
+import { publishInputZone } from "../../src/services/taskFileZones.js";
 import { selectionService } from "../../src/services/selectionService.js";
 import { unsavedChangesService } from "../../src/services/unsavedChangesService.js";
 
@@ -12,8 +14,8 @@ for (const catalog of [root, other]) {
   const project = await catalog.getDirectoryHandle("Project", { create: true });
   for (const name of ["One", "Two"]) handles[`${catalog.name}/Project/${name}`] = await project.getDirectoryHandle(name, { create: true });
 }
-async function write(name, value) {
-  const stream = await (await root.getFileHandle(name, { create: true })).createWritable();
+async function write(name, value, catalog = root) {
+  const stream = await (await catalog.getFileHandle(name, { create: true })).createWritable();
   await stream.write(typeof value === "string" ? value : JSON.stringify(value)); await stream.close();
 }
 async function read(name) { return JSON.parse(await (await (await root.getFileHandle(name)).getFile()).text()); }
@@ -53,6 +55,19 @@ async function workspace(change = {}) {
 }
 window.controls = {
   workspace, bindingBusy: setBindingBusy, blocked: setBlocked,
+  async zoneReports() {
+    await workspace({ fileZonesVersion: 1, savedInputVersion: 1, inputZonesVersion: 1 });
+    const sibling = { ...binding(), workspaceId: crypto.randomUUID(), rootName: other.name };
+    await write("clark.workspace.json", sibling, other);
+    for (const [catalog, marker] of [[root, binding()], [other, sibling]]) {
+      await write("clark.file-zones.json", {
+        version: 1, requestId: crypto.randomUUID(), checkedAt: new Date().toISOString(),
+        workspaceId: marker.workspaceId, blocked: ["Project/One", "Project/Two"], unknown: [],
+        inputBlocked: catalog === root ? ["Project/One"] : [], inputUnknown: ["Project/Two"],
+      }, catalog);
+    }
+  },
+  saveStatus: state => publishInputZone(binding().workspaceId, "Project/One", state),
   sent,
   hostRole(isServerHost, available = true, omAvailable = true) {
     setServerCapabilities({ deployment: "lan", accessMode: "workstation", isServerHost,

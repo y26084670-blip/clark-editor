@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import { beginInputSave, rememberTaskCatalog } from "../src/services/savedInputService.js";
+import { inputZoneFor } from "../src/services/taskFileZones.js";
 
 const workspaceId = "24156243-7300-4201-a4ed-c9ec7ea26479";
 const schemas = [
@@ -155,4 +156,39 @@ test("an atomic reply replacement during a browser read is retried", async () =>
   const session = await f.begin(2000);
   await session.finish();
   f.checkCleanup();
+});
+
+test("pre-write and post-write errors report actual marks, and successful writing alone cannot clear them", async () => {
+  const zone = () => inputZoneFor(workspaceId, "Проект 1/Задание");
+  const denied = fixture({ reply: { state: "error", inputZone: "blocked" } });
+  await assert.rejects(denied.begin(), /CLARK/u);
+  assert.equal(zone().blocked, true);
+  assert.deepEqual(denied.receipts, []);
+  denied.checkCleanup();
+  for (const [state, inputZone] of [["completed", "clear"], ["error", "blocked"], ["completed", "blocked"],
+    ["completed", "unknown"], ["completed", "clear"]]) {
+    const f = fixture({ after: { state, inputZone } });
+    const session = await f.begin();
+    session.record("general.txt", "{}");
+    const result = session.finish();
+    if (state === "error") await assert.rejects(result, /CLARK/u);
+    else await result;
+    assert.equal(zone().blocked, inputZone !== "clear");
+    assert.equal(zone().unknown, inputZone === "unknown");
+    assert.equal(f.requests.length, 1);
+    f.checkCleanup();
+  }
+});
+
+test("missing or unrelated acknowledgments cannot clear a confirmed mark", async () => {
+  const zone = () => inputZoneFor(workspaceId, "Проект 1/Задание");
+  await (await fixture({ after: { state: "completed", inputZone: "blocked" } }).begin()).finish();
+  for (const after of [null, { state: "completed", inputZone: "clear", workspaceId: "other" },
+    { state: "completed", inputZone: "clear", requestId: "old" }]) {
+    const f = fixture({ after });
+    await assert.rejects((await f.begin()).finish(), /CLARK/u);
+    assert.equal(zone().blocked, true);
+    assert.equal(zone().unknown, true);
+    f.checkCleanup();
+  }
 });

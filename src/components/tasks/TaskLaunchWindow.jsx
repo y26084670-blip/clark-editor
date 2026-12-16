@@ -7,6 +7,7 @@ import { selectionService } from "../../services/selectionService.js";
 import { unsavedChangesService } from "../../services/unsavedChangesService.js";
 import { TaskRunFailure, runFailureText } from "./TaskStatusCells.jsx";
 import { IterationControl } from "./IterationControl.jsx";
+import { useTaskFileZones } from "../../services/taskFileZones.js";
 import { useTaskStatuses } from "../../services/taskStatusMonitor.js";
 import { readTaskSolutionEntry } from "../../services/taskStatusService.js";
 import {
@@ -37,6 +38,8 @@ const errorText = error => error?.message || String(error);
 export function TaskLaunchWindow(props) {
   const listId = createUniqueId();
   const [entries, setEntries] = createSignal([]);
+  const fileZones = useTaskFileZones(() => entries().map(entry => entry.rootHandle), () => props.binding);
+  const entryZone = entry => fileZones(entry.rootHandle, entry.taskPath);
   const taskStatus = useTaskStatuses(
     () => entries().map(entry => ({ key: entry.path, root: entry.rootHandle, path: entry.taskPath })),
     { refreshOnChange: false, read: readTaskSolutionEntry },
@@ -666,9 +669,9 @@ export function TaskLaunchWindow(props) {
           aria-label="Копировать список заданий" title="Копировать список заданий в буфер обмена"
           disabled={!entries().length} onClick={copyTaskList}>⧉</button>
         <button type="button" class="task-launch-refresh"
-          aria-label="Обновить состояние расчета заданий" title="Обновить галочки выполненного расчета"
+          aria-label="Обновить состояние расчета заданий" title="Обновить галочки выполненного расчета и прочитать отчёт о метках Windows"
           aria-busy={taskStatus.busy()} disabled={locked() || taskStatus.busy() || !entries().length}
-          onClick={() => { void taskStatus.refresh(); }}>↻</button>
+          onClick={() => { void taskStatus.refresh(); void fileZones.refresh(); }}>↻</button>
       </>}
       class="task-launch-window"
       onClose={props.onClose}
@@ -711,6 +714,7 @@ export function TaskLaunchWindow(props) {
             <div class="task-launch-empty">{busy() ? "Загрузка…" : "Перетащите сюда задания из списка выбранного проекта."}</div>
           }>{entry => (
             <div role="listitem" class="task-launch-row" tabIndex="0"
+              classList={{ "is-zone-blocked": entryZone(entry).blocked, "is-zone-unknown": entryZone(entry).unknown }}
               title="Двойной щелчок — выбрать каталог, проект и задание"
               onDblClick={event => { if (!event.target.closest("button")) void navigateEntry(entry); }}
               onKeyDown={event => { if (event.key === "Enter" && event.target === event.currentTarget) void navigateEntry(entry); }}>
@@ -721,7 +725,7 @@ export function TaskLaunchWindow(props) {
                 </Show>
                 <TaskRunFailure status={taskStatus(entry.path)} />
               </span>
-              <span class="task-status-name" title={entry.displayPath}>{entry.displayPath}</span>
+              <span class="task-status-name" title={[entry.displayPath, entryZone(entry).message].filter(Boolean).join("\n")}>{entry.displayPath}</span>
               <button type="button" class="task-launch-remove" disabled={locked()}
                 aria-label={`Удалить из списка: ${entry.displayPath}`}
                 title="Удалить задание из списка расчета"

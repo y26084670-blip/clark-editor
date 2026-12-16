@@ -232,6 +232,20 @@ try {
   await queue.getByRole("button", { name: "Закрыть окно", exact: true }).click();
   await page.getByRole("button", { name: "Формирование списка заданий и запуск приложений", exact: true }).click();
   check("closing and reopening retains the same queue", await rows.count() === 2);
+  const markedWorkspace = await page.evaluate(async () => {
+    const { writeTextFile } = await import("/src/services/taskListFile.js");
+    const disk = await (await navigator.storage.getDirectory()).getDirectoryHandle("task-queue-test");
+    const root = await disk.getDirectoryHandle("CLARK.Tests");
+    const marker = JSON.parse(await queueFixture.read("clark.workspace.json", root.name));
+    await writeTextFile(root, "clark.workspace.json", JSON.stringify({
+      ...marker, fileZonesVersion: 1, savedInputVersion: 1, inputZonesVersion: 1,
+    }));
+    await writeTextFile(root, "clark.file-zones.json", JSON.stringify({
+      version: 1, workspaceId: marker.workspaceId, requestId: crypto.randomUUID(), checkedAt: new Date().toISOString(),
+      blocked: ["Проект 1/Задание"], unknown: [], inputBlocked: ["Проект 1/Задание"], inputUnknown: [],
+    }));
+    return marker.workspaceId;
+  });
   await page.reload(); await page.waitForFunction(() => window.queueFixture?.ready);
   await access.getByRole("button", { name: "Выбрать диск с проектами", exact: true }).click();
   await access.getByRole("button", { name: "Продолжить", exact: true }).click();
@@ -241,6 +255,23 @@ try {
   check("F5 restores the formed queue even while another catalog is selected", (await rows.locator(".task-status-name").allTextContents()).join("|")
     === "clark.projects/Проект 1/Задание|CLARK.Tests/Проект 1/Задание");
   await checkPanelBounds("reopening after F5 uses only the panel-sized expanded state");
+  await page.locator("#listProject").selectOption("Проект 1");
+  const projectRed = page.locator("#listTask .task-status-row.is-zone-blocked .task-status-label");
+  const queueRed = queue.locator(".task-launch-row.is-zone-blocked .task-status-name");
+  await projectRed.waitFor();
+  await queueRed.waitFor();
+  check("the same Windows mark colors the correct project and queue names after F5",
+    (await projectRed.textContent()).trim() === "Задание" && await queueRed.textContent() === expectedPaths[2]
+    && await queueRed.evaluate(label => getComputedStyle(label).color === "rgb(255, 113, 120)")
+    && await projectRed.evaluate(label => ["rgb(255, 113, 120)", "rgb(255, 164, 164)"].includes(getComputedStyle(label).color)));
+  await page.evaluate(async id => {
+    const { publishInputZone } = await import("/src/services/taskFileZones.js");
+    publishInputZone(id, "Проект 1/Задание", "clear");
+  }, markedWorkspace);
+  await projectRed.waitFor({ state: "detached" });
+  await queueRed.waitFor({ state: "detached" });
+  check("verified removal clears both names without reopening either list",
+    await rows.count() === 2 && await page.locator("#listTask .task-status-label").count() > 0);
   check("no browser errors", errors.length === 0);
   console.log(`Task queue browser PASS: ${checks} checks`);
 } finally { await browser.close(); await server.close(); }
