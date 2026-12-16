@@ -63,13 +63,15 @@ try {
 
     $old = Join-Path $work 'Editor'
     $new = Join-Path $work 'Incoming'
-    $gui = '{"component":"editor","version":"5.1.0","base":"/clark-editor/"}'
+    $gui = '{"component":"editor","version":"5.2.0","base":"/clark-editor/"}'
     Put (Join-Path $old 'index.html') 'index'
     Put (Join-Path $new 'clark-gui.json') $gui
-    Put (Join-Path $old 'clark-gui.json') ($gui.Replace('5.1.0','5.10.0'))
+    Put (Join-Path $old 'clark-gui.json') ($gui.Replace('5.2.0','5.10.0'))
     Check ((Get-GuiSource $new $old 'editor') -eq $old) 'never downgrade newer live GUI'
     Put (Join-Path $old 'clark-gui.json') $gui
     Check ((Get-GuiSource $new $old 'editor') -eq $new) 'reinstall same GUI version from bundle'
+    Put (Join-Path $old 'clark-gui.json') ($gui.Replace('5.2.0','5.1.0'))
+    Check ((Get-GuiSource $new $old 'editor') -eq $new) 'replace live 5.1 Editor with queue-aware 5.2'
 
     $test = Join-Path $work 'switch'
     $target = Join-Path $test 'live'

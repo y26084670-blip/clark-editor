@@ -6,13 +6,20 @@ using System.Text.RegularExpressions;
 
 namespace Clark.JobServer;
 
-public sealed record StationInfo(string Room, string Name, string Lesson, string? Group, string? Details);
+public sealed record StationInfo(string Room, string Name, string Lesson, string? Group, string? Details)
+{
+    // Set only by the directory, never read from JSON or written to station.json.
+    internal bool IsImplicitServer { get; init; }
+}
+
+// A null role means that the network interfaces could not be inspected.
+internal readonly record struct WorkstationMatch(bool? IsServerHost, StationInfo? Station);
 
 // Only the administrator supplies host names. Neither the browser nor reverse DNS selects an owner.
 public sealed class WorkstationDirectory
 {
     private sealed record Entry(StationInfo Station, string? Dns, IPAddress? Ip, bool Local = false);
-    private sealed record Snapshot(byte[] Table, long Start, Dictionary<IPAddress, StationInfo?> Map, StationInfo? Local);
+    private sealed record Snapshot(byte[] Table, long Start, Dictionary<IPAddress, StationInfo?> Map, StationInfo Local);
 
     private readonly string path;
     private readonly Func<string, CancellationToken, Task<IPAddress[]>> lookup;
@@ -47,9 +54,35 @@ public sealed class WorkstationDirectory
         return bytes;
     }
 
+    public async Task<StationInfo?> ResolveAsync(IPAddress peer, CancellationToken token) =>
+        (await ResolvePeerAsync(peer, token)).Station;
+
+    internal async Task<WorkstationMatch> ResolvePeerAsync(IPAddress peer, CancellationToken token)
+    {
+        var snapshot = await ReadSnapshotAsync(token);
+        var ip = Normalize(peer);
+        // Check interfaces on every request, independently of table validity and DNS caching.
+        // A server with a broken table still must not launch a local calculation in Editor.
+        bool isServer;
+        try
+        {
+            isServer = IsLocalLoopback(ip) ||
+                (IsUnicast(ip) && localAddresses().Any(address => ip.Equals(Normalize(address))));
+        }
+        catch (Exception ex) when (ex is IOException or NetworkInformationException or SocketException
+            or PlatformNotSupportedException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            // An unknown interface assignment cannot be trusted as a classroom station.
+            return default;
+        }
+        if (snapshot == null) return new(isServer, null);
+        if (isServer) return new(true, snapshot.Map.ContainsKey(ip) ? null : snapshot.Local);
+        return new(false, snapshot.Map.GetValueOrDefault(ip));
+    }
+
     // Re-read the local table even on a DNS cache hit. A replaced, missing, or invalid table
     // must not authorize requests under the previous lesson. A single refresh serves all peers.
-    public async Task<StationInfo?> ResolveAsync(IPAddress peer, CancellationToken token)
+    private async Task<Snapshot?> ReadSnapshotAsync(CancellationToken token)
     {
         await refresh.WaitAsync(token);
         try
@@ -63,16 +96,14 @@ public sealed class WorkstationDirectory
                 var entries = Parse(bytes);
                 var map = await ResolveNamesAsync(entries);
                 if (!bytes.AsSpan().SequenceEqual(ReadTable(path))) return null;
-                current = new(bytes, now, map, entries.SingleOrDefault(e => e.Local)?.Station);
+                // Older classroom tables can omit the server. Use the first room and its
+                // current lesson without modifying the file or reusing a client's identity.
+                var local = entries.SingleOrDefault(e => e.Local)?.Station
+                    ?? (entries[0].Station with { Name = "SERVER", IsImplicitServer = true });
+                current = new(bytes, now, map, local);
             }
             token.ThrowIfCancellationRequested();
-            var ip = Normalize(peer);
-            // Interface addresses can change during the DNS cache lifetime. Never cache
-            // this match or authorize a peer also claimed by another station.
-            if (current.Local is { } local && (IsLocalLoopback(ip) ||
-                (IsUnicast(ip) && localAddresses().Any(address => ip.Equals(Normalize(address))))))
-                return current.Map.ContainsKey(ip) ? null : local;
-            return current.Map.GetValueOrDefault(ip);
+            return current;
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
             or System.Security.SecurityException or NetworkInformationException or SocketException

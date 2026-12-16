@@ -5,7 +5,7 @@
 Установка и обновление CLARK для доверенного класса или домена Windows.
 .DESCRIPTION
 Запускать из распакованного автономного комплекта win-x64 в Windows PowerShell
-5.1 x64. Нужны выпуски GUI 5.x (Editor от 5.1 для рабочих мест), Caddy и Решатель на том же диске.
+5.1 x64. Нужны выпуски GUI 5.x (Editor от 5.2 для рабочих мест), Caddy и Решатель на том же диске.
 Для автоматического HTTPS используйте -CertificateMode auto с -Workstations.
 Для внешнего сертификата передайте цепочку и ключ в PEM. Ограничьте доступ к ключу.
 Для рабочих мест передайте -Workstations с путём к таблице администратора.
@@ -68,8 +68,8 @@ function Get-GuiFolder {
         $gui.base -isnot [string] -or $gui.base -cne "/clark-$Component/") {
         throw "Ожидается сборка $Component 5.x для /clark-$Component/."
     }
-    if ($byStation -and $Component -ceq 'editor' -and $gui.version -cmatch '^5\.0\.') {
-        throw 'Для рабочих мест нужен Editor версии 5.1.0 или новее в линейке 5.x.'
+    if ($byStation -and $Component -ceq 'editor' -and $gui.version -cmatch '^5\.[01]\.') {
+        throw 'Для расчётов с сервера через общую очередь нужен Editor версии 5.2.0 или новее в линейке 5.x.'
     }
     $prefix = $folder.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
     if ($base.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -or

@@ -70,6 +70,7 @@ public static class JobApi
             return Results.Json(new
             {
                 accessMode = identity.AccessMode,
+                isServerHost = http.Items[typeof(WorkstationMatch)] is WorkstationMatch peer ? peer.IsServerHost : false,
                 station = owner?.Station is { } place
                     ? new { place.Room, place.Name, place.Lesson, context = owner.Context } : null,
                 deployment = options.Deployment, solverInstalled = state.Installed, solverVersion = state.Version,

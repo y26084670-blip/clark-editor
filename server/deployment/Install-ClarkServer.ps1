@@ -676,7 +676,7 @@ function Initialize-ClarkTable([hashtable] $Settings, [string] $Folder, [string]
             rooms = @([ordered]@{
                 room = 'A101'
                 lesson = 'L01'
-                stations = @([ordered]@{ name = 'PC01'; local = $true })
+                stations = @([ordered]@{ name = 'SERVER'; local = $true })
             })
         }
         $stream = [IO.File]::Open($table, 'CreateNew', 'Write', 'None')
@@ -684,7 +684,7 @@ function Initialize-ClarkTable([hashtable] $Settings, [string] $Folder, [string]
             $bytes = [Text.Encoding]::UTF8.GetBytes(($data | ConvertTo-Json -Depth 6))
             $stream.Write($bytes, 0, $bytes.Length)
         } finally { $stream.Dispose() }
-        Write-Host "Создана таблица $table. Разрешено только это рабочее место (A101, PC01, L01)."
+        Write-Host "Создана таблица $table. Пока отправлять задания в общую очередь можно только с сервера (A101, SERVER, L01)."
         return
     }
     $path = Get-BundlePath $table
@@ -696,7 +696,7 @@ function Initialize-ClarkTable([hashtable] $Settings, [string] $Folder, [string]
                 if ($station.PSObject.Properties['local'] -and $station.local -is [bool] -and $station.local) { return }
             }
         }
-        Write-Warning "В $path нет записи local:true. Для расчётов на самом сервере добавьте такое рабочее место. Таблица сохранена без изменений."
+        Write-Host "В $path нет записи local:true. Начиная с версии 1.4 JobServer выделяет серверу место в первой аудитории для отправки заданий в общую очередь. Файл остаётся без изменений."
     }
 }
 

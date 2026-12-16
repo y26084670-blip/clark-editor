@@ -32,23 +32,38 @@ export function serverJobsTitle(workstation) {
 export async function readDeployment(request = fetch, base = import.meta.env?.BASE_URL ?? "/") {
   try {
     const profile = await readJson(base + "clark-deployment.json", request);
-    return profile?.deployment === "lan" ? "lan" : "internet";
-  } catch { return "internet"; }
+    if (profile?.deployment === "lan" || profile?.deployment === "internet") return profile.deployment;
+  } catch { /* Retry a failed profile read before enabling native calculations. */ }
+  // The dev server has no generated deployment file.
+  return import.meta.env?.DEV ? "internet" : null;
 }
 
-export async function readServerCapabilities(deployment, request = fetch) {
+export async function readServerCapabilities(deployment, request = fetch, previousHost = null) {
+  if (deployment === null) return { deployment: null, isServerHost: null, canSubmit: false };
   if (deployment !== "lan") return { deployment: "internet", canSubmit: false };
+  // Preserve only the machine role, never the station, permissions or queue readiness.
+  const unavailable = { ...offline, isServerHost: previousHost };
   try {
     const reply = await readJson("/api/capabilities", request);
-    if (reply?.deployment !== "lan" || ![true, false, null].includes(reply.solverInstalled)) return offline;
+    if (reply?.deployment !== "lan" || ![true, false, null].includes(reply.solverInstalled)) return unavailable;
     // Older servers only support domain accounts. Unknown modes cannot grant queue access.
     const accessMode = reply.accessMode === undefined ? "domain" : reply.accessMode;
+    let isServerHost = false;
+    if (accessMode === "workstation") {
+      // The API sees local interface addresses even when Editor is opened by DNS name.
+      // A legacy API has no role flag. Only loopback URLs identify its host unambiguously.
+      if (typeof reply.isServerHost === "boolean") isServerHost = reply.isServerHost;
+      else if (reply.isServerHost === undefined) {
+        isServerHost = previousHost ?? /^(localhost\.?|127\.\d+\.\d+\.\d+|\[::1\])$/iu.test(globalThis.location?.hostname);
+      } else return unavailable;
+    }
     const station = accessMode === "workstation" && reply.authorized === true ? readStation(reply.station) : null;
     const authorized = accessMode === "domain" ? reply.authorized === true : station !== null;
     return {
       ...offline,
       apiAvailable: true,
       accessMode,
+      isServerHost,
       station,
       solverInstalled: reply.solverInstalled,
       solverVersion: typeof reply.solverVersion === "string" ? reply.solverVersion : null,
@@ -59,29 +74,30 @@ export async function readServerCapabilities(deployment, request = fetch) {
       canSubmit: authorized && reply.canSubmit === true,
       readyCount: authorized && Number.isSafeInteger(reply.readyCount) && reply.readyCount > 0 ? reply.readyCount : 0,
     };
-  } catch { return offline; }
+  } catch { return unavailable; }
 }
 
 // The background request reads a count, never the user's files.
 export function watchServerCapabilities(update) {
-  let stopped = false, running = false, timer, profile;
+  let stopped = false, running = false, timer, profile, previousHost = null;
   const refresh = async () => {
     if (stopped || running) return;
     running = true;
     try {
       profile ??= await readDeployment();
       if (stopped) return;
-      const snapshot = await readServerCapabilities(profile);
+      const snapshot = await readServerCapabilities(profile, fetch, previousHost);
+      previousHost = snapshot.isServerHost;
       if (!stopped) update(snapshot);
     } finally {
       running = false;
-      if (!stopped && profile === "lan") {
+      if (!stopped && profile !== "internet") {
         clearTimeout(timer);
         timer = setTimeout(refresh, document.hidden ? 60000 : 15000);
       }
     }
   };
-  const focus = () => { if (profile === "lan") void refresh(); };
+  const focus = () => { if (profile !== "internet") void refresh(); };
   window.addEventListener("focus", focus);
   void refresh();
   return { refresh, stop() {

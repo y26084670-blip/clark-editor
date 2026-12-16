@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { canOpenTaskList, canSubmitToServer, inspectLocalSolver } from "../src/services/solverAvailability.js";
+import { canOpenTaskList, canSubmitToServer, inspectLocalSolver, localLaunchRestriction } from "../src/services/solverAvailability.js";
 import { solverFiles } from "./browser/solverFixture.js";
 
 function disk(files, failure) {
@@ -60,4 +60,18 @@ test("local and LAN runs are independent and an internet installation alone cann
     }
     assert.equal(canOpenTaskList({ state: local }, null), local === "ready");
   }
+});
+
+test("only the host routes all calculations through the queue and keeps local file actions", () => {
+  const host = { deployment: "lan", isServerHost: true, solverInstalled: true, solverAvailable: true,
+    queueAvailable: true, serverCalculationEnabled: true, canSubmit: true };
+  assert.equal(canSubmitToServer(host), true);
+  for (const action of ["solver", "modelica", "circuit"]) {
+    assert.ok(localLaunchRestriction(null, action));
+    assert.ok(localLaunchRestriction(host, action));
+    assert.ok(localLaunchRestriction({ ...host, queueAvailable: false }, action));
+    assert.equal(localLaunchRestriction({ ...host, isServerHost: false }, action), "");
+    assert.equal(localLaunchRestriction({ deployment: "internet" }, action), "");
+  }
+  for (const action of ["import", "unblock"]) assert.equal(localLaunchRestriction(host, action), "");
 });

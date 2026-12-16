@@ -56,7 +56,7 @@ public static class WorkstationDirectoryTests
                 : Task.FromException<IPAddress[]>(new SocketException((int)SocketError.HostNotFound));
         }
 
-        var directory = new WorkstationDirectory(path, Lookup, () => ms);
+        var directory = new WorkstationDirectory(path, Lookup, () => ms, () => []);
         Task<StationInfo?> Identify(IPAddress ip) => directory.ResolveAsync(ip, CancellationToken.None);
         Check(await Identify(seat) == null, "missing file grants nothing");
         File.WriteAllText(path, example, Encoding.UTF8);
@@ -110,7 +110,7 @@ public static class WorkstationDirectoryTests
         {
             started.TrySetResult();
             return complete.Task;
-        }, () => ms);
+        }, () => ms, () => []);
         var pending = waiting.ResolveAsync(other, CancellationToken.None);
         await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
         File.WriteAllText(path, example.Replace("L01", "L03"));
@@ -118,7 +118,7 @@ public static class WorkstationDirectoryTests
         Check(await pending == null &&
             (await waiting.ResolveAsync(other, CancellationToken.None))?.Lesson == "L03",
             "table change during lookup denies old snapshot and reloads");
-        var stalled = new WorkstationDirectory(path, (_, _) => new TaskCompletionSource<IPAddress[]>().Task, () => ms);
+        var stalled = new WorkstationDirectory(path, (_, _) => new TaskCompletionSource<IPAddress[]>().Task, () => ms, () => []);
         Check((await stalled.ResolveAsync(other, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(6)))?.Name == "PC02"
             && await stalled.ResolveAsync(seat, CancellationToken.None) == null, "DNS timeout is bounded and fail-closed");
 
@@ -133,6 +133,8 @@ public static class WorkstationDirectoryTests
         directory = new WorkstationDirectory(path, Lookup, () => ms, () => interfaces);
         Check(await Identify(IPAddress.Loopback) == localStation && await Identify(IPAddress.IPv6Loopback) == localStation
             && await Identify(IPAddress.Loopback.MapToIPv6()) == localStation, "one local seat for both loopbacks");
+        Check(JobOwner.ForStation((await Identify(IPAddress.Loopback))!).Id == "STATION:A101:PC01:MAIN",
+            "existing explicit local station keeps its owner and history");
         Check(await Identify(seat.MapToIPv6()) == localStation && await Identify(ipv6) == localStation
             && await Identify(other) == null && await Identify(IPAddress.Parse("127.0.0.2")) == null && calls == previousCalls,
             "only active server addresses match local without DNS");
@@ -150,8 +152,30 @@ public static class WorkstationDirectoryTests
         directory = new WorkstationDirectory(path, Lookup, () => ms, () => throw new SocketException());
         Check(await Identify(other) == null && (await Identify(IPAddress.Loopback))?.Name == "PC03",
             "an interface query failure cannot grant a potentially shared address");
-        File.WriteAllText(path, example);
-        Check(await Identify(IPAddress.Loopback) == null, "removing the local seat immediately revokes local access");
+        // The first valid room supplies the server lesson for legacy client-only tables.
+        // A classroom PC called SERVER must not share its job history with this implicit seat.
+        var legacy = example.Replace("Pc01\"", "SERVER\"");
+        File.WriteAllText(path, legacy);
+        answers["pc01.class.example"] = [next];
+        directory = new WorkstationDirectory(path, Lookup, () => ms, () => interfaces);
+        var implicitSeat = (await Identify(IPAddress.Loopback))!;
+        Check(implicitSeat is { Room: "A101", Name: "SERVER", Lesson: "L01", Group: "ЭМ-21" } &&
+            await Identify(seat) == implicitSeat && File.ReadAllText(path) == legacy,
+            "legacy table grants an implicit server seat without rewriting the file");
+        var implicitOwner = JobOwner.ForStation(implicitSeat);
+        var classroomOwner = JobOwner.ForStation((await Identify(next))!);
+        Check(classroomOwner.Id == "STATION:A101:SERVER:L01" && implicitOwner.Id != classroomOwner.Id &&
+            implicitOwner.GroupCode == classroomOwner.GroupCode && implicitOwner.Context != classroomOwner.Context,
+            "implicit server and same-name classroom PC have separate histories in the same room");
+        interfaces = [next];
+        Check(await Identify(next) == null && await Identify(seat) == null,
+            "implicit server also refuses an interface address shared with a classroom PC");
+        File.WriteAllText(path, legacy.Replace("L01", "L04"));
+        var changed = (await Identify(IPAddress.IPv6Loopback))!;
+        Check(changed.Lesson == "L04" && JobOwner.ForStation(changed).Context != implicitOwner.Context,
+            "implicit server follows the lesson without retaining an earlier owner");
+        File.WriteAllText(path, "{}");
+        Check(await Identify(IPAddress.Loopback) == null, "invalid tables never grant an implicit server seat");
 
         Invalid(mixed.Replace("\"ip\":\"2001:db8::1\"", "\"local\":true"), "duplicate local across rooms");
         Invalid(local.Replace("true", "true,\"ip\":\"192.0.2.10\""), "local with IP");

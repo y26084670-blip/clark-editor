@@ -174,6 +174,28 @@ try {
   check("empty queue disables launch and refresh while MPI and modes remain editable", await start.isDisabled()
     && await refresh.isDisabled() && await mpi.isEnabled() && await mode("ОМ клиент").isEnabled());
   await page.evaluate(async () => {
+    controls.hostRole(false);
+    await controls.queue(["Project/One"]);
+  });
+  await ready();
+  check("a bound classroom PC can choose either solver",
+    await mode("локальный расчёт").isChecked() && await mode("серверный расчёт").isEnabled());
+  await page.evaluate(() => controls.hostRole(true));
+  check("the server host uses the common queue even with a bound local solver",
+    await mode("серверный расчёт").isChecked() && await mode("локальный расчёт").isDisabled()
+    && await mode("ОМ клиент").isDisabled() && await mode("импорт").isEnabled()
+    && await mode("разблокировать").isEnabled() && await mpi.isDisabled());
+  await start.click();
+  await page.waitForFunction(() => controls.sent.length === 1);
+  check("the host submits its own task without a native launch",
+    await page.evaluate(() => controls.sent.shift().join() === "Project/One") && nativeLaunches.length === 2);
+  await page.evaluate(() => controls.hostRole(true, false));
+  check("an unavailable queue never falls back to local calculation on the host",
+    await mode("серверный расчёт").isChecked() && await start.isDisabled()
+    && await mode("локальный расчёт").isDisabled() && await mode("ОМ клиент").isDisabled());
+  await mode("импорт").check(); await ready();
+  check("import stays available on the host without an online queue", await start.isEnabled());
+  await page.evaluate(async () => {
     await controls.workspace({ bindingState: "pending" });
     controls.serverOnly();
     await controls.queue(["Project/One"]);

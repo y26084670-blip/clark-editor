@@ -8,6 +8,10 @@
       "details": "Поле",
       "stations": [
         {
+          "name": "SERVER",
+          "local": true
+        },
+        {
           "name": "PC01",
           "dns": "pc01.class.example"
         },

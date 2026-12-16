@@ -80,8 +80,8 @@ public sealed class CaddyGateway : IJobIdentity
                 context.Response.StatusCode = StatusCodes.Status403Forbidden;
                 return;
             }
-            if (peer != null && await stations.ResolveAsync(peer, context.RequestAborted) is { } station)
-                context.Items[typeof(StationInfo)] = station;
+            if (peer != null)
+                context.Items[typeof(WorkstationMatch)] = await stations.ResolvePeerAsync(peer, context.RequestAborted);
         }
         await next(context);
     }
@@ -89,7 +89,8 @@ public sealed class CaddyGateway : IJobIdentity
     public JobOwner? Resolve(HttpContext context)
     {
         if (stations != null)
-            return context.Items[typeof(StationInfo)] is StationInfo station ? JobOwner.ForStation(station) : null;
+            return context.Items[typeof(WorkstationMatch)] is WorkstationMatch { Station: { } station }
+                ? JobOwner.ForStation(station) : null;
         var cert = context.Request.Headers["X-Clark-Cert"];
         if (cert.Count != 1 || cert[0] is not { Length: > 0 and <= 24000 } encoded) return null;
         try

@@ -245,7 +245,8 @@ function Test-ClassroomSetup([string] $Folder, [hashtable] $Options) {
     Initialize-ClarkTable $migrated $Folder $scratch
     $room = ([IO.File]::ReadAllText($table) | ConvertFrom-Json).rooms[0]
     $station = $room.stations[0]
-    Check ($room.room -ceq 'A101' -and $room.lesson -ceq 'L01' -and $station.name -ceq 'PC01' -and
+    Check ($room.room -ceq 'A101' -and $room.lesson -ceq 'L01' -and $room.stations.Count -eq 1 -and
+           $station.name -ceq 'SERVER' -and
            $station.local -is [bool] -and $station.local -and !$station.PSObject.Properties['dns'] -and
            !$station.PSObject.Properties['ip']) 'default classroom table allows a single local station'
     $again = Resolve-ClarkSettings $Folder -NonInteractive
@@ -268,9 +269,13 @@ function Test-ClassroomSetup([string] $Folder, [hashtable] $Options) {
     [IO.File]::WriteAllText($config, '{"dnsName":"school.lan"}')
     $answers.Enqueue('')
     $customSettings = Resolve-ClarkSettings $Folder
-    $notice = Initialize-ClarkTable $customSettings $Folder $scratch 3>&1
+    $notice = Initialize-ClarkTable $customSettings $Folder $scratch 6>&1
     Check ($customSettings.dnsName -eq 'school.lan' -and [IO.File]::ReadAllText($table) -ceq $custom -and
-           "$notice" -like '*local:true*') 'keep explicit DNS and existing classroom table, warn about missing local entry'
+           "$notice" -like '*local:true*первой аудитории*общую очередь*') 'keep explicit DNS and explain implicit server access without changing the table'
+    $legacy = '{"schemaVersion":1,"rooms":[{"room":"B001","stations":[{"name":"PC01","local":true}]}]}'
+    [IO.File]::WriteAllText($table, $legacy)
+    Initialize-ClarkTable $customSettings $Folder $scratch
+    Check ([IO.File]::ReadAllText($table) -ceq $legacy) 'preserve the existing server station name and job history'
     [IO.File]::WriteAllText($table, 'invalid')
     Expect-Error { Initialize-ClarkTable $customSettings $Folder $scratch } 'do not repair invalid table silently'
     Check ([IO.File]::ReadAllText($table) -ceq 'invalid') 'invalid table preserved'
@@ -413,11 +418,14 @@ function Test-PublicFolders([string] $ScriptPath) {
     Check ((Get-GuiFolder $editor 'editor') -eq $editor) 'Editor 5.0 accepted for domain'
     $byStation = $true
     Check ((Get-GuiFolder $viewer 'viewer') -eq $viewer) 'Viewer 5.0 accepted for workstations'
-    $rejected = $false
-    try { [void] (Get-GuiFolder $editor 'editor') } catch { $rejected = $_.Exception.Message -like '*5.1.0*' }
-    Check $rejected 'Editor 5.0 rejected for workstations'
-    [IO.File]::WriteAllText($manifest, $old.Replace('5.0.0', '5.1.0'))
-    Check ((Get-GuiFolder $editor 'editor') -eq $editor) 'Editor 5.1 accepted for workstations'
+    foreach ($version in '5.0.0', '5.1.0', '5.1.99') {
+        [IO.File]::WriteAllText($manifest, $old.Replace('5.0.0', $version))
+        $rejected = $false
+        try { [void] (Get-GuiFolder $editor 'editor') } catch { $rejected = $_.Exception.Message -like '*5.2.0*' }
+        Check $rejected "Editor $version rejected for workstations"
+    }
+    [IO.File]::WriteAllText($manifest, $old.Replace('5.0.0', '5.2.0'))
+    Check ((Get-GuiFolder $editor 'editor') -eq $editor) 'Editor 5.2 accepted for workstations'
     $Workstations = Join-Path $editor 'private.json'
     $rejected = $false
     try { [void] (Get-GuiFolder $editor 'editor') } catch { $rejected = $true }
@@ -471,6 +479,9 @@ return $PSBoundParameters
     # В доверенном классе для HTTPS достаточно сертификата сайта и ключа.
     $file = Join-Path $work 'workstations.json'
     $example = Join-Path $PSScriptRoot '../deployment/workstations.example.json'
+    $stations = ([IO.File]::ReadAllText($example) | ConvertFrom-Json).rooms[0].stations
+    Check ($stations[0].name -ceq 'SERVER' -and $stations[0].local -eq $true -and
+           $stations[1].name -ceq 'PC01' -and $stations[2].name -ceq 'PC02') 'example starts with the server and keeps client names'
     [IO.File]::Copy($example, $file)
     $domain = $params.Clone()
     $params.Remove('Groups')

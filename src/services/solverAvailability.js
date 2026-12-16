@@ -45,6 +45,16 @@ export function canSubmitToServer(server) {
     server.queueAvailable === true && server.canSubmit === true;
 }
 
+// Binding, import and unblocking remain useful on the server even when the queue is down.
+export function localLaunchRestriction(server, action = "solver") {
+  if (action === "import" || action === "unblock") return "";
+  if (server === null || server?.isServerHost === null) return "Ожидается подтверждение роли этого ПК.";
+  if (server?.deployment === "lan" && server.isServerHost === true) {
+    return "На этом сервере расчёты выполняются только через общую очередь.";
+  }
+  return "";
+}
+
 export function canOpenTaskList(local, server) {
   return local?.state === "ready" || canSubmitToServer(server);
 }

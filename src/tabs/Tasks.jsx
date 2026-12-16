@@ -46,7 +46,7 @@ import {
 
 import { TaskAccessDialog } from "../components/tasks/TaskAccessDialog.jsx";
 import { pickProjectDisk, prepareCatalogBinding, readCatalogBindingResult } from "../services/taskAccessService.js";
-import { inspectLocalSolver, canOpenTaskList, canSubmitToServer } from "../services/solverAvailability.js";
+import { inspectLocalSolver, canOpenTaskList, canSubmitToServer, localLaunchRestriction } from "../services/solverAvailability.js";
 import { serverJobsTitle } from "../services/serverCapabilities.js";
 import { saveProjectDisk, saveTaskQueueCatalog } from "../services/projectDiskAccessService.js";
 
@@ -64,7 +64,7 @@ export function Tasks(props) {
   const [diskHandle, setDiskHandle] = createSignal(null);
   const [localSolver, setLocalSolver] = createSignal(null);
   const localReady = () => localSolver()?.state === "ready";
-  const server = () => typeof props.onServerSubmit === "function" ? props.serverCapabilities : null;
+  const server = () => typeof props.onServerSubmit === "function" ? props.serverCapabilities : undefined;
   const workstation = () => props.serverCapabilities?.accessMode === "workstation";
   let diskProbeRevision = 0;
   function selectProjectDisk(disk, installation = null) {
@@ -501,7 +501,7 @@ export function Tasks(props) {
     (!taskLaunchRoot() && (!rootHandle() || rootHandle().cloud)) || operationsBlocked() || queueRestoring();
 
   function requestLocalSettings() {
-    const request = localReady() ? createNativeSettingsRequest(taskLaunchBinding()) : null;
+    const request = localReady() && !localLaunchRestriction(server()) ? createNativeSettingsRequest(taskLaunchBinding()) : null;
     setSettingsRequest(request);
     if (request) window.location.href = request.uri;
   }

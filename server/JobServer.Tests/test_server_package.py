@@ -31,7 +31,7 @@ class ServerPackage(unittest.TestCase):
         for name in bundle.JOB_TEMPLATES:
             shutil.copyfile(bundle.SERVER / "deployment" / name, self.job / name)
         shutil.copyfile(bundle.SERVER / "JobServer/appsettings.json", self.job / "appsettings.json")
-        (self.job / "JobServer.deps.json").write_text('{"libraries":{"JobServer/1.3.0":{}}}')
+        (self.job / "JobServer.deps.json").write_text('{"libraries":{"JobServer/1.4.0":{}}}')
         with ZipFile(self.root / "caddy.zip", "w") as z:
             z.writestr("caddy.exe", "fixture")
             z.writestr("LICENSE", "notice")
@@ -84,28 +84,32 @@ class ServerPackage(unittest.TestCase):
                                  [hashlib.sha256(data).hexdigest() for data in (published, lf)])
 
     @unittest.skipUnless(shutil.which("node"), "Requires Node.js")
-    def test_wizard_local_station_is_optional(self):
+    def test_wizard_server_is_always_first(self):
         html = (bundle.SERVER / bundle.WIZARD).read_text(encoding="utf-8")
+        self.assertNotIn('id="allowLocal"', html)
+        example = json.loads((bundle.SERVER / "deployment/workstations.example.json").read_bytes())
+        self.assertEqual(example["rooms"][0]["stations"][0], {"name": "SERVER", "local": True})
         functions = html[html.index("const defaults="):html.index("let disk=")]
         functions += html[html.index("const isDns="):html.index("function settings(")]
         js = functions + """
             const assert = require('node:assert/strict');
             const state = defaults();
-            assert.equal(state.allowLocal, false);
-            state.peers = 'PC02 192.168.1.12';
             const stations = () => stationData().rooms[0].stations;
-            const serverPC = {name:'PC01', local:true};
-            const studentPC = {name:'PC02', ip:'192.168.1.12'};
-            assert.deepEqual(stations(), [studentPC]);
-            state.allowLocal = true;
-            assert.deepEqual(stations(), [serverPC, studentPC]);
-            state.peers = '';
+            const serverPC = {name:'SERVER', local:true};
             assert.deepEqual(stations(), [serverPC]);
-            state.allowLocal = false;
+            state.peers = 'PC01 pc01.class.example\\nPC02 192.168.1.12';
+            assert.deepEqual(stations(), [serverPC, {name:'PC01', dns:'pc01.class.example'},
+                {name:'PC02', ip:'192.168.1.12'}]);
+            state.peers = 'server 192.168.1.15';
             assert.throws(stations);
-            state.peers = 'PC01 pc01.class.example';
-            assert.deepEqual(stations(), [{name:'PC01', dns:'pc01.class.example'}]);
-            state.allowLocal = true;
+            state.local = 'Teacher';
+            assert.deepEqual(stations()[0], {name:'Teacher', local:true});
+            state.local = '';
+            assert.throws(stations);
+            state.local = 'SERVER';
+            state.peers = Array.from({length:1023}, (_,i) => 'PC'+i+' pc'+i+'.example').join('\\n');
+            assert.equal(stations().length, 1024);
+            state.peers += '\\nLAST 192.168.1.15';
             assert.throws(stations);
         """
         subprocess.run(["node"], input=js.encode(), check=True, timeout=10)
@@ -227,7 +231,7 @@ class ServerPackage(unittest.TestCase):
                     self.assertIn(bundle.DOWNLOAD + "/" + name, help_text)
                 self.assertIn(r"D:\ClarkServerInstall", help_text)
             metadata = json.loads(z.read("server-bundle.json"))
-            self.assertEqual(metadata["jobServer"], "1.3.0")
+            self.assertEqual(metadata["jobServer"], "1.4.0")
             self.assertEqual(metadata["tag"], "server-current")
             self.assertEqual(metadata["commit"], "a" * 40)
             self.assertTrue(metadata["builtAt"].endswith("+00:00"))

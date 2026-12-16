@@ -13,7 +13,10 @@ public sealed record JobOwner(string Id, string GroupCode, StationInfo? Station 
     public static JobOwner ForStation(StationInfo place)
     {
         // IDs cannot contain ":" and never overlap Windows SIDs. DNS, IP and notes may change.
-        string key = $"station:{place.Room}:{place.Name}:{place.Lesson}".ToUpperInvariant();
+        // Keep all explicit station IDs stable. A synthetic SERVER must never inherit the
+        // results of a present or former classroom PC with the same room, name and lesson.
+        string prefix = place.IsImplicitServer ? "server" : "station";
+        string key = $"{prefix}:{place.Room}:{place.Name}:{place.Lesson}".ToUpperInvariant();
         return new(key, "R-" + place.Room.ToUpperInvariant(), place);
     }
 }

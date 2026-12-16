@@ -41,7 +41,7 @@ const [binding, setBinding] = createSignal(initial);
 const [bindingBusy, setBindingBusy] = createSignal(false);
 const [blocked, setBlocked] = createSignal("");
 const [localSolver, setLocalSolver] = createSignal({ state: "ready", version: "2.01.06" });
-const [serverCapabilities, setServerCapabilities] = createSignal(null);
+const [serverCapabilities, setServerCapabilities] = createSignal({ deployment: "internet" });
 const sent = [];
 async function submit(entries) {
   sent.push(entries.map(entry => entry.path));
@@ -54,6 +54,11 @@ async function workspace(change = {}) {
 window.controls = {
   workspace, bindingBusy: setBindingBusy, blocked: setBlocked,
   sent,
+  hostRole(isServerHost, available = true) {
+    setServerCapabilities({ deployment: "lan", accessMode: "workstation", isServerHost,
+      solverInstalled: true, solverAvailable: true, serverCalculationEnabled: true,
+      queueAvailable: available, canSubmit: available });
+  },
   serverOnly() {
     setLocalSolver({ state: "missing" });
     setServerCapabilities({ deployment: "lan", solverInstalled: true, solverVersion: "2.01.06",

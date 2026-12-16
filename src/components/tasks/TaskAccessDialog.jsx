@@ -1,4 +1,5 @@
 import { createEffect, Show } from "solid-js";
+import { localLaunchRestriction } from "../../services/solverAvailability.js";
 import "./TaskAccessDialog.css";
 
 function serverNotice(server) {
@@ -12,6 +13,7 @@ function serverNotice(server) {
 export function TaskAccessDialog(props) {
   let dialog, picker, bind, proceed, closeButton;
   const localReady = () => props.localSolver?.state === "ready";
+  const restriction = () => localLaunchRestriction(props.serverCapabilities);
   createEffect(() => {
     if (!props.open) {
       if (dialog.open) dialog.close();
@@ -21,7 +23,7 @@ export function TaskAccessDialog(props) {
     if (props.busy) return;
     if (!props.picked) picker.focus();
     else if (!props.count) closeButton.focus();
-    else if (props.bound || !localReady()) proceed.focus();
+    else if (props.bound || !localReady() || restriction()) proceed.focus();
     else bind.focus();
   });
   return <dialog ref={dialog} class="task-access-dialog" aria-labelledby="task-access-title"
@@ -29,8 +31,8 @@ export function TaskAccessDialog(props) {
     <h2 id="task-access-title">Доступ к проектам
       <Show when={props.serverCapabilities?.accessMode === "workstation"}>
         <span class="task-access-station" role="status">
-          <Show when={props.serverCapabilities.station} fallback="Рабочее место не определено">
-            {station => `Аудитория ${station().room} · Место ${station().name}`}
+          <Show keyed when={props.serverCapabilities.station} fallback="Рабочее место не определено">
+            {station => `Аудитория ${station.room} · Место ${station.name}`}
           </Show>
         </span>
       </Show>
@@ -49,7 +51,10 @@ export function TaskAccessDialog(props) {
       <p aria-live="polite">
         <Show when={props.disk} fallback="Выберите диск для проверки установленного Решателя.">
           <Show when={localReady()} fallback={props.localSolver?.message || "Проверка Решателя…"}>
-            Для запуска <strong>локальных</strong> расчётов <strong>на данном</strong> ПК свяжите найденные каталоги с установленным Решателем. В его окне подтвердите тот же диск.
+            <Show when={restriction()} fallback={
+              <>Для запуска <strong>локальных</strong> расчётов <strong>на данном</strong> ПК свяжите найденные каталоги с установленным Решателем. В его окне подтвердите тот же диск.</>}>
+              {restriction()} Для отправки в очередь нажмите «Продолжить». Привязка нужна для импорта и разблокировки файлов.
+            </Show>
           </Show>
         </Show>
       </p>

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readDeployment, readServerCapabilities, serverJobsTitle, stationLabel } from "../src/services/serverCapabilities.js";
-import { canOpenTaskList, canSubmitToServer } from "../src/services/solverAvailability.js";
+import { canOpenTaskList, canSubmitToServer, localLaunchRestriction } from "../src/services/solverAvailability.js";
 
 test("Internet builds cannot enable remote jobs even with the solver installed", async () => {
   let count = 0;
@@ -13,6 +13,39 @@ test("Internet builds cannot enable remote jobs even with the solver installed",
   assert.equal(count, 0);
   assert.equal(canSubmitToServer(reply), false);
   assert.equal(canOpenTaskList({ state: "ready" }, reply), true);
+});
+
+test("pending deployment does not enable calculations or probe the LAN", async () => {
+  const profile = await readDeployment(async () => { throw Error("offline"); });
+  let requests = 0;
+  const pending = await readServerCapabilities(profile, () => { requests++; });
+  assert.equal(requests, 0);
+  assert.ok(localLaunchRestriction(pending));
+});
+
+test("the server host is identified independently of station access and queue readiness", async () => {
+  const base = { deployment: "lan", accessMode: "workstation", solverInstalled: true, isServerHost: true };
+  const read = overrides => readServerCapabilities("lan", async () => Response.json({ ...base, ...overrides }));
+  const host = await read({ authorized: false });
+  assert.equal(host.isServerHost, true);
+  assert.equal(host.station, null);
+  assert.equal(canSubmitToServer(host), false);
+  assert.ok(localLaunchRestriction(host));
+  assert.equal(localLaunchRestriction(await read({ isServerHost: false })), "");
+  assert.equal(localLaunchRestriction(await read({ accessMode: "domain" })), "");
+  assert.equal(localLaunchRestriction(await read({ isServerHost: undefined })), "");
+  assert.ok(localLaunchRestriction(await read({ isServerHost: null })));
+  assert.ok(localLaunchRestriction(await read({ isServerHost: "false" })));
+});
+
+test("an API outage retains the machine role but never grants queue access", async () => {
+  for (const role of [true, false, null]) {
+    const reply = await readServerCapabilities("lan", async () => { throw Error("offline"); }, role);
+    assert.equal(reply.isServerHost, role);
+    assert.equal(Boolean(localLaunchRestriction(reply)), role !== false);
+    assert.equal(canSubmitToServer(reply), false);
+    assert.equal(reply.authorized, false);
+  }
 });
 
 test("A static fallback, bad JSON and loss of connection do not imply an absent solver", async () => {

@@ -175,6 +175,8 @@ try
     Check(!await CanSubmit(), "A stopped worker prevents submission");
     repository.Heartbeat();
     Check(await CanSubmit(), "LAN with a live worker accepts jobs");
+    Check(!(await first.GetFromJsonAsync<JsonElement>("/api/capabilities")).GetProperty("isServerHost").GetBoolean(),
+        "A loopback transport alone does not mark a domain session as the classroom server");
     options.Deployment = "internet";
     Check(!await CanSubmit(), "An installed solver does not enable public submission");
     await Rejected(first.PostAsync("/api/jobs", Upload()), "Public profile denies submissions");
@@ -365,9 +367,14 @@ try
             using var v6 = Station("::1", hostname: "localhost");
             using var named = Station("192.0.2.4");
             using var remote = Station("192.0.2.2");
-            var tag = Bind(loopback, await Caps(loopback));
-            Check(tag == Bind(v6, await Caps(v6)) && tag == Bind(named, await Caps(named)) &&
-                tag != Bind(remote, await Caps(remote)), "Server name and localhost identify one local station");
+            var localInfo = await Caps(loopback);
+            var namedInfo = await Caps(named);
+            var remoteInfo = await Caps(remote);
+            Check(localInfo.GetProperty("isServerHost").GetBoolean() && namedInfo.GetProperty("isServerHost").GetBoolean()
+                && !remoteInfo.GetProperty("isServerHost").GetBoolean(), "Only original server peers are queue-only");
+            var tag = Bind(loopback, localInfo);
+            Check(tag == Bind(v6, await Caps(v6)) && tag == Bind(named, namedInfo) &&
+                tag != Bind(remote, remoteInfo), "Server name and localhost identify one local station");
             foreach (var peer in new[] { null, "bad", "192.0.2.2", "192.0.2.4", "127.0.0.1,192.0.2.2", "127.0.0.2" })
             {
                 using var spoof = Station(peer, hostname: "localhost");
@@ -379,10 +386,41 @@ try
             await Rejected(loopback.PostAsync("/api/jobs", Upload()), "Named origin cannot submit on localhost");
             loopback.DefaultRequestHeaders.Remove("Origin");
             loopback.DefaultRequestHeaders.Add("Origin", "https://localhost");
+            var studentJob = await Submit(remote);
             var job = await Submit(loopback);
+            Check(repository.QueuePosition(studentJob) is int position && repository.QueuePosition(job) == position + 1,
+                "Server submission joins the same FIFO after a classroom submission");
             Check((await named.GetFromJsonAsync<JsonElement>("/api/jobs")).EnumerateArray()
                 .Any(item => item.GetProperty("id").GetString() == job),
                 "Localhost submission is visible on the named site for the same workstation");
+
+            Lesson("L03");
+            var legacy = await Caps(loopback);
+            Check(legacy.GetProperty("isServerHost").GetBoolean() && legacy.GetProperty("canSubmit").GetBoolean() &&
+                legacy.GetProperty("station").GetProperty("name").GetString() == "SERVER" &&
+                legacy.GetProperty("station").GetProperty("lesson").GetString() == "L03",
+                "Client-only tables admit the server to the current lesson");
+            Check((await loopback.PostAsync("/api/jobs", Upload())).StatusCode == HttpStatusCode.Conflict,
+                "Old local tab cannot submit under an implicit server identity");
+            var implicitTag = Bind(loopback, legacy);
+            Check(implicitTag != tag && implicitTag == Bind(named, await Caps(named)) &&
+                implicitTag != Bind(remote, await Caps(remote)), "Implicit server has its own context on both URLs");
+            var queued = await Submit(loopback);
+            Check((await named.GetFromJsonAsync<JsonElement>("/api/jobs"))[0].GetProperty("id").GetString() == queued &&
+                (await remote.GetFromJsonAsync<JsonElement>("/api/jobs")).GetArrayLength() == 0,
+                "Server and students keep private lists in an implicit lesson");
+
+            File.WriteAllText(file, File.ReadAllText(file).Replace("192.0.2.2", "192.0.2.4"));
+            var conflict = await Caps(named);
+            Check(conflict.GetProperty("isServerHost").GetBoolean() && !conflict.GetProperty("authorized").GetBoolean()
+                && !conflict.GetProperty("canSubmit").GetBoolean(), "Overlapping IP cannot grant another station or direct launch");
+            File.WriteAllText(file, "{}");
+            var broken = await Caps(loopback);
+            Check(broken.GetProperty("isServerHost").GetBoolean() && !broken.GetProperty("authorized").GetBoolean()
+                && (await Caps(named)).GetProperty("isServerHost").GetBoolean()
+                && !(await Caps(remote)).GetProperty("isServerHost").GetBoolean(),
+                "Host detection is independent of workstation table validity");
+            await Rejected(loopback.PostAsync("/api/jobs", Upload()), "Invalid live table blocks server submission");
             await api.StopAsync();
             return;
         }
@@ -391,7 +429,7 @@ try
         {
             using var unknown = Station(address);
             var unbound = await Caps(unknown);
-            Check(!unbound.GetProperty("authorized").GetBoolean() &&
+            Check(!unbound.GetProperty("authorized").GetBoolean() && !unbound.GetProperty("isServerHost").GetBoolean() &&
                 unbound.GetProperty("station").ValueKind == JsonValueKind.Null &&
                 unbound.GetProperty("accessMode").GetString() == "workstation",
                 "Unrecognized peers have public capabilities only");

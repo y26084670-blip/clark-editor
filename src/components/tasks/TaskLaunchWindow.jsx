@@ -15,7 +15,7 @@ import {
   readTaskList,
   parseMpiRanks, formatMpiRanks, readRuntimeSettings,
 } from "../../services/taskLaunchService.js";
-import { canSubmitToServer } from "../../services/solverAvailability.js";
+import { canSubmitToServer, localLaunchRestriction } from "../../services/solverAvailability.js";
 import { stationLabel } from "../../services/serverCapabilities.js";
 import { changeTaskList } from "../../services/taskListFile.js";
 import { readZoneReport } from "../../services/cloudExamples.js";
@@ -69,13 +69,17 @@ export function TaskLaunchWindow(props) {
     props.launchStation !== props.serverCapabilities?.station?.context;
   const stationWarning = "Рабочее место или занятие изменилось. Для отправки на сервер закройте и заново откройте список заданий.";
   const serverReady = () => !stationChanged() && typeof props.onServerSubmit === "function" && canSubmitToServer(props.serverCapabilities);
-  const preferredMode = () => serverReady() && (!localReady() || props.binding?.bindingState !== "bound") ? "server" : "solver";
+  const restriction = mode => localLaunchRestriction(props.serverCapabilities, mode);
+  const preferredMode = () => props.serverCapabilities?.isServerHost ||
+    (serverReady() && (!localReady() || props.binding?.bindingState !== "bound")) ? "server" : "solver";
   const [launchMode, setLaunchMode] = createSignal(preferredMode());
   const serverMode = () => launchMode() === "server";
-  const nativeMode = () => !serverMode() && localReady();
+  const nativeMode = () => !serverMode() && localReady() && !restriction(launchMode());
   function ensureMode() {
-    if (serverMode() ? !serverReady() : !localReady()) setLaunchMode(preferredMode());
+    if (serverMode() ? !serverReady() : !nativeMode()) setLaunchMode(preferredMode());
   }
+  // The host can be identified after the list has already been opened.
+  createEffect(on(() => props.serverCapabilities?.isServerHost, ensureMode, { defer: true }));
   const [hintMode, setHintMode] = createSignal(null);
   createEffect(() => {
     if (!hintMode() || !props.open) return;
@@ -134,6 +138,7 @@ export function TaskLaunchWindow(props) {
       if (enabledEntries().some(entry => !entry.rootHandle)) return "Каталог одного из заданий недоступен.";
       return "";
     }
+    if (restriction(launchMode())) return restriction(launchMode());
     if (!localReady()) return props.localSolver?.message || "Решатель на данном ПК недоступен.";
     if (binding()?.bindingState !== "bound") return "Свяжите каталог списка с Решателем на этом ПК.";
     if (!queueSupported()) return "Для запуска списка из нескольких каталогов обновите установленный Clark и повторите связывание с Решателем.";
@@ -142,7 +147,7 @@ export function TaskLaunchWindow(props) {
     return "";
   });
   const launchReady = () => !launchBaseReason();
-  const canLaunch = () => nativeMode() && launchReady() && enabledEntries().length > 0;
+  const canLaunch = action => action === launchMode() && nativeMode() && launchReady() && enabledEntries().length > 0;
   const usesMpi = () => nativeMode() && ["solver", "modelica"].includes(launchMode());
   const selectedLaunchReason = createMemo(() => {
     if (!enabledEntries().length) return "Добавьте в список хотя бы одно задание.";
@@ -238,7 +243,8 @@ export function TaskLaunchWindow(props) {
   }
   createEffect(on(() => props.open, open => {
     if (!open) return;
-    ensureMode();
+    if (props.serverCapabilities?.isServerHost) setLaunchMode("server");
+    else ensureMode();
     readQueueOnReturn();
   }, { defer: true }));
 
@@ -415,6 +421,7 @@ export function TaskLaunchWindow(props) {
   }
 
   function selectLaunchMode(mode) {
+    if (mode !== "server" && restriction(mode)) return;
     const wasServer = serverMode();
     setConfirmImport(false);
     setLaunchMode(mode);
@@ -457,7 +464,7 @@ export function TaskLaunchWindow(props) {
       if (!modelicaDialog.open) modelicaDialog.showModal();
       return;
     }
-    if (!canLaunch() || (action === "circuit" && enabledEntries().length !== 1)) return;
+    if (!canLaunch(action) || (action === "circuit" && enabledEntries().length !== 1)) return;
     const prepared = proof();
     const snapshot = entries().map(entry => ({ ...entry }));
     try {
@@ -716,7 +723,7 @@ export function TaskLaunchWindow(props) {
         <Show when={confirmImport() && launchMode() === "import"}>
           <div class="task-launch-import-confirm">
             <span>Импорт заменит исходные данные и используемые характеристики ФММ из локальных XAP.lib. Не закрывайте страницу и не меняйте базовый каталог до завершения. Продолжить?</span>
-            <button type="button" disabled={!canLaunch()}
+            <button type="button" disabled={!canLaunch("import")}
               title="Подтвердить импорт для всех подключённых заданий с заменой их исходных данных."
               onClick={() => launch("import")}>Выполнить импорт</button>
             <button type="button" title="Отменить подтверждение импорта. Исходные данные останутся без изменений."
@@ -747,13 +754,13 @@ export function TaskLaunchWindow(props) {
                   onFocusOut={() => setHintMode(null)}>
                   <label>
                     <input type="radio" name={`${listId}-launch-mode`} checked={launchMode() === mode}
-                      disabled={locked() || (mode === "server" ? !serverReady() : !localReady())}
+                      disabled={locked() || (mode === "server" ? !serverReady() : !localReady() || !!restriction(mode))}
                       aria-describedby={`${listId}-hint-${mode}`}
                       onChange={() => selectLaunchMode(mode)} />
                     {label}
                   </label>
                   <span id={`${listId}-hint-${mode}`} role="tooltip" class="task-launch-mode-hint"
-                    hidden={hintMode() !== mode}>{hint}</span>
+                    hidden={hintMode() !== mode}>{mode === "server" ? hint : restriction(mode) || hint}</span>
                 </div>
               )}</For>
             </div>
