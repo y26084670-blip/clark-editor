@@ -7,6 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: write
   pages: write
   id-token: write
@@ -23,6 +24,8 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      PAGES_ARTIFACT: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
 
     steps:
       - name: Check out the repository
@@ -67,10 +70,56 @@ jobs:
         uses: actions/configure-pages@v6
 
       - name: Upload the Pages artifact
+        id: upload
         uses: actions/upload-pages-artifact@v5
         with:
+          name: ${{ env.PAGES_ARTIFACT }}
           path: ./dist
+
+      - name: Wait for this attempt's Pages artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          endpoint="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$PAGES_ARTIFACT"
+          # A finalized upload can take a few seconds to appear in artifact listings.
+          for attempt in {1..12}; do
+            sleep 5
+            if gh api "$endpoint" | jq -e --arg name "$PAGES_ARTIFACT" --arg id "$ARTIFACT_ID" '
+              [.artifacts[] | select(.name == $name)] |
+              length == 1 and (.[0].id | tostring) == $id and
+              .[0].expired == false and .[0].size_in_bytes > 0
+            ' > /dev/null; then
+              exit 0
+            fi
+          done
+          echo "::error::Pages artifact $PAGES_ARTIFACT (ID $ARTIFACT_ID) is not available"
+          exit 1
 
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: ${{ env.PAGES_ARTIFACT }}
+
+  # Opt in when a Pages-only fix needs to complete a pending server release.
+  publish-server:
+    needs: deploy
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-server]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Start the server workflow for the deployed main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ "$head" == "$GITHUB_SHA" ]]; then
+            gh workflow run job-server.yml --repo "$GITHUB_REPOSITORY" --ref main
+          fi
