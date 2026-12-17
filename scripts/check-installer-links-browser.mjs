@@ -77,18 +77,25 @@ render(()=><Fixture/>, document.getElementById('root'));
       assert.deepEqual(headings.map(h => h.trim().split(".")[0]), ["1", "2", "3", "4", "5", "6"]);
       assert.deepEqual(headings.slice(0, 2), ["1. Серверные расчеты", "2. Установка примеров"]);
       const calculations = help.locator('section[aria-labelledby="general-information-server"]');
-      assert.equal(await calculations.getByRole("link", { name: "Скачать актуальную версию с GitHub" }).getAttribute("href"),
+      assert.match(await calculations.innerText(), /«Clark → Мастер установки сервера»/);
+      const download = calculations.getByRole("link", { name: "Скачать мастер для автономной работы" });
+      assert.equal(await download.getAttribute("href"),
         "https://github.com/y26084670-blip/clark-editor/releases/download/server-current/ClarkServerInstall.html");
-      const local = calculations.getByRole("link", { name: "Открыть мастер установки сервера" });
-      assert.equal(new URL(await local.getAttribute("href"), page.url()).origin, origin);
-      const [wizard] = await Promise.all([page.waitForEvent("popup"), local.click()]);
+      assert.match(await download.getAttribute("title"), /с GitHub нужен интернет/);
+      const site = calculations.getByRole("link", { name: "Открыть мастер установки сервера" });
+      const hint = await site.getAttribute("title");
+      assert.match(hint, /онлайн-версии нужен интернет/);
+      assert.match(hint, /доступ к серверу учебной сети/);
+      assert.doesNotMatch(hint, /Интернет не требуется/i);
+      assert.equal(new URL(await site.getAttribute("href"), page.url()).origin, origin);
+      const [wizard] = await Promise.all([page.waitForEvent("popup"), site.click()]);
       wizard.on("pageerror", error => errors.push(error.message));
       await wizard.getByRole("heading", { name: "Установка сервера", exact: true }).waitFor();
       const offline = wizard.getByRole("button", { name: "Без интернета", exact: true });
       await offline.click();
       assert.equal(await offline.getAttribute("aria-pressed"), "true");
       await wizard.close();
-      pass("Quick Start opens the bundled wizard offline and links to the current release");
+      pass("Quick Start distinguishes the site wizard, local shortcut and GitHub download");
       const demo = help.getByRole("img", { name: "Кнопка «Демо»" });
       assert.equal(await demo.locator("..").innerText(),
         "Для быстрого знакомства без обязательств и загрузки дополнительных файлов нажмите кнопку Демо для эмуляции загрузки с возможностью редактирования конкретной задачи, 3D просмотра конструкции и общего ознакомления с интерфейсом.");
@@ -97,7 +104,7 @@ render(()=><Fixture/>, document.getElementById('root'));
       for (const text of ["PICT", "DOCS", "В Editor кнопка «Открыть для чтения»",
         "В Viewer кнопка «Загрузить для просмотра»", "в Editor нажмите «Загрузить на локальный диск»",
         "Локальная загрузка выделенного облачного проекта",
-        "Локальный каталог с проектами", "ClarkInstaller.exe", "mpiRanks"]) {
+        "Локальный каталог с проектами", "ClarkInstaller.exe", "<диск>:\\clark.app\\ClarkServerInstall.html", "mpiRanks"]) {
         assert.ok(installationText.includes(text), text);
       }
       assert.ok(!installationText.includes("Добавить в список"));
