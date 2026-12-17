@@ -59,14 +59,36 @@ render(()=><Fixture/>, document.getElementById('root'));
   browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_EXECUTABLE,
     args: [...JSON.parse(process.env.CHROMIUM_ARGS || "[]"), "--no-sandbox", "--disable-dev-shm-usage"] });
   const context = await browser.newContext({ viewport: { width: 1280, height: 850 } });
+  const origin = `http://127.0.0.1:${server.httpServer.address().port}`;
+  await context.route("**/*", route => {
+    if (new URL(route.request().url()).origin === origin) return route.continue();
+    errors.push("Unexpected external request: " + route.request().url());
+    return route.abort();
+  });
   for (const app of ["editor", "viewer"]) {
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
     page.on("pageerror", error => errors.push(error.message));
-    await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__installer_links_check__/index.html?app=${app}`);
+    await page.goto(`${origin}/__installer_links_check__/index.html?app=${app}`);
     if (app === "editor") {
       const help = page.getByRole("dialog", { name: "Общая информация" });
       await help.waitFor();
+      const headings = await help.locator("section h3").allInnerTexts();
+      assert.deepEqual(headings.map(h => h.trim().split(".")[0]), ["1", "2", "3", "4", "5", "6"]);
+      assert.deepEqual(headings.slice(0, 2), ["1. Серверные расчеты", "2. Установка примеров"]);
+      const calculations = help.locator('section[aria-labelledby="general-information-server"]');
+      assert.equal(await calculations.getByRole("link", { name: "Скачать актуальную версию с GitHub" }).getAttribute("href"),
+        "https://github.com/y26084670-blip/clark-editor/releases/download/server-current/ClarkServerInstall.html");
+      const local = calculations.getByRole("link", { name: "Открыть мастер установки сервера" });
+      assert.equal(new URL(await local.getAttribute("href"), page.url()).origin, origin);
+      const [wizard] = await Promise.all([page.waitForEvent("popup"), local.click()]);
+      wizard.on("pageerror", error => errors.push(error.message));
+      await wizard.getByRole("heading", { name: "Установка сервера", exact: true }).waitFor();
+      const offline = wizard.getByRole("button", { name: "Без интернета", exact: true });
+      await offline.click();
+      assert.equal(await offline.getAttribute("aria-pressed"), "true");
+      await wizard.close();
+      pass("Quick Start opens the bundled wizard offline and links to the current release");
       const demo = help.getByRole("img", { name: "Кнопка «Демо»" });
       assert.equal(await demo.locator("..").innerText(),
         "Для быстрого знакомства без обязательств и загрузки дополнительных файлов нажмите кнопку Демо для эмуляции загрузки с возможностью редактирования конкретной задачи, 3D просмотра конструкции и общего ознакомления с интерфейсом.");
@@ -79,8 +101,12 @@ render(()=><Fixture/>, document.getElementById('root'));
         assert.ok(installationText.includes(text), text);
       }
       assert.ok(!installationText.includes("Добавить в список"));
-      assert.match(await help.locator("#general-information-quick-start").locator("..").innerText(),
-        /Перетащите нужное локальное задание из списка проекта/);
+      assert.match(installationText, /по пункту 5/);
+      const launch = await help.locator("#general-information-quick-start").locator("..").innerText();
+      assert.match(launch, /Перетащите нужное локальное задание из списка проекта/);
+      assert.match(launch, /«Обновить список заданий»/);
+      assert.match(launch, /флажок «расчёт на сервере»/);
+      assert.doesNotMatch(launch, /«разблокировать»|«локальный расчёт»|«серверный расчёт»/);
       assert.equal(await installation.locator("a, button").count(), 0);
       await help.getByRole("button", { name: "Закрыть", exact: true }).click();
       pass("Quick Start shows cloud examples, the original Demo explanation and local installation instructions");

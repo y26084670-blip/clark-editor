@@ -3,6 +3,7 @@ import { commonContextUrl, geometryAsset } from "../../services/geometryPreparat
 import { CONTEXT_CHAT_PROMPT } from "../../services/sketchRequestService.js";
 import projectSelectionUrl from "../../assets/help/project-selection.png";
 import taskSelectionUrl from "../../assets/help/task-selection.png";
+import serverWizardUrl from "../../../server/ClarkServerInstall.html?url";
 import "./GeneralInformationDialog.css";
 
 const contextVariants = [
@@ -129,8 +130,26 @@ export function GeneralInformationDialog(props) {
             >{message}</textarea>
           )}</Show>
         </div>
+        <section aria-labelledby="general-information-server">
+          <h3 id="general-information-server">1. Серверные расчеты</h3>
+          <p>
+            В учебной сети один сервер выполняет задания всего класса по очереди.<br />
+            Отметьте «расчёт на сервере» и выберите «запуск решателя» или «запуск OM клиента».<br />
+            Нажмите «Выполнить». Результаты заберите в окне «Расчёты рабочего места».<br />
+            Для установки офлайн выберите «Без интернета» и заранее подготовьте файлы поставки.
+          </p>
+          <p class="general-information-context">
+            <a href={serverWizardUrl} target="_blank" rel="noopener noreferrer"
+              title="Открыть копию из комплекта Editor в новой вкладке. Интернет не требуется.">
+              Открыть мастер установки сервера
+            </a>{" · "}
+            <a href="https://github.com/y26084670-blip/clark-editor/releases/download/server-current/ClarkServerInstall.html"
+              target="_blank" rel="noopener noreferrer">Скачать актуальную версию с GitHub</a>
+          </p>
+        </section>
+
         <section aria-labelledby="general-information-installation">
-          <h3 id="general-information-installation">1. Установка примеров</h3>
+          <h3 id="general-information-installation">2. Установка примеров</h3>
           <p>
             Для загрузки рассчитанных примеров на вкладке «Выбор задания» выберите каталог
             со значком облака ☁, затем проект и задание. До выбора локального диска уже
@@ -147,7 +166,7 @@ export function GeneralInformationDialog(props) {
             При совпадении имён примите предложенное имя или введите своё. Нажмите
             <strong> «Применить»</strong>, чтобы скопировать выбранное задание со всеми результатами.
             После загрузки в списке будет выделена локальная копия. Её можно открыть для редактирования
-            или добавить в список расчёта по пункту 4.
+            или добавить в список расчёта по пункту 5.
           </p>
           <p>
             Для быстрого знакомства без обязательств и загрузки дополнительных
@@ -181,7 +200,7 @@ export function GeneralInformationDialog(props) {
         </section>
 
         <section aria-labelledby="general-information-selection">
-          <h3 id="general-information-selection">2. Выбор и предпросмотр</h3>
+          <h3 id="general-information-selection">3. Выбор и предпросмотр</h3>
           <p>
             Для работы с локальными заданиями откройте панель <strong>«Доступ к проектам»</strong>
             и выберите диск с правами чтения и записи. Там же можно нажать
@@ -249,7 +268,7 @@ export function GeneralInformationDialog(props) {
         </section>
 
         <section aria-labelledby="general-information-interface">
-          <h3 id="general-information-interface">3. Помощь при работе с интерфейсом</h3>
+          <h3 id="general-information-interface">4. Помощь при работе с интерфейсом</h3>
           <p>
             Справка по параметрам колонки находится во всплывающей подсказке
             её заголовка. Подсказки также предусмотрены у других элементов
@@ -310,7 +329,7 @@ export function GeneralInformationDialog(props) {
 
         <section aria-labelledby="general-information-quick-start">
           <h3 id="general-information-quick-start">
-            4. Быстрая справка по установке и использованию решателя.
+            5. Быстрая справка по установке и использованию решателя.
           </h3>
           <ul>
             <li>Выберите диск в панели «Доступ к проектам». Для локального расчёта
@@ -320,19 +339,22 @@ export function GeneralInformationDialog(props) {
               В доменном режиме сервер проверяет права учётной записи Windows.</li>
             <li>В Editor нажмите зелёную кнопку «Формирование списка заданий и запуск приложений».
               Перетащите нужное локальное задание из списка проекта в открывшееся окно.</li>
-            <li>Если Windows отметила файлы задания как заблокированные, его имя подсвечивается красным.
-              Для проверки обновите список заданий. В окне запуска выберите
-              «разблокировать» и нажмите «Выполнить». Команда применяется к заданиям списка.</li>
-            <li>Для расчёта на этом ПК выберите «локальный расчёт» и нажмите «Выполнить».
+            <li>Если имя задания выделено красным, нажмите «Обновить список заданий».
+              На диске, связанном с обновлённым CLARK, Editor проверит исходные данные всех заданий
+              выбранного проекта и попытается снять метки Windows. Проверьте сообщение о результате.</li>
+            <li>Для расчёта на своём ПК снимите флажок «расчёт на сервере», выберите
+              «запуск решателя» или «запуск OM клиента» и нажмите «Выполнить».
               Список также можно передать ярлыку «Запуск расчета» в папке Clark на рабочем столе.</li>
-            <li>В локальной сети для отправки в очередь выберите «серверный расчёт» и нажмите «Выполнить».
+            <li>Для отправки в очередь установите флажок «расчёт на сервере».
+              На самом сервере учебной сети этот флажок всегда установлен.
+              Выберите «запуск решателя» или «запуск OM клиента» и нажмите «Выполнить».
               После уведомления откройте «Расчёты рабочего места» в классе или «Мои серверные расчёты»
               в доменном режиме и нажмите «Получить». В классе доступны задания текущего занятия на данном месте.</li>
           </ul>
         </section>
 
         <section aria-labelledby="general-information-units">
-          <h3 id="general-information-units">5. Используемые размерности</h3>
+          <h3 id="general-information-units">6. Используемые размерности</h3>
           <table class="general-information-units">
             <thead>
               <tr>
