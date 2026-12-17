@@ -1,5 +1,6 @@
 import { createServer } from "vite";
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -238,7 +239,7 @@ try {
     const root = await disk.getDirectoryHandle("CLARK.Tests");
     const marker = JSON.parse(await queueFixture.read("clark.workspace.json", root.name));
     await writeTextFile(root, "clark.workspace.json", JSON.stringify({
-      ...marker, fileZonesVersion: 1, savedInputVersion: 1, inputZonesVersion: 1,
+      ...marker, fileZonesVersion: 1, savedInputVersion: 1, inputZonesVersion: 1, projectInputsVersion: 1,
     }));
     await writeTextFile(root, "clark.file-zones.json", JSON.stringify({
       version: 1, workspaceId: marker.workspaceId, requestId: crypto.randomUUID(), checkedAt: new Date().toISOString(),
@@ -272,6 +273,69 @@ try {
   await queueRed.waitFor({ state: "detached" });
   check("verified removal clears both names without reopening either list",
     await rows.count() === 2 && await page.locator("#listTask .task-status-label").count() > 0);
+
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("Page.enable");
+  const calls = [];
+  cdp.on("Page.frameRequestedNavigation", ({ url }) => { if (url.startsWith("clark:")) calls.push(url); });
+  const queueBefore = await page.evaluate(() => queueFixture.read("clark.tasks.txt"));
+  await refresh.click();
+  await refreshProjects.click();
+  await addDirectory(["CLARK.Tests", "Проект 1"], "После открытия");
+  check("other refresh controls do not start a project unblock", calls.length === 0);
+  async function refreshProject(partial, switchProject = false) {
+    const [[navigation]] = await Promise.all([
+      once(cdp, "Page.frameRequestedNavigation", { signal: AbortSignal.timeout(15000) }),
+      refreshTasks.click(),
+    ]);
+    const uri = new URL(navigation.url);
+    assert.equal(uri.protocol, "clark:");
+    assert.equal(uri.host, "project-inputs");
+    assert.deepEqual([...uri.searchParams.keys()].sort(), ["request", "workspace"]);
+    assert.equal(uri.searchParams.get("workspace"), markedWorkspace);
+    assert.ok(await refreshTasks.isDisabled());
+    const requestId = uri.searchParams.get("request");
+    const file = `clark.project-inputs-${requestId}`;
+    const proof = await page.evaluate(async file => JSON.parse(await queueFixture.read(file + ".json", "CLARK.Tests")), file);
+    assert.equal(proof.schemaVersion, 1);
+    assert.deepEqual(proof.tasks.slice().sort(), ["Добавленное задание", "Задание", "После открытия"]);
+    assert.equal(proof.projectName, "Проект 1");
+    assert.equal(proof.workspaceId, markedWorkspace);
+    assert.equal(proof.requestId, requestId);
+    if (switchProject) await page.locator("#listProject").selectOption("Проект 2");
+    await page.evaluate(async ({ file, proof, partial }) => {
+      const { writeTextFile } = await import("/src/services/taskListFile.js");
+      const disk = await (await navigator.storage.getDirectory()).getDirectoryHandle("task-queue-test");
+      const root = await disk.getDirectoryHandle("CLARK.Tests");
+      await writeTextFile(root, file + ".result.json", JSON.stringify({
+        schemaVersion: 1, workspaceId: proof.workspaceId, requestId: proof.requestId, projectName: proof.projectName,
+        state: "completed", message: "", clearedCount: partial ? 7 : 2, errorCount: partial ? 2 : 0,
+        inputBlocked: partial ? ["Проект 1/Задание"] : [], inputUnknown: partial ? ["Проект 1/После открытия"] : [],
+      }));
+    }, { file, proof, partial });
+  }
+  await refreshProject(true);
+  await page.locator(".task-project-notice").filter({ hasText: /Заданий в списке — 3.*Снято меток — 7.*Ошибок — 2/u }).waitFor();
+  await projectRed.waitFor();
+  await queueRed.waitFor();
+  check("project refresh includes new tasks and reports partial failures in the right catalog",
+    await queueRed.textContent() === expectedPaths[2] && (await projectRed.textContent()).trim() === "Задание"
+    && (await page.locator("#listTask .is-zone-unknown .task-status-label").textContent()).trim() === "После открытия");
+  await refreshProject(false);
+  await page.locator(".task-project-notice").filter({ hasText: /Снято меток — 2.*Ошибок — 0/u }).waitFor();
+  await projectRed.waitFor({ state: "detached" });
+  await queueRed.waitFor({ state: "detached" });
+  check("each explicit refresh uses one request and clears both lists without changing the queue",
+    calls.length === 2 && new Set(calls).size === 2 && await page.locator("#listTask .is-zone-unknown").count() === 0
+    && await rows.count() === 2 && await page.evaluate(() => queueFixture.read("clark.tasks.txt")) === queueBefore);
+  await refreshProject(true, true);
+  await queueRed.waitFor();
+  await page.locator('#listTask .task-status-label').first().waitFor();
+  await page.locator('button[aria-label="Обновить список заданий"]:enabled').waitFor();
+  check("late reply updates the original queue entry without marking another project or displaying its summary",
+    calls.length === 3 && await queueRed.textContent() === expectedPaths[2] && await projectRed.count() === 0
+    && await page.locator("#listProject").inputValue() === "Проект 2" && await page.locator(".task-list-group .task-project-notice").count() === 0);
+  await cdp.detach();
   check("no browser errors", errors.length === 0);
   console.log(`Task queue browser PASS: ${checks} checks`);
 } finally { await browser.close(); await server.close(); }

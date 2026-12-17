@@ -12,7 +12,7 @@ import { TaskOperationDialog } from "../components/tasks/TaskOperationDialog.jsx
 import { TaskMediaPanel } from "../components/tasks/TaskMediaPanel.jsx";
 import { runProjectDirectoryOperation, runTaskDirectoryOperation, suggestTaskCopyName } from "../services/taskDirectoryService.js";
 import { initializeTaskDirectory } from "../services/taskTemplateService.js";
-import { useTaskFileZones } from "../services/taskFileZones.js";
+import { clearProjectInputZones, supportsProjectInputs, useTaskFileZones } from "../services/taskFileZones.js";
 import { rememberTaskCatalog } from "../services/savedInputService.js";
 import { selectionService } from "../services/selectionService";
 import { diagnosticService } from "../services/diagnosticService";
@@ -149,6 +149,9 @@ export function Tasks(props) {
   const [workspaceBinding, setWorkspaceBinding] = createSignal(null);
   const fileZones = useTaskFileZones(() => [rootHandle()], workspaceBinding);
   const taskZone = task => fileZones(rootHandle(), `${selectedProject()}/${task.name}`);
+  const [projectZoneNotice, setProjectZoneNotice] = createSignal("");
+  const [projectZoneBusy, setProjectZoneBusy] = createSignal(false);
+  createEffect(on([rootHandle, selectedProject, () => workspaceBinding()?.workspaceId], () => setProjectZoneNotice("")));
   const [bindingBusy, setBindingBusy] = createSignal(false);
   const [bindingNotice, setBindingNotice] = createSignal("");
   const [launchBusy, setLaunchBusy] = createSignal(false);
@@ -721,11 +724,39 @@ export function Tasks(props) {
     }
   }
 
+  async function refreshProjectInputs(handle, marker, snapshot) {
+    const name = snapshot.projectName;
+    if (!name || !snapshot.tasks.length || handle.cloud) return;
+    if (!supportsProjectInputs(handle, marker)) {
+      if (marker?.inputZonesVersion === 1) {
+        setProjectZoneNotice("Доступна только проверка меток. Обновите CLARK и повторите привязку диска для разблокировки.");
+        await fileZones.check(handle, marker);
+      } else setProjectZoneNotice("Список обновлён. Для снятия меток Windows свяжите диск с обновлённым CLARK.");
+      return;
+    }
+    const isCurrent = () => !disposed && handle === rootHandle() && name === selectedProject()
+      && marker.workspaceId === workspaceBinding()?.workspaceId;
+    setProjectZoneBusy(true);
+    setProjectZoneNotice("CLARK проверяет исходные данные заданий и снимает метки Windows…");
+    try {
+      const result = await clearProjectInputZones(handle, marker, name, snapshot.tasks.map(task => task.name), { isCurrent });
+      if (!isCurrent() || !result) return;
+      const { taskCount, clearedCount, errorCount, blockedCount, unknownCount } = result;
+      setProjectZoneNotice(`Заданий в списке — ${taskCount}. Снято меток — ${clearedCount}. Ошибок — ${errorCount}.`
+        + (blockedCount ? ` С метками осталось заданий — ${blockedCount}.` : "")
+        + (unknownCount ? ` Без подтверждения — ${unknownCount}.` : "")
+        + (result.message ? " " + result.message : ""));
+    } catch (error) {
+      if (isCurrent()) setProjectZoneNotice("Не удалось подтвердить снятие меток Windows. " + error.message);
+    } finally { if (!disposed) setProjectZoneBusy(false); }
+  }
+
   async function refreshDirectoryLists(refreshProjects) {
     const handle = rootHandle(), name = selectedProject();
-    if (!handle || navigationBlocked() || (!refreshProjects && !name)) return;
+    if (!handle || navigationBlocked() || (!refreshProjects && (!name || projectZoneBusy()))) return;
     const request = invalidateBrowserSelection();
     const setBusy = refreshProjects ? setProjectListBusy : setTaskListBusy;
+    if (!refreshProjects) setProjectZoneNotice("");
     setBusy(true);
     try {
       const snapshot = await readTaskDirectoryLists({ root: handle, projectName: name, projects: projects(), refreshProjects });
@@ -737,6 +768,7 @@ export function Tasks(props) {
           setSelectedTask(null); setTaskInfo(EMPTY_TASK_INFO); setTaskResultsText("");
         }
       });
+      if (!refreshProjects) void refreshProjectInputs(handle, workspaceBinding(), snapshot);
       if (selected) await selectTaskCandidate(selected);
       await taskStatus.refresh();
     } catch (error) {
@@ -744,10 +776,7 @@ export function Tasks(props) {
     } finally { if (!disposed) setBusy(false); }
   }
   const refreshProjects = () => refreshDirectoryLists(true);
-  const refreshTasks = () => {
-    void fileZones.check(rootHandle(), workspaceBinding());
-    return refreshDirectoryLists(false);
-  };
+  const refreshTasks = () => refreshDirectoryLists(false);
 
   // выбор проекта
   const handleProjectChange = async (event) => {
@@ -1081,14 +1110,17 @@ export function Tasks(props) {
               <button
                 type="button"
                 class="task-status-refresh"
-                disabled={!selectedProject() || navigationBlocked() || taskStatus.busy()}
+                disabled={!selectedProject() || navigationBlocked() || taskStatus.busy() || projectZoneBusy()}
                 aria-label="Обновить список заданий"
-                aria-busy={taskListBusy() || taskStatus.busy()}
-                title={workspaceBinding()?.inputZonesVersion === 1
-                  ? "Обновить список заданий и проверить метки Windows через CLARK" : "Обновить список заданий"}
+                aria-busy={taskListBusy() || taskStatus.busy() || projectZoneBusy()}
+                title={supportsProjectInputs(rootHandle(), workspaceBinding())
+                  ? "Обновить список заданий, проверить и снять метки Windows с исходных данных всех заданий выбранного проекта"
+                  : workspaceBinding()?.inputZonesVersion === 1
+                    ? "Обновить список заданий и проверить метки Windows через CLARK" : "Обновить список заданий"}
                 onClick={refreshTasks}
               >↻</button>
             </div>
+            <Show when={projectZoneNotice()}><p class="task-project-notice" role="status">{projectZoneNotice()}</p></Show>
             <div
               id="listTask"
               class="listTask"
