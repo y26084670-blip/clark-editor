@@ -6,6 +6,21 @@ import { performance } from 'node:perf_hooks';
 
 const startedAt = performance.now();
 const root = fileURLToPath(new URL('../', import.meta.url));
+
+function verifyServerWizard() {
+  const source = readFileSync(new URL('../server/ClarkServerInstall.html', import.meta.url));
+  const dist = new URL('../dist/', import.meta.url);
+  if (!source.equals(readFileSync(new URL('ClarkServerInstall.html', dist)))) {
+    throw new Error('Published server wizard differs from the original HTML');
+  }
+  for (const legacy of ['ClarkServerInstall-HcYBkXFy.html', 'ClarkServerInstall-D8ar5dRg.html']) {
+    const redirect = readFileSync(new URL(`assets/${legacy}`, dist), 'utf8');
+    if (!redirect.includes('http-equiv="refresh" content="0;url=../ClarkServerInstall.html"')) {
+      throw new Error(`Invalid server wizard redirect: ${legacy}`);
+    }
+  }
+}
+
 const label = process.env.npm_lifecycle_event || 'build';
 const steps = [
   ['scripts/default-library-assets.mjs', 'prepare'],
@@ -28,6 +43,7 @@ try {
     }
   }
   if (!process.exitCode) {
+    verifyServerWizard();
     const deployment = process.env.CLARK_GUI_DEPLOYMENT === "lan" ? "lan" : "internet";
     writeFileSync(new URL("../dist/clark-deployment.json", import.meta.url), JSON.stringify({ deployment }) + "\n");
     const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
