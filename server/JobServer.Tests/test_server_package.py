@@ -220,6 +220,14 @@ class ServerPackage(unittest.TestCase):
             self.assertEqual(contents(), {**old, **settings})
             (self.out / name).write_bytes(downloaded[name])
 
+        # A failed transfer of the last file must leave the entire previous set in place.
+        missing = "workstations.example.json"
+        (self.out / missing).unlink()
+        for command in (online, offline):
+            run(command, False)
+            self.assertEqual(contents(), {**old, **settings})
+        (self.out / missing).write_bytes(downloaded[missing])
+
         # An invalid final destination must roll back both replaced and newly created files.
         (target / "Install-ClarkTrust.ps1").unlink()
         conflict = target / "workstations.example.json"
