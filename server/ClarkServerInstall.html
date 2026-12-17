@@ -5,7 +5,7 @@
 <title>CLARK · Установка сервера учебной сети</title>
 <style>
 *{box-sizing:border-box}
-:root{--ink:#17283f;--muted:#516680;--rule:#dfe6ef;--blue:#1959c9;--light:#eff5ff;--green:#107459;--mono:Consolas,'Liberation Mono',monospace;font:15px/1.53 'Segoe UI',Arial,sans-serif;color:var(--ink);background:#f3f6fa}
+:root{--ink:#17283f;--muted:#516680;--rule:#dfe6ef;--blue:#1959c9;--light:#eff5ff;--green:#107459;--warning:#964900;--mono:Consolas,'Liberation Mono',monospace;font:15px/1.53 'Segoe UI',Arial,sans-serif;color:var(--ink);background:#f3f6fa}
 body,h1,h2,h3,h4,p{margin:0}button,input,select,textarea{font:inherit;color:inherit}
 button,select,a,input[type=checkbox],input[type=file],summary{cursor:pointer}button,a{touch-action:manipulation}
 button,.btn{border:1px solid var(--rule);background:#fff;text-decoration:none;color:#29425e;font-size:14px;font-weight:600;line-height:1.28;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:38px;border-radius:8px;padding:8px 13px;transition:background .12s,border .12s}
@@ -24,11 +24,12 @@ input[type=checkbox]{width:19px;height:19px;accent-color:var(--blue);margin:2px 
 [hidden]{display:none!important}.frame{max-width:1228px;margin:auto;padding:0 32px}.bar{height:74px;background:#fff;border-bottom:1px solid var(--rule)}.bar .frame,.line,.tools,.brand,.inline,.cfg,.row,.chapterTools{display:flex;align-items:center;gap:10px}.bar .frame{height:100%;justify-content:space-between}
 .brand{font-size:17px;font-weight:600;gap:14px}.logo{display:flex;align-items:center;gap:9px;font-size:22px;letter-spacing:1.1px;font-weight:800;color:#112745}
 .brand .divider{height:24px;width:1px;background:var(--rule);margin:0 3px}
-.tools .ghost{padding:9px}
-.top{display:flex;justify-content:space-between;align-items:center;gap:18px;margin:29px 0 23px}.top h1{font-size:29px;letter-spacing:-.7px;line-height:1.25;font-weight:700}
-.cfg{gap:20px;flex-wrap:wrap;font-size:14px}.cfg>label{display:flex;gap:8px;align-items:center;color:var(--muted)}.cfg select{color:var(--ink);min-height:41px;width:78px}
+.bar .tools{flex-shrink:0}.tools .ghost{padding:9px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:16px;margin:29px 0 23px}.top h1{flex-shrink:0;font-size:29px;letter-spacing:-.7px;line-height:1.25;font-weight:700}
+.setupHint{font-size:13px;font-weight:700;line-height:1.45;text-wrap:balance;max-width:36em}
+.cfg{gap:14px;flex-shrink:0;flex-wrap:wrap;font-size:14px}.cfg>label{display:flex;gap:8px;align-items:center;color:var(--muted)}.cfg select{color:var(--ink);min-height:41px;width:78px}
 .seg{display:flex;gap:3px;background:#e6ecf4;padding:4px;border-radius:10px}
-.seg button{color:var(--muted);background:transparent;min-height:33px;padding:7px 13px;border:0;border-radius:7px}
+.seg button{color:var(--muted);background:transparent;min-height:33px;padding:7px 10px;border:0;border-radius:7px}
 .seg [aria-pressed=true]{color:var(--blue);background:white;box-shadow:0 1px 5px #1f40661c}
 .grid{display:grid;grid-template-columns:276px minmax(0,1fr);align-items:start;gap:24px}
 .box{background:white;border:1px solid var(--rule);box-shadow:0 2px 5px #122e5304;border-radius:15px;min-width:0}
@@ -79,10 +80,36 @@ dialog::backdrop{background:#0d213c75}#dialogHead{border-bottom:1px solid var(--
 .scrolltable{overflow:auto}#book pre{border:1px solid #dce5f4;background:#f5f8fe;padding:12px 15px;border-radius:8px;font-size:13px}#book .cp{float:right;margin:4px}.manualL #toc button.minor{padding-left:22px;color:#4a6686}.manualL #toc button.major{font-weight:600}.manualL #toc button.active{background:#e2edff;color:#154fb7}
 .wrap{flex-wrap:wrap}.printOnly{display:none}
 @media(min-width:1450px){.frame{max-width:1290px}.grid{grid-template-columns:290px minmax(0,1fr)}}
+@media(min-width:941px) and (max-width:1219px){.top{display:grid;grid-template-columns:1fr auto;gap:12px}.top h1{grid-column:1/-1}}
+@media(max-width:940px){.top{align-items:flex-start;flex-direction:column;gap:12px}.setupHint{max-width:min(100%,36em)}}
 @media(max-width:980px){.frame{padding:0 19px}.grid{gap:16px;grid-template-columns:228px minmax(0,1fr)}.content{padding:22px 22px 0}#nav button{font-size:14px;gap:9px;padding:8px}.asideFoot{padding:8px 5px}.brand{font-size:16px}.top h1{font-size:25px}.cfg{gap:12px}.cfg .seg button{padding:7px 8px}.brand .divider{margin:0}.top{margin:22px 0 18px}}
-@media(max-width:790px){.grid{display:block}.bar{height:62px}.brand{gap:8px;font-size:14px}.brand .logo{font-size:18px;gap:6px}.logo svg{width:29px}.tools{gap:3px}.tools button{padding:9px;min-height:36px}.tools .bt{display:none}.top{align-items:flex-start;flex-direction:column;gap:12px}.top h1{font-size:24px}.cfg{width:100%;justify-content:space-between}aside{position:static;margin-bottom:14px}.tracker{padding:10px 15px;border:0;display:flex;align-items:center;gap:12px}.tracker .split{gap:6px}.tracker progress{margin:0;width:auto;flex:1}.tracker .split .strong{font-size:13px}#nav{display:flex;overflow-x:auto;padding:5px 10px 10px;gap:5px}#nav button{flex-shrink:0;min-height:37px;padding:5px 9px;background:#f6f8fc}.num{width:22px;height:22px}.asideFoot,.footnote{display:none}.manualLayout{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.manualL{padding:9px 13px;border:0;max-height:145px}.manualL input{margin-bottom:4px}.manualL #toc{display:flex;overflow:auto;gap:5px}.manualL #toc button{flex-shrink:0;max-width:230px;padding:6px;font-size:12px}#book{padding:15px}.mobileTools{display:flex!important}.endnote{flex-wrap:wrap}#pnum{font-size:13px}.top .cfg .seg button{font-size:13px}.top .cfg .seg .ico{width:15px}#dialogHead{padding:10px 12px}.manualLayout{height:calc(100% - 60px)}}
+@media(max-width:790px){.grid{display:block}.bar{height:62px}.brand{gap:8px;font-size:14px}.brand .logo{font-size:18px;gap:6px}.logo svg{width:29px}.tools{gap:3px}.tools button{padding:9px;min-height:36px}.tools .bt{display:none}.top h1{font-size:24px}.cfg{width:100%;justify-content:space-between}aside{position:static;margin-bottom:14px}.tracker{padding:10px 15px;border:0;display:flex;align-items:center;gap:12px}.tracker .split{gap:6px}.tracker progress{margin:0;width:auto;flex:1}.tracker .split .strong{font-size:13px}#nav{display:flex;overflow-x:auto;padding:5px 10px 10px;gap:5px}#nav button{flex-shrink:0;min-height:37px;padding:5px 9px;background:#f6f8fc}.num{width:22px;height:22px}.asideFoot,.footnote{display:none}.manualLayout{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.manualL{padding:9px 13px;border:0;max-height:145px}.manualL input{margin-bottom:4px}.manualL #toc{display:flex;overflow:auto;gap:5px}.manualL #toc button{flex-shrink:0;max-width:230px;padding:6px;font-size:12px}#book{padding:15px}.mobileTools{display:flex!important}.endnote{flex-wrap:wrap}#pnum{font-size:13px}.top .cfg .seg button{font-size:13px}.top .cfg .seg .ico{width:15px}#dialogHead{padding:10px 12px}.manualLayout{height:calc(100% - 60px)}}
 @media(max-width:530px){.frame{padding:0 12px}.brand .subbrand{font-size:13px;line-height:1.18;max-width:110px}.tools .ghost{padding:6px}.cfg{gap:7px}.cfg select{width:61px;padding-right:6px;min-height:36px}.cfg>label{font-size:13px;gap:5px}.top .cfg .seg .ico{display:none}.seg{padding:3px;gap:2px}.top .cfg .seg button{font-size:12.5px;min-height:30px}.top{margin-top:14px}.content{padding:18px 15px 0}h2{font-size:22px}.lead{font-size:14px}.pathbox{padding:12px 10px;gap:9px}.pathbox>.ico{width:25px}.path{font-size:14px}.tbody{padding:0;font-size:14px}.taskhead{gap:8px;flex-wrap:wrap}.taskhead b{font-size:15px}.taskhead .tag{font-size:11px;padding:2px 5px}.task{padding:15px 0}.tag .ico{display:none}.bottom{padding:13px 14px}.bottom .count{display:none}.term .barcode{font-size:11.5px;padding:7px}.barcode button{font-size:12px;padding:4px 7px}.term pre{font-size:12px;padding:12px}.file{gap:6px}.file .filename{width:100%}.file strong{font-size:13px}#dialogHead strong{font-size:14px}}
-@media(max-width:360px){.cfg>label span{display:none}.top .cfg .seg button{padding:6px}.brand .divider{display:none}.seg{max-width:100%}}
+@media(max-width:375px){.brand .divider,.brand .subbrand{display:none}}
+@media(max-width:360px){.cfg>label span{display:none}.top .cfg .seg button{padding:6px}.seg{max-width:100%}}
+@media screen{
+ :root[data-theme=dark]{color-scheme:dark;--ink:#e7f0fc;--muted:#b3c5db;--rule:#344962;--blue:#8ebeff;--green:#73e0b8;--warning:#ffd38b;
+   --surface:#18283c;--raised:#243b55;--accent:#213e65;--body:#cedcef;--ok:#153e37;background:#101b2c}
+ [data-theme=dark] :is(.bar,.box,dialog,button,.btn,.num,select,textarea,input:not([type=checkbox])){background:var(--surface);color:var(--ink);border-color:var(--rule)}
+ [data-theme=dark] :is(input:not([type=checkbox]),textarea,select){background:#101d2e;border-color:#516984}
+ [data-theme=dark] :is(.ghost,.link,.pathbox button,.seg button,.manualL button),[data-theme=dark] #nav button{background:transparent;border-color:transparent;color:var(--muted)}
+ [data-theme=dark] :is(button,.btn):hover,[data-theme=dark] #nav button:hover{background:var(--raised);color:var(--ink)}
+ [data-theme=dark] :is(.primary,[aria-current] .num){color:#10213b;background:var(--blue);border-color:var(--blue)}
+ [data-theme=dark] .primary:hover{background:#b2d3ff;color:#10213b}
+ [data-theme=dark] :is(.logo,.link,.path,.pathbox button,.serverSeat label),[data-theme=dark] #book h2{color:var(--blue)}
+ [data-theme=dark] :is(.seg,.manualL,.bottom,.term),[data-theme=dark] #book pre{background:#101d2e;border-color:var(--rule)}
+ [data-theme=dark] :is(.seg [aria-pressed=true],.pathbox,.tag.ps,.serverSeat),[data-theme=dark] #nav button[aria-current=step],[data-theme=dark] .manualL #toc button.active{background:var(--accent);color:var(--blue);border-color:var(--rule)}
+ [data-theme=dark] .tbody .serverSeat{border-left-color:var(--blue)}
+ [data-theme=dark] :is(.tbody,.serverSeat .seatHelp),[data-theme=dark] .manualL #toc button.minor:not(.active){color:var(--body)}
+ [data-theme=dark] :is(.footnote,.eyebrow span:last-child,.endnote){color:var(--muted)}
+ [data-theme=dark] :is(.task,.file){border-color:var(--rule)}
+ [data-theme=dark] :is(.tag,th,.hint,p code,li code,td code,.tbody>code){background:var(--raised);color:var(--body)}
+ [data-theme=dark] :is(.done .num,.tag.ok,.success){background:var(--ok);color:var(--green);border-color:var(--ok)}
+ [data-theme=dark] .hint.warn{background:#46341d;color:var(--warning)}
+ [data-theme=dark] .hint.error{background:#49292f;color:#ffb6b0}
+ [data-theme=dark] progress{background:var(--raised)}
+ [data-theme=dark] progress::-webkit-progress-bar{background:var(--raised)}
+}
 @media print{@page{margin:15mm}body{background:white;color:#111}.bar,.frame,.floatnote,body>dialog,#toasts,.noPrint,.barcode button,.unfold,.btn,button,.toolsRow{display:none!important}.printOnly{display:block}.printOnly section{page-break-before:always}.printOnly section:first-of-type{page-break-before:auto}.printOnly h2{margin-top:20px}.printOnly .task{page-break-inside:avoid}.printOnly .term,.printOnly .term .barcode,.printOnly .term pre{background:#f6f6f6!important;color:#111!important;max-height:none;mask-image:none}.printOnly details:not([open]){display:none}.printOnly .term pre{font-size:11px}.printOnly .term{border:1px solid #aaa}.printOnly .file a{display:block!important}.printOnly p{color:#111}.printOnly .taskhead b{color:#111!important}}
 
 @media(min-width:791px){.bottom .leftside .none{display:none}.bottom .leftside .count{margin-left:3px}}
@@ -112,10 +139,12 @@ dialog::backdrop{background:#0d213c75}#dialogHead{border-bottom:1px solid var(--
 </style></head>
 <body>
 <header class="bar"><div class="frame"><div class="brand"><div class="logo"><svg width="35" height="38" viewBox="0 0 36 38" aria-hidden="true"><path fill="#1856bd" d="M17.9 1 34 10l-8 4.5-8-4.4-8.1 4.5V24l8.1 4.4 8-4.5 8 4.5L18 37 2 28V10Z"/><path fill="#438df1" d="M2 10 18 1l16 9-8 4.5-8-4.4-8.1 4.5Z"/><path fill="#0c3f91" d="M2 28 10 24l8 4.4 8-4.5 8 4.5-16 8.6Z"/><path fill="#2f86eb" d="m18 13 5.7 3.2v6.2L18 25.6l-5.7-3.2v-6.2Z"/></svg>CLARK</div><span class="divider"></span><span class="subbrand">Сервер учебной сети</span></div>
-<div class="tools"><button id="help" title="Открыть руководство" aria-label="Руководство"><i data-icon="book"></i><span class="bt">Руководство</span></button><button id="print" class="ghost" title="Распечатать все этапы" aria-label="Печать"><i data-icon="print"></i><span class="bt">Печать</span></button></div></div></header>
+<div class="tools"><button id="theme" class="ghost" type="button"></button><button id="help" title="Открыть руководство" aria-label="Руководство"><i data-icon="book"></i><span class="bt">Руководство</span></button><button id="print" class="ghost" title="Распечатать все этапы" aria-label="Печать"><i data-icon="print"></i><span class="bt">Печать</span></button></div></div></header>
 <noscript>Для работы мастера откройте файл в браузере с включённым JavaScript.</noscript>
 <main class="frame">
-<div class="top"><h1>Установка сервера</h1><div class="cfg">
+<div class="top"><h1>Установка сервера</h1>
+<strong class="setupHint" id="setupHint">Предварительно выберите диск для размещения установщика, Решателя и сервера. Также укажите наличие доступа в интернет.</strong>
+<div class="cfg" role="group" aria-describedby="setupHint">
 <label for="drive"><span>Диск</span> <select id="drive" aria-label="Диск установки"></select></label>
 <div class="seg" role="group" aria-label="Подключение сервера"><button id="online" title="Сервер сможет обратиться к GitHub при установке" aria-pressed="true"><i data-icon="net"></i>С интернетом</button><button id="offline" title="Все файлы нужно перенести на сервер заранее" aria-pressed="false"><i data-icon="off"></i>Без интернета</button></div></div></div>
 <div class="grid"><aside><div class="box">
@@ -711,6 +740,8 @@ const packageFiles={"Install-ClarkServer.ps1": "77u/I1JlcXVpcmVzIC1WZXJzaW9uIDUu
 const $=id=>document.getElementById(id);
 const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const icons={
+moon:'<path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/>',
+sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>',
 net:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 4 5 14 0 18-5-4-5-14 0-18Z"/>',
 off:'<path d="m3 3 18 18M2 9a17 17 0 0 1 4-2m4-2a17 17 0 0 1 12 4M5 13a11 11 0 0 1 5-2m5 0a11 11 0 0 1 4 2M8 17a6 6 0 0 1 8 0M12 20h.1"/>',
 folder:'<path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18"/>',
@@ -731,6 +762,19 @@ const defaults=()=>({page:0,checked:{},host:'AMD',room:'A101',lesson:'L01',local
 let disk='D',off=false,state,canSave=true,toastTimer,bookItems=[],stepRows=[],fileRun=0;
 const key='clark.setup.1.5.0',priorKey='clark.setup.1.4.0',legacyKey='clark.setup.1.3.0.rev1';
 function get(k){try{return JSON.parse(localStorage.getItem(k))}catch{canSave=false;return null}}
+const themeKey='clark.setup.theme';
+function setTheme(dark){
+  document.documentElement.dataset.theme=dark?'dark':'light';
+  const button=$('theme'),label=dark?'Светлая тема':'Тёмная тема';
+  button.innerHTML=ico(dark?'sun':'moon')+'<span class="bt">'+label+'</span>';
+  button.title=dark?'Включить светлую тему':'Включить тёмную тему';
+  button.setAttribute('aria-label',label);
+}
+setTheme(get(themeKey)==='dark');
+$('theme').onclick=()=>{
+  setTheme(document.documentElement.dataset.theme!=='dark');
+  try{localStorage.setItem(themeKey,JSON.stringify(document.documentElement.dataset.theme))}catch{canSave=false}
+};
 const config=get(key)??get(priorKey)??get(legacyKey);
 const letter=v=>typeof v==='string'&&/^[A-Z]$/.test(v);
 if(config&&letter(config.disk)){disk=config.disk;off=config.off===true}
@@ -835,46 +879,8 @@ const installerHashes=["384a242ec7c48ddf7187290f2fbd3274856962834026fb6eccb24d83
 const installerName='Install-ClarkServer.ps1',zipName='CLARK-Server.zip',sumName=zipName+'.sha256';
 const onlineNote='На этапе 2 ZIP и файл суммы не требуются. На этапе 4 установщик получит SHA-256 с GitHub и при необходимости скачает CLARK-Server.zip.';
 function requiredFiles(){return off?[installerName,zipName,sumName]:[installerName]}
-function getPackage(p){
-  const files=[...requiredFiles(),'Install-ClarkTrust.ps1','server-install.example.json','workstations.example.json'];
-  const dest=off?String.raw`$parent = Read-Host 'Полный путь к существующей папке для переноса'
-  $dir = Join-Path $parent 'ClarkServerInstall'
-  if (!(Test-Path -LiteralPath $dir)) {
-    [void][IO.Directory]::CreateDirectory($dir)
-  }`:`$dir = '${p}'`;
- return String.raw`& {
-  $ErrorActionPreference = 'Stop'
-  ${dest}
-  $dir = (Get-Item -LiteralPath $dir -Force).FullName
-  $url = '${release}'
-  $files = '${files.join("',\n           '")}'
-  $old = [Net.ServicePointManager]::SecurityProtocol
-  try {
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    foreach ($name in $files) {
-      $out = Join-Path $dir $name
-      if (Test-Path -LiteralPath $out) {
-        Write-Warning "Файл уже есть, пропускаю без замены. Проверьте $out"
-        continue
-      }
-      Write-Host "Загружаю $name"
-      $tmp = Join-Path $dir ([guid]::NewGuid().ToString('N') + '.tmp')
-      try {
-        Invoke-WebRequest -UseBasicParsing -Uri ($url + $name) -OutFile $tmp
-        if (!(Get-Item -LiteralPath $tmp).Length) { throw "Пустой файл $name" }
-        [IO.File]::Move($tmp,$out)
-      } finally {
-        if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) }
-      }
-    }
-  } finally { [Net.ServicePointManager]::SecurityProtocol = $old }
-  Write-Host "Папка загрузки — $dir"
-  Write-Host '${off?'Перенесите Install-ClarkServer.ps1, CLARK-Server.zip и CLARK-Server.zip.sha256 на сервер.':onlineNote}'
-  Write-Host 'В мастере выполните проверку состава папки.'
-}`}
-function checkFolder(p){
- const archiveCheck=String.raw`  $zip = Join-Path $dir '${zipName}'
-  $sum = Join-Path $dir '${sumName}'
+function archiveCheck(folder){return String.raw`  $zip = Join-Path ${folder} '${zipName}'
+  $sum = Join-Path ${folder} '${sumName}'
   if ((Get-Item -LiteralPath $zip).Length -gt 2GB) { throw 'CLARK-Server.zip больше 2 ГиБ. Проверьте источник.' }
   if ((Get-Item -LiteralPath $sum).Length -gt 1KB -or
       [IO.File]::ReadAllText($sum) -cnotmatch '\A([A-Fa-f0-9]{64})  CLARK-Server\.zip(\r?\n)?\z') {
@@ -885,7 +891,81 @@ function checkFolder(p){
   if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
     throw 'SHA-256 не совпадает. Получите ZIP и файл суммы из одного выпуска.'
   }
-  Write-Host 'Комплект проверен. SHA-256 архива совпадает с файлом суммы.'`;
+  Write-Host 'Комплект проверен. SHA-256 архива совпадает с файлом суммы.'`}
+function getPackage(p){
+  const files=[...requiredFiles(),'Install-ClarkTrust.ps1','server-install.example.json','workstations.example.json'];
+  const dest=off?String.raw`$parent = Read-Host 'Полный путь к существующей папке для переноса'
+  $dir = Join-Path (Get-SetupDirectory $parent) 'ClarkServerInstall'
+  if (!(Test-Path -LiteralPath $dir)) {
+    [void][IO.Directory]::CreateDirectory($dir)
+  }`:`$dir = '${p}'`;
+  const verifyZip=off?'\n'+archiveCheck('$stage').replace(/^/gm,'  '):'';
+ return String.raw`& {
+  $ErrorActionPreference = 'Stop'
+  function Get-SetupDirectory($path) {
+    $folder = Get-Item -LiteralPath $path -Force
+    if ($folder.PSProvider.Name -ne 'FileSystem' -or !$folder.PSIsContainer) { throw "Нужна папка: $path" }
+    for ($it = $folder; $it; $it = $it.Parent) {
+      if ($it.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "В пути есть ссылка: $it" }
+    }
+    $folder.FullName
+  }
+  ${dest}
+  $dir = Get-SetupDirectory $dir
+  $url = '${release}'
+  $files = '${files.join("',\n           '")}'
+  $stage = Join-Path $dir ([guid]::NewGuid().ToString('N') + '.tmp')
+  $old = [Net.ServicePointManager]::SecurityProtocol
+  $added = @()
+  $keep = $false
+  [void][IO.Directory]::CreateDirectory($stage)
+  try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    foreach ($name in $files) {
+      Write-Host "Загружаю $name"
+      $tmp = Join-Path $stage $name
+      Invoke-WebRequest -UseBasicParsing -Uri ($url + $name) -OutFile $tmp
+      if (!(Get-Item -LiteralPath $tmp).Length) { throw "Пустой файл $name" }
+    }${verifyZip}
+    foreach ($name in $files) {
+      $tmp = Join-Path $stage $name
+      $out = Join-Path $dir $name
+      if (Test-Path -LiteralPath $out) {
+        $item = Get-Item -LiteralPath $out -Force
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            $item.LinkType -eq 'HardLink') { throw "Ожидается обычный файл: $out" }
+        [IO.File]::Replace($tmp, $out, "$tmp.bak")
+        Write-Host "Заменён $name"
+      } else {
+        [IO.File]::Move($tmp, $out)
+        $added += $name
+        Write-Host "Сохранён $name"
+      }
+    }
+  } catch {
+    foreach ($name in $files) {
+      $backup = Join-Path $stage "$name.bak"
+      $out = Join-Path $dir $name
+      try {
+        if ([IO.File]::Exists($backup)) {
+          if ([IO.File]::Exists($out)) { [IO.File]::Replace($backup, $out, [System.Management.Automation.Language.NullString]::Value) }
+          else { [IO.File]::Move($backup, $out) }
+        } elseif ($added -contains $name) { [IO.File]::Delete($out) }
+      } catch {
+        $keep = $true
+        Write-Warning "Не удалось восстановить $out. Проверьте резервные копии в $stage"
+      }
+    }
+    throw
+  } finally {
+    [Net.ServicePointManager]::SecurityProtocol = $old
+    if (!$keep) { [IO.Directory]::Delete($stage, $true) }
+  }
+  Write-Host "Папка загрузки — $dir"
+  Write-Host '${off?'Перенесите Install-ClarkServer.ps1, CLARK-Server.zip и CLARK-Server.zip.sha256 на сервер.':onlineNote}'
+  Write-Host 'В мастере выполните проверку состава папки.'
+}`}
+function checkFolder(p){
  const onlineCheck=String.raw`  foreach ($name in '${zipName}', '${sumName}') {
     if (Test-Path -LiteralPath (Join-Path $dir $name) -PathType Leaf) {
       Write-Host "Есть в папке — $name"
@@ -916,7 +996,7 @@ function checkFolder(p){
   if ($env:OS -eq 'Windows_NT' -and (Get-Item -LiteralPath $scriptPath -Stream Zone.Identifier -ErrorAction SilentlyContinue)) {
     Write-Warning 'Windows пометила установщик как загруженный. После проверки источника откройте свойства файла и выберите «Разблокировать».'
   }
-${off?archiveCheck:onlineCheck}
+${off?archiveCheck('$dir'):onlineCheck}
 }`}
 function portCheck(){return String.raw`& {
   $ErrorActionPreference = 'Stop'
@@ -991,7 +1071,7 @@ function createRows(){
  const localPlace=[state.room,state.local,state.lesson].map(t=>esc(t.trim())).join(' / ');
  const hostNote=!validHost()?hint('В примерах CLARK01 замените именем, которое напечатал установщик. Его можно указать на этапе 3.','warn'):'';
  return [
- ['На сервере','Создайте папку установки',`Выберите локальный диск NTFS для установщика, Решателя и сервера. Укажите, будет ли у сервера доступ к GitHub при установке.`,pathBox(inst),[
+ ['На сервере','Создайте папку установки',`Сформированный путь к папке с файлами инсталлятора сервера`,pathBox(inst),[
  ['shell',0,'Откройте Windows PowerShell 5.1',`<p>В меню «Пуск» выберите <b>Windows PowerShell</b> (x64) и нажмите «Запуск от имени администратора». Отмечайте выполненные действия галочками.</p>`],
  ['dir',1,'Создайте защищённую папку',`<p>Проверьте команду, скопируйте её в PowerShell и нажмите Enter. Если папка уже есть, команда только покажет её права.</p>${ps(createDir(inst),true)}`],
  ['acl',2,'Проверьте путь и права доступа',`<p>В выводе найдите <code>${inst}</code>. Право записи должно быть только у группы «Администраторы» и учётной записи SYSTEM. При необходимости исправьте права в свойствах папки на вкладке «Безопасность».</p>`]
@@ -1007,7 +1087,7 @@ function createRows(){
  ${off?'':file(zipName,'Установщик загрузит при необходимости на этапе 4')+file(sumName,'Установщик получит на этапе 4')}
  </details><details class="variants noPrint"><summary>${off?'Загрузить комплект с ZIP одной командой PowerShell':'Загрузить установщик и сопутствующие файлы без ZIP через PowerShell'}</summary>
  <p>${off?'Выполните на ПК с интернетом. Укажите путь к существующей папке на носителе. Команда создаст в ней ClarkServerInstall и скачает установщик, обязательные CLARK-Server.zip и CLARK-Server.zip.sha256, а также сопутствующие файлы.':'Выполните на сервере от администратора. Команда сохранит установщик и три сопутствующих файла в папке установки. '+onlineNote}</p>
- <p>Команда пропускает существующие файлы. Сверьте их версии перед запуском. Установка автоматически не начнётся.</p>${ps(getPackage(inst),true)}</details>`],
+ <p>Команда заменит одноимённые файлы поставки без запроса${off?' после проверки SHA-256 архива':''}. Рабочие файлы <code>server-install.json</code> и <code>workstations.json</code> сохранятся. Установка автоматически не начнётся.</p>${ps(getPackage(inst),true)}</details>`],
  ['move',0,off?'Перенесите комплект на сервер':'Поместите файл в папку установки',`<p>${off?'Скопируйте все три файла с носителя':'Если браузер сохранил установщик в «Загрузки», скопируйте его'} в <code>${inst}</code>. Сохраните точные имена. При запросе прав администратора подтвердите копирование. ${off?'Оставьте ZIP в упакованном виде.':'Если использовали команду PowerShell, файл уже в этой папке.'}</p>`],
  ['verifyfile',2,'Проверьте состав папки',`<p id="pickHelp">Откройте <code>${inst}</code>. ${off?'Удерживая Ctrl, выберите все три файла —':'Выберите только'} ${requiredFiles().map(n=>'<code>'+n+'</code>').join(', ')}.</p>
  <div class="toolsRow"><button data-pick aria-describedby="pickHelp" title="Выберите ${requiredFiles().join(', ')}">${ico('folder')}Выбрать файлы</button><input id="bundlePick" type="file" ${off?'multiple':''} hidden><span class="small">Файлы остаются на ПК</span></div><div id="bundleMsg" role="status"></div>
@@ -1128,7 +1208,7 @@ function updateStations(){
 function updateHost(){
  if(!$('hostmsg'))return;
  $('hostmsg').textContent=validHost()?'Используется в настройках, командах и адресах учебных ПК.':state.host?'Введите DNS-имя без пути, схемы, порта или IP. Пока используется автоопределение.':'Имя выберет установщик. В командах для класса замените CLARK01 фактическим именем.';
- $('hostmsg').style.color=validHost()?'':'#964900';
+ $('hostmsg').style.color=validHost()?'':'var(--warning)';
  $('dnsCommand').textContent='Resolve-DnsName '+server()
 }
 function render(){

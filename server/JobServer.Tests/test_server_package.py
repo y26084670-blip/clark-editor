@@ -169,6 +169,67 @@ class ServerPackage(unittest.TestCase):
                        input=commands, check=True, timeout=30)
 
     @unittest.skipUnless(shutil.which("node") and shutil.which("pwsh"), "Requires Node.js and PowerShell")
+    def test_wizard_replaces_downloads(self):
+        self.build()
+        html = (bundle.SERVER / bundle.WIZARD).read_text(encoding="utf-8")
+        functions = html[html.index("const installerHashes="):html.index("function checkFolder(")]
+        js = ("function command(off) { const release='https://example.test/';\n" + functions
+              + "\nreturn getPackage('./USB [1]/ClarkServerInstall'); }\n"
+              "console.log(JSON.stringify([command(false), command(true)]));")
+        online, offline = json.loads(subprocess.check_output(["node"], input=js.encode(), timeout=10))
+        parent = self.root / "USB [1]"
+        parent.mkdir()
+        target = parent / "ClarkServerInstall"
+        scripts = set(bundle.SETUP) - {bundle.WIZARD}
+        archives = {bundle.ARCHIVE, bundle.ARCHIVE + ".sha256"}
+        downloaded = {name: (self.out / name).read_bytes() for name in scripts | archives}
+        settings = {"server-install.json": b"custom", "workstations.json": b"custom stations"}
+        mock = r"""
+            function Read-Host { Join-Path $PWD 'USB [1]' }
+            function Invoke-WebRequest([switch]$UseBasicParsing, $Uri, $OutFile) {
+                $name = ([uri]$Uri).Segments[-1]
+                [IO.File]::Copy((Join-Path $PWD "out/$name"), $OutFile)
+            }
+        """
+
+        def run(command, success=True):
+            result = subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command", mock + command],
+                                    cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    encoding="utf-8", timeout=30)
+            self.assertEqual(result.returncode == 0, success, result.stdout)
+
+        def contents():
+            return {p.name: p.read_bytes() if p.is_file() else None for p in target.iterdir()}
+
+        run(offline)
+        self.assertEqual(contents(), downloaded)
+        old = {name: b"old" for name in downloaded}
+        for name, data in {**old, **settings}.items():
+            (target / name).write_bytes(data)
+        run(online)
+        self.assertEqual(contents(), {**downloaded, **settings, **{name: b"old" for name in archives}})
+        run(offline)
+        self.assertEqual(contents(), {**downloaded, **settings})
+
+        # A corrupt ZIP or an empty final download cannot partially replace the previous set.
+        for name in old:
+            (target / name).write_bytes(old[name])
+        for command, name, bad in ((offline, bundle.ARCHIVE, b"wrong"), (online, "workstations.example.json", b"")):
+            (self.out / name).write_bytes(bad)
+            run(command, False)
+            self.assertEqual(contents(), {**old, **settings})
+            (self.out / name).write_bytes(downloaded[name])
+
+        # An invalid final destination must roll back both replaced and newly created files.
+        (target / "Install-ClarkTrust.ps1").unlink()
+        conflict = target / "workstations.example.json"
+        conflict.unlink()
+        conflict.mkdir()
+        before = contents()
+        run(offline, False)
+        self.assertEqual(contents(), before)
+
+    @unittest.skipUnless(shutil.which("node") and shutil.which("pwsh"), "Requires Node.js and PowerShell")
     def test_wizard_folder_check(self):
         self.build()
         html = (bundle.SERVER / bundle.WIZARD).read_text(encoding="utf-8")

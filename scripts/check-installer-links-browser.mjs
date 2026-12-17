@@ -91,10 +91,37 @@ render(()=><Fixture/>, document.getElementById('root'));
       const [wizard] = await Promise.all([page.waitForEvent("popup"), site.click()]);
       wizard.on("pageerror", error => errors.push(error.message));
       await wizard.getByRole("heading", { name: "Установка сервера", exact: true }).waitFor();
+      const setupHint = wizard.locator("#setupHint");
+      assert.equal(await setupHint.innerText(),
+        "Предварительно выберите диск для размещения установщика, Решателя и сервера. Также укажите наличие доступа в интернет.");
+      assert.ok(await setupHint.evaluate(el => {
+        const css = getComputedStyle(el);
+        return Number(css.fontWeight) >= 700 && Math.round(el.offsetHeight / parseFloat(css.lineHeight)) === 2 &&
+          el.getBoundingClientRect().right <= document.querySelector(".cfg").getBoundingClientRect().left;
+      }));
+      assert.equal(await wizard.locator("#pane .lead").innerText(), "Сформированный путь к папке с файлами инсталлятора сервера");
+      const drive = wizard.locator("#drive");
+      await drive.selectOption("E");
+      const firstStep = wizard.locator("#pane input[data-mark]").first();
+      await firstStep.check();
+      const paneColor = () => wizard.locator("#pane").evaluate(el => getComputedStyle(el).backgroundColor);
+      const light = await paneColor();
+      await wizard.getByRole("button", { name: "Тёмная тема" }).click();
+      assert.notEqual(await paneColor(), light);
+      assert.ok(await firstStep.isChecked());
       const offline = wizard.getByRole("button", { name: "Без интернета", exact: true });
       await offline.click();
       assert.equal(await offline.getAttribute("aria-pressed"), "true");
+      await wizard.reload();
+      assert.notEqual(await paneColor(), light);
+      assert.equal(await drive.inputValue(), "E");
+      assert.equal(await offline.getAttribute("aria-pressed"), "true");
+      await wizard.getByRole("button", { name: "Светлая тема" }).click();
+      assert.equal(await paneColor(), light);
+      await wizard.getByRole("button", { name: "С интернетом", exact: true }).click();
+      assert.ok(await firstStep.isChecked());
       await wizard.close();
+      pass("Wizard themes persist independently of setup hints, drive, mode and progress");
       pass("Quick Start distinguishes the site wizard, local shortcut and GitHub download");
       const demo = help.getByRole("img", { name: "Кнопка «Демо»" });
       assert.equal(await demo.locator("..").innerText(),
