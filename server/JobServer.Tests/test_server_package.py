@@ -211,10 +211,14 @@ class ServerPackage(unittest.TestCase):
         run(offline)
         self.assertEqual(contents(), {**downloaded, **settings})
 
-        # A corrupt ZIP or an empty final download cannot partially replace the previous set.
+        # A corrupt ZIP, a malformed checksum or an empty download must leave the previous set intact.
         for name in old:
             (target / name).write_bytes(old[name])
-        for command, name, bad in ((offline, bundle.ARCHIVE, b"wrong"), (online, "workstations.example.json", b"")):
+        for command, name, bad in (
+            (offline, bundle.ARCHIVE, b"wrong"),
+            (offline, bundle.ARCHIVE + ".sha256", b"invalid checksum"),
+            (online, "workstations.example.json", b""),
+        ):
             (self.out / name).write_bytes(bad)
             run(command, False)
             self.assertEqual(contents(), {**old, **settings})
