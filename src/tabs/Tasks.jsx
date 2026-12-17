@@ -1114,7 +1114,7 @@ export function Tasks(props) {
                 aria-label="Обновить список заданий"
                 aria-busy={taskListBusy() || taskStatus.busy() || projectZoneBusy()}
                 title={supportsProjectInputs(rootHandle(), workspaceBinding())
-                  ? "Обновить список заданий, проверить и снять метки Windows с исходных данных всех заданий выбранного проекта"
+                  ? "Обновить список заданий, проверить и снять блокировку Windows на запись с исходных данных всех заданий выбранного проекта"
                   : workspaceBinding()?.inputZonesVersion === 1
                     ? "Обновить список заданий и проверить метки Windows через CLARK" : "Обновить список заданий"}
                 onClick={refreshTasks}
