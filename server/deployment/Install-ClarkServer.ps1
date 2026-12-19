@@ -725,8 +725,10 @@ function Export-ClarkTrust([string] $Root, [string] $Folder) {
             } else { [IO.File]::Move($temp, $target) }
         } finally { [IO.File]::Delete($temp) }
     }
-    Write-Host "Для доверия на клиенте скопируйте из $folder только CLARK-RootCA.cer и Install-ClarkTrust.ps1."
-    Write-Host 'Сверьте отпечаток с сервером. В папке с обоими файлами на клиенте или повторно на сервере запустите от администратора:'
+    Write-Host 'Если выше выведена ссылка для клиентов, передайте её целиком по независимому доверенному каналу.'
+    Write-Host 'На учебном ПК откройте ссылку или вставьте её в автономный мастер на этапе 7. Мастер проверит SHA-256 перед сохранением.'
+    Write-Host "Для ручного переноса возьмите CLARK-RootCA.cer из $folder. Сверьте SHA-256 с сервером."
+    Write-Host 'Для профиля браузера импортируйте проверенный сертификат. Для всех пользователей Windows скопируйте рядом Install-ClarkTrust.ps1 и выполните от администратора:'
     Write-Host ".\Install-ClarkTrust.ps1 -Sha256 $expected"
 }
 

@@ -123,6 +123,63 @@ class ServerPackage(unittest.TestCase):
         """
         subprocess.run(["node"], input=js.encode(), check=True, timeout=10)
 
+    @unittest.skipUnless(shutil.which("node"), "Requires Node.js")
+    def test_wizard_trust_link_and_download(self):
+        html = (bundle.SERVER / bundle.WIZARD).read_text(encoding="utf-8")
+        functions = html[html.index("const isDns="):html.index("const validHost=")]
+        functions += html[html.index("const trustBase="):html.index("function trustPanel(")]
+        js = functions + r"""
+            import assert from 'node:assert/strict';
+            import {rootCertificates} from 'node:tls';
+            import {createHash, webcrypto as crypto, X509Certificate} from 'node:crypto';
+            globalThis.crypto ??= crypto;
+            // Use an actual public DER certificate without network or private keys.
+            const cert = new X509Certificate(rootCertificates[0]).raw;
+            const hash = bytes => createHash('sha256').update(bytes).digest('hex').toUpperCase();
+            const pin = hash(cert);
+            const base = 'https://y26084670-blip.github.io/clark-editor/ClarkServerInstall.html';
+            const link = base + '#trust=AMD&sha256=' + pin;
+            const target = parseTrustLink(link);
+            assert.equal(target.host.toUpperCase(), 'AMD');
+            assert.equal(target.sha256.toUpperCase(), pin);
+            for (const bad of [base, base+'#trust=AMD', base+'#sha256='+pin, link.slice(0,-1),
+                     link+'&trust=AMD', link+'&sha256='+pin, link.replace('github.io','example.org')])
+                assert.throws(() => parseTrustLink(bad), bad);
+            for (const host of ['', 'http://AMD', 'AMD:80', 'AMD/path', 'localhost',
+                                'lab.localhost', '127.0.0.1', '0x7f000001', '::1'])
+                assert.throws(() => trustTarget(host, pin), host);
+            assert.throws(() => trustTarget('AMD', 'Z'.repeat(64)));
+
+            const {signal} = new AbortController();
+            const headers = {'Content-Type':'application/pkix-cert'};
+            globalThis.fetch = async (url, opts) => {
+                assert.equal(new URL(url).href, 'http://amd/CLARK-RootCA.cer');
+                assert.equal(opts.credentials, 'omit');
+                assert.equal(opts.redirect, 'error');
+                assert.equal(opts.cache, 'no-store');
+                assert.equal(opts.referrerPolicy, 'no-referrer');
+                assert.equal(opts.targetAddressSpace, 'local');
+                return new Response(cert, {headers});
+            };
+            const checked = await fetchTrustRoot(target, signal);
+            assert.ok(checked instanceof Uint8Array);
+            assert.deepEqual(Buffer.from(checked), cert);
+            const wrongPin = pin.slice(0, -1) + (pin.endsWith('0') ? '1' : '0');
+            await assert.rejects(fetchTrustRoot(trustTarget('AMD', wrongPin), signal));
+            for (const bytes of [Buffer.alloc(0), Buffer.alloc(128*1024+1), Buffer.from('<html>')]) {
+                globalThis.fetch = async () => new Response(bytes, {headers});
+                await assert.rejects(fetchTrustRoot(trustTarget('AMD', hash(bytes)), signal));
+            }
+            for (const options of [{headers, status:404}, {headers:{'Content-Type':'text/html'}},
+                                   {headers:{...headers, 'Content-Length':'131073'}}]) {
+                globalThis.fetch = async () => new Response(cert, options);
+                await assert.rejects(fetchTrustRoot(target, signal));
+            }
+            globalThis.fetch = async () => { throw new TypeError('offline'); };
+            await assert.rejects(fetchTrustRoot(target, signal));
+        """
+        subprocess.run(["node", "--input-type=module"], input=js.encode(), check=True, timeout=10)
+
     @unittest.skipUnless(shutil.which("node") and shutil.which("pwsh"), "Requires Node.js and PowerShell")
     def test_wizard_service_commands(self):
         html = (bundle.SERVER / bundle.WIZARD).read_text(encoding="utf-8")

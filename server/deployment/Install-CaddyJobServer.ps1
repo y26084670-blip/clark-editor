@@ -129,6 +129,17 @@ function Assert-ServerPorts($Registered) {
     }
 }
 
+function Test-RootPortAvailable($Registered, $Listeners) {
+    $owner = $Registered['ClarkCaddy']
+    foreach ($tcp in $Listeners) {
+        if ($tcp.LocalPort -ne 80) { continue }
+        if (!$owner -or $owner.State -ne 'Running' -or $owner.ProcessId -ne $tcp.OwningProcess) {
+            return $false
+        }
+    }
+    return $true
+}
+
 function Test-QueueIdle([string] $Exe, [string] $Database) {
     $file = Get-PlainPath $Database
     & $Exe --check-idle $file | Out-Host
@@ -310,8 +321,47 @@ function Export-Authority([string] $Next) {
             [IO.File]::WriteAllText((Join-Path $Next '.clark-root.sha256'), $pin, $utf8)
         } else { Assert-ClarkRootHash $certificate $priorPin }
         [IO.File]::WriteAllBytes((Join-Path $Next 'CLARK-RootCA.cer'), $certificate.RawData)
+        # The public download directory follows the atomic caddy switch and its
+        # read-only service ACL. GUI-only updates replace www independently.
+        $public = [IO.Directory]::CreateDirectory((Join-Path $Next 'caddy/trust'))
+        [IO.File]::WriteAllBytes((Join-Path $public.FullName 'CLARK-RootCA.cer'), $certificate.RawData)
     } finally { $certificate.Dispose() }
     Copy-Item -LiteralPath $trustScript -Destination $Next
+}
+
+function Get-RootLink([string] $ServerName, [string] $Pin, [int] $Port = 80) {
+    # Test the local service, including Host filtering and the exact DER bytes.
+    # Never resolve the classroom name through a proxy or follow a redirect.
+    $request = [Net.HttpWebRequest]::Create("http://127.0.0.1:$Port/CLARK-RootCA.cer")
+    $request.Host = $ServerName
+    $request.Proxy = $null
+    $request.AllowAutoRedirect = $false
+    $request.Timeout = 5000
+    $request.ReadWriteTimeout = 5000
+    $response = $request.GetResponse()
+    try {
+        if ($response.StatusCode -ne [Net.HttpStatusCode]::OK -or
+            $response.ContentLength -le 0 -or $response.ContentLength -gt 128KB -or
+            (Get-FileHash -InputStream ($response.GetResponseStream()) -Algorithm SHA256).Hash -ine $Pin) {
+            throw 'Проверьте доступность и отпечаток открытого сертификата CLARK.'
+        }
+    } finally { $response.Dispose() }
+    return "https://y26084670-blip.github.io/clark-editor/ClarkServerInstall.html#trust=$ServerName&sha256=$Pin"
+}
+
+function Show-RootLink([string] $ServerName, [string] $Pin) {
+    try {
+        $svc = Get-ClarkService 'ClarkCaddy'
+        if (!(Get-NetTCPConnection -State Listen -LocalPort 80 -OwningProcess $svc.ProcessId -ErrorAction Stop)) {
+            throw 'TCP 80'
+        }
+        $link = Get-RootLink $ServerName $Pin
+    } catch {
+        Write-Warning 'Выдача сертификата на TCP 80 не прошла проверку. Используйте ручной способ.'
+        return
+    }
+    Write-Host 'Разрешите входящий TCP 80 только из сети класса. Передайте ссылку доверенным каналом:'
+    Write-Host $link
 }
 
 function Install-ServerTrust([string] $Root, [string] $Expected) {
@@ -550,16 +600,28 @@ function Test-CaddyConfig([string] $Exe, [string] $Text, [switch] $AdaptOnly) {
     } finally { $proc.Dispose() }
 }
 
-function New-SiteConfig([string] $Secret) {
+function New-SiteConfig([string] $Secret, [string] $Current, [bool] $ServeRoot = $true) {
     $text = $template.Replace('__HOST__', $DnsName).Replace('__BASE__', $base.Replace('\', '/')).Replace('__SECRET__', $Secret)
-    if ($autoTls -and $DnsName -ieq 'localhost') { $text = $text.Replace("https://$DnsName, https://localhost", 'https://localhost') }
-    return $text
+    if (!$autoTls) { return $text }
+    $marker = $text.IndexOf('# CLARK HTTP ROOT', [StringComparison]::Ordinal)
+    if ($marker -lt 0) { throw 'Проверьте шаблон Caddyfile.auto в комплекте.' }
+    $https = $text.Substring(0, $marker).TrimEnd() + "`n"
+    if ($DnsName -ieq 'localhost') { $https = $https.Replace("https://$DnsName, https://localhost", 'https://localhost') }
+    $desired = if ($ServeRoot -and $DnsName -ine 'localhost') { $text } else { $https }
+    if ($PSBoundParameters.ContainsKey('Current')) {
+        # Upgrade only the stock auto site. Keep a customized Caddyfile intact.
+        $existing = $Current.Replace("`r`n", "`n").TrimEnd()
+        if ($existing -ceq $desired.Replace("`r`n", "`n").TrimEnd()) { return $Current }
+        if ($existing -cne $https.Replace("`r`n", "`n").TrimEnd() -and
+            $existing -cne $text.Replace("`r`n", "`n").TrimEnd()) { return $Current }
+    }
+    return $desired
 }
 
-function Assert-ConfiguredTls {
+function Assert-ConfiguredTls([bool] $ServeRoot = $true) {
     if ($autoTls) {
         # validate provisions the CA even without starting a listener.
-        $test = if ($UseCurrent) { [IO.File]::ReadAllText("$caddy\Caddyfile") } else { New-SiteConfig ('0' * 64) }
+        $test = if ($UseCurrent) { $plannedConfig } else { New-SiteConfig ('0' * 64) -ServeRoot $ServeRoot }
         Test-CaddyConfig $CaddyExe $test -AdaptOnly
         return
     }
@@ -610,7 +672,7 @@ function Copy-ClarkPrograms([string] $Next) {
         foreach ($part in 'web','worker') {
             Copy-Item -LiteralPath "$base\$part\appsettings.json" -Destination "$Next\$part"
         }
-        $config = [IO.File]::ReadAllText("$caddy\Caddyfile")
+        $config = $plannedConfig
     } else {
         $bytes = [byte[]]::new(32)
         $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
@@ -629,7 +691,7 @@ function Copy-ClarkPrograms([string] $Next) {
         if ($autoTls) { $gateway.CertificateMode = 'auto' }
         $settings | Add-Member -NotePropertyName Caddy -NotePropertyValue $gateway
         [IO.File]::WriteAllText("$Next\web\appsettings.json", ($settings | ConvertTo-Json -Depth 8), $utf8)
-        $config = New-SiteConfig $secret
+        $config = New-SiteConfig $secret -ServeRoot $serveRoot
     }
     if ($byStation) { [IO.File]::WriteAllBytes("$Next\web\workstations.json", $tableBytes) }
 
@@ -683,7 +745,7 @@ function Set-ServerPermissions([string] $Next) {
     }
 }
 
-function Assert-SettingsUnchanged([string] $Next) {
+function Assert-SettingsUnchanged([string] $Next, [string] $OriginalConfig) {
     $paths = @('web\appsettings.json','worker\appsettings.json')
     if (!$autoTls) { $paths += @('caddy\server.pem','caddy\server.key') }
     if ($byStation) { $paths += 'web\workstations.json' }
@@ -693,7 +755,8 @@ function Assert-SettingsUnchanged([string] $Next) {
             throw "Во время обновления изменился $file. Повторите запуск."
         }
     }
-    if ([IO.File]::ReadAllText((Join-Path $base 'caddy/Caddyfile')) -cne [IO.File]::ReadAllText((Join-Path $Next 'caddy/Caddyfile'))) {
+    if (!$OriginalConfig) { $OriginalConfig = [IO.File]::ReadAllText((Join-Path $Next 'caddy/Caddyfile')) }
+    if ([IO.File]::ReadAllText((Join-Path $base 'caddy/Caddyfile')) -cne $OriginalConfig) {
         throw 'Во время обновления изменился Caddyfile. Повторите запуск.'
     }
 }
@@ -706,7 +769,7 @@ function Resume-PreviousServices {
     }
 }
 
-function Invoke-ServerUpgrade {
+function Invoke-ServerUpgrade([string] $OriginalConfig) {
     $parts = @('web','worker','caddy','www','Update-ClarkGui.ps1','.clark-install.json')
     $trust = $null
     if ($autoTls) {
@@ -740,7 +803,7 @@ function Invoke-ServerUpgrade {
                 Resume-PreviousServices
                 return 'Deferred'
             }
-            if ($UseCurrent) { Assert-SettingsUnchanged $next }
+            if ($UseCurrent) { Assert-SettingsUnchanged $next $OriginalConfig }
         }
         if (!$installed -and !(Test-Path -LiteralPath $jobs)) { [void] (New-Item -ItemType Directory -Path $jobs) }
         if ($autoTls -and $freshCa -and !(Test-NewAuthority $base $false $null)) {
@@ -801,8 +864,29 @@ function Invoke-ServerUpgrade {
 }
 
 $utf8 = [Text.UTF8Encoding]::new($false)
+$serveRoot = $false
+if ($autoTls -and $DnsName -ine 'localhost') {
+    try {
+        $listeners = @(Get-NetTCPConnection -State Listen -ErrorAction Stop)
+        $serveRoot = Test-RootPortAvailable $registered $listeners
+    } catch { $serveRoot = $false }
+    if (!$serveRoot) {
+        Write-Warning 'TCP 80 занят или недоступен. HTTPS сохраняется. Передайте сертификат вручную или освободите порт и повторите установку.'
+    }
+}
+$originalConfig = $plannedConfig = $null
+if ($UseCurrent) {
+    $originalConfig = $plannedConfig = [IO.File]::ReadAllText("$caddy\Caddyfile")
+    if ($autoTls) {
+        $plannedConfig = New-SiteConfig $live.Caddy.ProxySecret -Current $originalConfig -ServeRoot $serveRoot
+        if ($serveRoot -and !$plannedConfig.Contains('# CLARK HTTP ROOT')) {
+            $serveRoot = $false
+            Write-Warning 'Сохранён нестандартный Caddyfile. Используйте ручную передачу сертификата.'
+        }
+    }
+}
 if ($CheckOnly) {
-    Assert-ConfiguredTls
+    Assert-ConfiguredTls $serveRoot
     if ($installed -and !(Test-QueueIdle "$PSScriptRoot\JobServer.exe" $database)) { return 'Deferred' }
     Write-Host 'Комплект, настройки и условия установки проверены. Изменения не вносились.'
     return
@@ -816,7 +900,7 @@ if (Test-Path -LiteralPath $lockPath) { [void] (Get-PlainPath $lockPath) }
 $guard = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None')
 try {
     if ($installed -and $previous -and $BundleSha256 -and $previous.bundleSha256 -eq $BundleSha256 -and
-        !$Repair -and !$ApplyConfig) {
+        !$Repair -and !$ApplyConfig -and $plannedConfig -ceq $originalConfig) {
         if ($autoTls) {
             $trust = Install-ServerTrust $base $priorPin
             $trust.Certificate.Dispose()
@@ -828,13 +912,15 @@ try {
             if ($Repair) { Restore-QueueWorker }
             return 'Deferred'
         }
-        $result = Invoke-ServerUpgrade
+        $result = Invoke-ServerUpgrade $originalConfig
         if ($result -eq 'Deferred') { return 'Deferred' }
     }
     if (Test-Path -LiteralPath $pending) { [IO.File]::Delete($pending) }
 } finally { $guard.Dispose() }
 if ($autoTls) {
-    Write-Host "SHA-256 корня CLARK: $(Get-AuthorityPin $base)"
+    $rootPin = Get-AuthorityPin $base
+    Write-Host "SHA-256 корня CLARK: $rootPin"
+    if ($serveRoot) { Show-RootLink $DnsName $rootPin }
     Write-Host "Файлы для рабочих мест: $base\CLARK-RootCA.cer и $base\Install-ClarkTrust.ps1"
     if ($DnsName -ine 'localhost') {
         Write-Host 'На этом ПК: https://localhost/clark-editor/ и https://localhost/clark-viewer/'

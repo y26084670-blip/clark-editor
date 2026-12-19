@@ -1,6 +1,7 @@
 ﻿#Requires -Version 5.1
 # Exercise the real validation, queue barriers and file switch. Services, ACLs
-# and the HTTP endpoint are simulated; no system services or tasks are changed.
+# and the job API are simulated. With -CaddyExe, exercise the real certificate
+# download on an ephemeral loopback port. No system services or tasks are changed.
 param([string] $CaddyExe)
 Set-StrictMode -Version Latest
 $autoTls = $false
@@ -44,6 +45,75 @@ function Test-QueueIdle($Exe, $Database) {
 }
 function Stop-ClarkService([string] $Name) { $events.Add("stop-$Name") }
 function Start-ClarkService([string] $Name) { $events.Add("start-$Name") }
+
+function Test-RootDownload([string] $Config, [string] $Site) {
+    # Run only the production HTTP block. Never bind 80, 443 or an external interface.
+    Add-Type -AssemblyName System.Net.Http
+    $probe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    try { $probe.Start(); $port = $probe.LocalEndpoint.Port } finally { $probe.Stop() }
+    $http = $Config.Substring($Config.IndexOf('# CLARK HTTP ROOT'))
+    $siteHeader = ':80 {'
+    Check ($http.Contains($siteHeader)) 'classroom HTTP listener present'
+    $http = $http.Replace($siteHeader, ":$port {`n    bind 127.0.0.1")
+    $http = "{`n    admin off`n    persist_config off`n    auto_https off`n}`n`n$http"
+    $info = [Diagnostics.ProcessStartInfo]::new($CaddyExe, 'run --config - --adapter caddyfile')
+    $info.UseShellExecute = $false
+    $info.RedirectStandardInput = $true
+    $info.RedirectStandardError = $true
+    $server = [Diagnostics.Process]::Start($info)
+    try {
+        $diagnostics = $server.StandardError.ReadToEndAsync()
+        $bytes = [Text.Encoding]::UTF8.GetBytes($http)
+        $server.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+        $server.StandardInput.Close()
+        $handler = [Net.Http.HttpClientHandler]::new()
+        $handler.AllowAutoRedirect = $false
+        $handler.UseProxy = $false
+        $client = [Net.Http.HttpClient]::new($handler)
+        try {
+            $client.Timeout = [TimeSpan]::FromSeconds(5)
+            $client.BaseAddress = [Uri] "http://127.0.0.1:$port/"
+            $client.DefaultRequestHeaders.Host = 'CLASS-PC'
+            $client.DefaultRequestHeaders.Add('Origin', 'https://y26084670-blip.github.io')
+            $reply = $null
+            for ($attempt = 0; $attempt -lt 30; $attempt++) {
+                if ($server.HasExited) { throw "Caddy did not start: $($diagnostics.GetAwaiter().GetResult())" }
+                try { $reply = $client.GetAsync('/CLARK-RootCA.cer').GetAwaiter().GetResult(); break }
+                catch { if ($attempt -eq 29) { throw }; Start-Sleep -Milliseconds 100 }
+            }
+            try {
+                $expected = [IO.File]::ReadAllBytes((Join-Path $Site 'CLARK-RootCA.cer'))
+                $actual = $reply.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
+                Check ([int]$reply.StatusCode -eq 200 -and
+                    [Convert]::ToBase64String($actual) -ceq [Convert]::ToBase64String($expected)) 'HTTP serves exactly the exported DER'
+                Check ($reply.Headers.GetValues('Access-Control-Allow-Origin') -contains '*' -and
+                    $reply.Headers.CacheControl.NoStore -and $reply.Content.Headers.ContentType.MediaType -eq 'application/pkix-cert') 'public root CORS, cache and content type'
+            } finally { $reply.Dispose() }
+            $fingerprint = Get-AuthorityPin $Site
+            $url = Get-RootLink 'CLASS-PC' $fingerprint $port
+            Check ($url -ceq "https://y26084670-blip.github.io/clark-editor/ClarkServerInstall.html#trust=CLASS-PC&sha256=$fingerprint") 'installer link binds host and exported SHA-256'
+            Reject { Get-RootLink 'CLASS-PC' ('0' * 64) $port } 'no client link if served certificate differs from pin'
+            Put (Join-Path $Site 'caddy/trust/other.txt') 'not public'
+            foreach ($target in 'GET /', 'GET /api/capabilities', 'GET /clark-editor/', 'GET /other.txt', 'GET /CLARK-RootCA.cer?extra=1',
+                     'GET /CLARK-RootCA.cer/', 'GET /pki/pki/authorities/local/root.key', 'GET /Install-ClarkTrust.ps1',
+                     'POST /CLARK-RootCA.cer', 'HEAD /CLARK-RootCA.cer', 'GET /CLARK-RootCA.cer foreign.example') {
+                $method, $path, $hostOverride = $target.Split(' ')
+                $request = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::new($method), $path)
+                try {
+                    if ($hostOverride) { $request.Headers.Host = $hostOverride }
+                    $reply = $client.SendAsync($request).GetAwaiter().GetResult()
+                    try {
+                        Check ([int]$reply.StatusCode -eq 404 -and !$reply.Headers.Contains('Access-Control-Allow-Origin')) "no HTTP access or redirect for $target"
+                    } finally { $reply.Dispose() }
+                } finally { $request.Dispose() }
+            }
+        } finally { $client.Dispose() }
+    } finally {
+        if (!$server.HasExited) { $server.Kill() }
+        [void] $server.WaitForExit(5000)
+        $server.Dispose()
+    }
+}
 
 try {
     $svc = [pscustomobject]@{ State='Running'; StartName='NT SERVICE\ClarkJobApi'; PathName='D:\CLARK-Server\web\JobServer.exe --caddy' }
@@ -167,10 +237,30 @@ try {
     $DnsName = 'localhost'
     $text = New-SiteConfig ('0' * 64)
     Check ($text.Contains('https://localhost {') -and !$text.Contains('https://localhost,') -and
-        $text.Contains('skip_install_trust')) 'one localhost site and explicit trust management'
+        $text.Contains('skip_install_trust') -and !$text.Contains(':80 {')) 'one localhost site and explicit trust management'
     $DnsName = 'CLASS-PC'
     $text = New-SiteConfig ('0' * 64)
     Check ($text.Contains('https://CLASS-PC, https://localhost {') -and !$text.Contains('__BASE__')) 'classroom and local aliases'
+    $manual = New-SiteConfig ('0' * 64) -ServeRoot $false
+    Check (!$manual.Contains(':80 {') -and $manual.Contains('https://CLASS-PC')) 'manual mode keeps the TLS site'
+    $upgraded = New-SiteConfig ('0' * 64) -Current ($manual.Replace("`r`n","`n")) -ServeRoot $true
+    Check ($upgraded.Replace("`r`n","`n").TrimEnd() -ceq $text.Replace("`r`n","`n").TrimEnd()) 'add HTTP to the stock pre-upgrade configuration'
+    Check ((New-SiteConfig ('0' * 64) -Current $text -ServeRoot $false).TrimEnd() -ceq $manual.TrimEnd()) 'revert to manual mode if port becomes unavailable'
+    $custom = $manual.Replace('header X-Content-Type-Options nosniff', 'header X-Custom-Site yes')
+    Check ($custom -cne $manual -and (New-SiteConfig ('0' * 64) -Current $custom -ServeRoot $true) -ceq $custom) 'preserve operator configuration'
+    Put (Join-Path $staged 'web/workstations.json') 'web/workstations.json'
+    Put (Join-Path $staged 'caddy/Caddyfile') $upgraded
+    Put (Join-Path $base 'caddy/Caddyfile') $manual
+    Assert-SettingsUnchanged $staged $manual
+    Put (Join-Path $base 'caddy/Caddyfile') $custom
+    Reject { Assert-SettingsUnchanged $staged $manual } 'detect concurrent edits during stock Caddy upgrade'
+    Put (Join-Path $base 'caddy/Caddyfile') 'caddy/Caddyfile'
+    $proxy = @{ ClarkCaddy = @{ State = 'Running'; ProcessId = 123 } }
+    $own = [pscustomobject]@{ LocalPort=80; OwningProcess=123 }
+    $other = [pscustomobject]@{ LocalPort=80; OwningProcess=456 }
+    Check (Test-RootPortAvailable @{} @()) 'available port 80 on first install'
+    Check (Test-RootPortAvailable $proxy @($own)) 'current Caddy can rebind port 80'
+    Check (!(Test-RootPortAvailable $proxy @($own,$other))) 'foreign HTTP listener requires manual mode'
     if ($CaddyExe) {
         # Use the actual Caddy storage layout and root. Keep the system store untouched.
         $trustScript = (Resolve-Path (Join-Path $PSScriptRoot '../deployment/Install-ClarkTrust.ps1')).Path
@@ -199,6 +289,7 @@ try {
         Export-Authority $tmp
         $pin = Get-AuthorityPin $tmp
         Check ($pin -ceq (Get-FileHash -LiteralPath (Join-Path $tmp 'CLARK-RootCA.cer') -Algorithm SHA256).Hash) 'real public export and DER pin'
+        Test-RootDownload $config $tmp
         foreach ($attempt in 1,2) {
             $entry = Install-ServerTrust $tmp $pin
             try { Check ($entry.Added -eq ($attempt -eq 1)) "idempotent trust $attempt" }

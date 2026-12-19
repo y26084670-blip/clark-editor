@@ -36,3 +36,28 @@ https://__HOST__, https://localhost {
 		file_server
 	}
 }
+
+# CLARK HTTP ROOT
+:80 {
+	@publicRoot {
+		host __HOST__
+		remote_ip private_ranges
+		method GET
+		vars {http.request.orig_uri} /CLARK-RootCA.cer
+	}
+	handle @publicRoot {
+		root * "__BASE__/caddy/trust"
+		rewrite * /CLARK-RootCA.cer
+		header {
+			Access-Control-Allow-Origin *
+			Cache-Control no-store
+			Content-Disposition "attachment; filename=CLARK-RootCA.cer"
+			Content-Type application/pkix-cert
+			X-Content-Type-Options nosniff
+		}
+		file_server
+	}
+	handle {
+		respond 404
+	}
+}
