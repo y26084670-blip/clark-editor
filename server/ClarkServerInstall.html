@@ -269,11 +269,75 @@ dialog::backdrop{background:#0d213c75}#dialogHead{border-bottom:1px solid var(--
 <li>Локальный порт API <strong>5180</strong> остаётся на сервере. Открывать его для учебных ПК не нужно.</li>
 </ul>
 <p><strong>Повторный запуск.</strong> Выбор хранится в <code>%%DRIVE%%:\CLARK-Server\.clark-firewall.json</code>. Установщик проверяет свои правила и удаляет устаревшие. Если сохранённая сеть недоступна и есть другие варианты, при ручном запуске выберите сеть заново. При обновлении по расписанию (<code>-NonInteractive</code>) установщик выведет предупреждение и не откроет доступ из другой подсети. При выборе <code>0</code> прежние правила CLARK удаляются, а пропуск сохраняется.</p>
-<p>Для смены сети или возврата к автоматической настройке после пропуска запустите в PowerShell от администратора следующую команду. Параметр <code>-ApplyConfig</code> для этого не нужен. Если сервер без интернета, добавьте <code>-Offline</code>.</p>
-<pre class="powershell"><code>&amp; '%%DRIVE%%:\ClarkServerInstall\Install-ClarkServer.ps1' -SelectNetwork</code></pre>
-<p><strong>Если связи нет.</strong> Проверьте адрес сервера и профиль сети. При профиле <code>Public</code> обратитесь к администратору сети. Если доменная политика запрещает локальные правила, попросите администратора создать правила централизованно с теми же ограничениями.</p>
-<pre class="powershell"><code>Get-NetConnectionProfile | Select-Object InterfaceAlias, NetworkCategory
-Get-NetIPConfiguration</code></pre>
+<h4 id="firewall-retry">Повторный запуск установщика на сервере</h4>
+<div data-firewall="retry">
+<p><strong>Сервер уже установлен.</strong> Сохраните актуальный <code>Install-ClarkServer.ps1</code> из <a href="#download-server">серверной поставки</a> в прежней папке на том же диске. Оставьте службы запущенными. Настройки, таблица рабочих мест, очередь и сертификаты сохранятся. Для проверки и настройки правил ключи <code>-Repair</code> и <code>-ApplyConfig</code> не требуются.</p>
+<p>Откройте Windows PowerShell 5.1 x64 от имени администратора. С интернетом достаточно запуска без параметров. Без интернета положите рядом свежие <code>CLARK-Server.zip</code> и <code>CLARK-Server.zip.sha256</code> одного выпуска и используйте <code>-Offline</code>. Команда учитывает выбранный режим мастера.</p>
+<pre class="powershell"><code>Set-Location -LiteralPath '%%DRIVE%%:\ClarkServerInstall'
+.\Install-ClarkServer.ps1%%OFFLINE%%</code></pre>
+<p>При наличии обновления установщик применит его. Если очередь занята и обновление отложено с кодом <code>3</code>, дождитесь окончания расчётов и повторите запуск. Даже после сообщения «Этот комплект уже установлен. Службы проверены» установщик проверит и повторно настроит свои правила.</p>
+<p><strong>Что должно появиться на шаге [4/4].</strong> Сверьте имя адаптера, IP, подсеть и профиль. Ожидается «Правило CLARK-HTTPS настроено для TCP 443». При работающей выдаче корня также ожидается «Правило CLARK-RootCA настроено для TCP 80». Ссылка на сертификат подтверждает выдачу файла на самом сервере. <a href="#firewall-client">Проверьте доступ с учебного ПК</a>.</p>
+<p>Если в конце старый скрипт предлагает только копирование файлов, обновите сам <code>Install-ClarkServer.ps1</code>. Загрузка сертификата по ссылке и ручной перенос описаны на <a href="#trust">этапе 7</a>.</p>
+</div>
+<p>При смене адаптера или после выбора <code>0</code> запустите явный выбор сети. Ключ <code>-SelectNetwork</code> показывает только подходящие варианты. Если их нет, сначала проверьте подключение и профиль.</p>
+<pre class="powershell"><code>&amp; '%%DRIVE%%:\ClarkServerInstall\Install-ClarkServer.ps1'%%OFFLINE%% -SelectNetwork</code></pre>
+<p>Чтобы увидеть план без изменения служб и правил, используйте <code>-CheckOnly</code>. В этом режиме выбор сети не запрашивается.</p>
+<pre class="powershell"><code>&amp; '%%DRIVE%%:\ClarkServerInstall\Install-ClarkServer.ps1'%%OFFLINE%% -CheckOnly</code></pre>
+<h4 id="firewall-network">Нет подходящей подсети. Проверка адаптера и профилей</h4>
+<div data-firewall="network">
+<p><strong>«Нет подходящей подсети».</strong> Службы могут уже работать, но установщик не нашёл сеть для правил CLARK. В этом случае он не создаёт разрешений и снимает свои прежние правила. Повторный запуск с <code>-SelectNetwork</code> поможет после устранения причины.</p>
+<p>Выполните на сервере от администратора. Сопоставьте строки по номеру <code>ifIndex</code> / <code>InterfaceIndex</code>.</p>
+<pre class="powershell"><code>Get-NetAdapter | Format-Table ifIndex, Name, Status
+Get-NetConnectionProfile | Format-Table InterfaceIndex, InterfaceAlias, NetworkCategory
+Get-NetIPAddress -AddressState Preferred |
+  Format-Table InterfaceIndex, IPAddress, PrefixLength, SkipAsSource</code></pre>
+<p>У адаптера класса ожидается <code>Up</code>, один профиль <code>Private</code> или <code>DomainAuthenticated</code> и адрес с <code>SkipAsSource = False</code>. Например, <code>192.168.10.5</code> при <code>PrefixLength = 24</code> даёт подсеть <code>192.168.10.0/24</code>. Адреса <code>127.*</code>, <code>::1</code>, <code>169.254.*</code>, <code>fe80::/10</code> и префиксы одного узла <code>/32</code> для IPv4 или <code>/128</code> для IPv6 не подходят.</p>
+<p>Если нужного адреса нет, проверьте кабель или Wi-Fi и получение адреса в сети класса. При <code>Public</code> уточните у администратора, допустим ли частный профиль именно для этой сети. Не переводите в частный профиль незнакомую сеть.</p>
+<p><strong>«Профиль … допускает более широкий доступ».</strong> Установщик проверяет все три профиля брандмауэра. Их перечисление не означает, что все они активны. Категорию подключённой сети показывает <code>Get-NetConnectionProfile</code>. Для доменной сети смотрите строку <code>Domain</code>.</p>
+<pre class="powershell"><code>Get-NetFirewallProfile -PolicyStore ActiveStore |
+  Format-List Name, Enabled, DefaultInboundAction, AllowLocalFirewallRules, AllowInboundRules</code></pre>
+<p>Для ограничения доступа ожидаются <code>Enabled = True</code> и <code>DefaultInboundAction = Block</code>. Предупреждение означает <code>Enabled = False</code> или <code>DefaultInboundAction = Allow</code>. В этом случае правила CLARK сами по себе не ограничивают доступ подсетью. Если <code>AllowLocalFirewallRules</code> или <code>AllowInboundRules</code> равно <code>False</code>, согласуйте настройки с администратором. При стороннем брандмауэре проверьте и его правила.</p>
+</div>
+<h4 id="firewall-rules">Действующие правила брандмауэра на сервере</h4>
+<div data-firewall="rules">
+<p>Запустите блок целиком в PowerShell от администратора. Для каждого правила он покажет программу, интерфейс, адреса и порт из действующей политики Windows.</p>
+<pre class="powershell"><code>$rules = @(Get-NetFirewallRule -PolicyStore ActiveStore -ErrorAction Stop |
+  Where-Object { $_.Group -eq 'CLARK Server' -and $_.Name -in 'CLARK-HTTPS','CLARK-RootCA' })
+if (!$rules.Count) { Write-Warning 'Действующие правила CLARK не найдены.' }
+$rules | ForEach-Object {
+  $ports = $_ | Get-NetFirewallPortFilter
+  $ip = $_ | Get-NetFirewallAddressFilter
+  [pscustomobject]@{
+    Name           = $_.Name
+    Enabled        = $_.Enabled
+    Direction      = $_.Direction
+    Action         = $_.Action
+    Profile        = $_.Profile
+    Protocol       = $ports.Protocol
+    LocalPort      = $ports.LocalPort
+    LocalAddress   = $ip.LocalAddress
+    RemoteAddress  = $ip.RemoteAddress
+    InterfaceAlias = ($_ | Get-NetFirewallInterfaceFilter).InterfaceAlias
+    Program        = ($_ | Get-NetFirewallApplicationFilter).Program
+  }
+} | Format-List</code></pre>
+<table class="simple">
+<tr><th>Что проверить</th><th>Ожидаемый результат</th></tr>
+<tr><td>CLARK-HTTPS</td><td>TCP 443 для Editor, Viewer и API</td></tr>
+<tr><td>CLARK-RootCA</td><td>TCP 80 только при выдаче открытого сертификата</td></tr>
+<tr><td>Enabled, Direction, Action</td><td><code>True</code>, <code>Inbound</code>, <code>Allow</code></td></tr>
+<tr><td>Profile</td><td><code>Domain</code> и <code>Private</code>, без <code>Public</code></td></tr>
+<tr><td>LocalAddress, RemoteAddress</td><td>Выбранная подсеть класса, например <code>192.168.10.0/24</code>. Значение <code>Any</code> не подходит.</td></tr>
+<tr><td>InterfaceAlias</td><td>Выбранный адаптер, например Ethernet</td></tr>
+<tr><td>Program</td><td><code>%%DRIVE%%:\CLARK-Server\caddy\caddy.exe</code></td></tr>
+</table>
+<p>Входящего правила CLARK для TCP 5180 быть не должно. Если правила не найдены, проверьте <a href="#firewall-network">профиль и адрес адаптера</a>, предупреждения на шаге [4/4] и журнал в <code>%%DRIVE%%:\ClarkServerInstall\logs</code>. Сторонние разрешения и запреты могут изменить фактический доступ.</p>
+<p><strong>Сохранённый выбор.</strong> В файле хранятся идентификатор адаптера, сеть и подсеть либо <code>Skip = true</code> при пропуске. До первого выбора файла может не быть. Его наличие не подтверждает применение правил.</p>
+<pre class="powershell"><code>$path = '%%DRIVE%%:\CLARK-Server\.clark-firewall.json'
+if (Test-Path -LiteralPath $path) {
+  Get-Content -LiteralPath $path -Encoding UTF8
+} else { 'Выбор сети ещё не сохранён.' }</code></pre>
+</div>
 <p><strong>Ручная проверка и настройка.</strong> На сервере откройте <code>wf.msc</code> → «Правила для входящих подключений». Сверьте программу, протокол TCP, локальный порт, профиль и область действия. Установщик предупреждает о сторонних правилах, которые могут разрешать более широкий доступ, и оставляет их без изменений. Проверьте их с администратором.</p>
 <p>При ручной настройке создайте отдельное правило для каждого нужного порта. Укажите путь к <code>caddy.exe</code> из этой установки, локальный адрес сервера на выбранном адаптере и только подсеть класса в поле удалённых IP-адресов. Разрешите подключение только в частном и доменном профилях. Для проверки выполните <a href="#client-check">тест на учебном ПК</a>.</p>
 <h2 id="first-job">4. Действия после установки</h2>
@@ -334,9 +398,21 @@ Invoke-RestMethod https://localhost/api/capabilities</code></pre>
 ]</code></pre>
 <p>Замените адрес примера постоянным IP-адресом <strong>учебного ПК</strong> или укажите вместо <code>ip</code> поле <code>dns</code> с именем этого ПК, которое разрешается на сервере. <a href="#apply-table">Проверьте и примените копию таблицы</a>. Изменения вступят в силу при следующем запросе без перезапуска служб. Перед сменой группы задайте <a href="#change-lesson">новое занятие</a>.</p>
 <h3 id="client-check">4.3. На каждом учебном ПК проверить соединение и настроить доверие</h3>
-<p>Вместо <code>%%HOST%%</code> укажите имя сервера из адресов, которые вывел установщик. На учебном ПК <code>localhost</code> указывает на сам учебный ПК.</p>
-<pre class="powershell"><code>Test-NetConnection -ComputerName %%HOST%% -Port 443</code></pre>
-<p>Убедитесь, что <code>RemoteAddress</code> соответствует адресу сервера и <code>TcpTestSucceeded</code> равно <code>True</code>. При ошибке проверьте разрешение имени и <a href="#firewall">правило брандмауэра сервера</a> для входящих подключений из сети класса на TCP 443. Порт 5180 используется только внутри сервера.</p>
+<h4 id="firewall-client">Проверка портов с учебного ПК</h4>
+<div data-firewall="client">
+<p>Откройте обычное окно PowerShell <strong>на другом ПК в подсети класса</strong>. Проверьте имя <code>%%HOST%%</code> по выводу установщика. На клиенте <code>localhost</code> указывает на сам клиент. Проверку TCP можно выполнить до установки доверия.</p>
+<pre class="powershell"><code>Test-NetConnection -ComputerName %%HOST%% -Port 443
+Test-NetConnection -ComputerName %%HOST%% -Port 80
+Test-NetConnection -ComputerName %%HOST%% -Port 5180</code></pre>
+<p>Во всех трёх ответах сверьте <code>RemoteAddress</code> с IP сервера на выбранном интерфейсе. Если адрес неверен или имя не разрешилось, сначала проверьте DNS. Результат подключения смотрите в поле <code>TcpTestSucceeded</code>.</p>
+<table class="simple">
+<tr><th>Порт</th><th>Ожидаемый результат с учебного ПК</th></tr>
+<tr><td>443</td><td><code>True</code> для HTTPS. При <code>False</code> проверьте службу ClarkCaddy и правило CLARK-HTTPS.</td></tr>
+<tr><td>80</td><td><code>True</code>, если включена выдача сертификата. При <code>False</code> используйте ручной перенос или проверьте правило CLARK-RootCA. При отключённой выдаче порт может занимать другая программа.</td></tr>
+<tr><td>5180</td><td><code>False</code> для внутреннего API. Предупреждение о неудачном подключении ожидаемо. При <code>True</code> проверьте на сервере процесс, слушающий этот порт, и правила доступа.</td></tr>
+</table>
+<p>Успех TCP означает, что порт доступен. Для TCP 80 дополнительно загрузите сертификат с проверкой SHA-256, для TCP 443 после установки доверия откройте Editor и API без предупреждения HTTPS. Для дополнительной проверки с ПК за пределами подсети, с которого разрешено провести тест, укажите тот же IP сервера. Для портов CLARK ожидается <code>False</code>.</p>
+</div>
 <h4 id="trust">Установка доверия на клиентском ПК</h4>
 <p>Инструкция подходит для <code>certificateMode = auto</code>. Если у сервера сертификат организации, следуйте <a href="#certificates">инструкции для собственного сертификата</a>. Разрешение на расчёты задаётся отдельно в <a href="#classroom">таблице рабочих мест</a>.</p>
 <div data-trust="automatic">
@@ -428,7 +504,7 @@ Invoke-RestMethod https://localhost/api/capabilities</code></pre>
 <p><a target="_blank" rel="noopener noreferrer" href="https://y26084670-blip.github.io/clark-editor/user-guide/user.html#server-jobs">Инструкция учащемуся</a> объясняет, как повторно получить результаты и запустить расчёт на своём ПК.</p>
 <h2 id="server-update">Обновить или восстановить сервер</h2>
 <p>Для автоматической настройки <a href="#firewall">брандмауэра Windows</a> и выдачи сертификата по ссылке при автоматическом HTTPS обновите серверную поставку целиком. Обновление только Editor и Viewer сохраняет прежнюю конфигурацию Caddy и правила брандмауэра.</p>
-<p>Повторите <a href="#install-caddy">команду из шага 3</a> на том же диске. Для перехода с прежней установки Caddy скачайте <a href="#download-server">новый установщик</a> в <code>%%DRIVE%%:\ClarkServerInstall</code>. Существующие каталоги и службы оставьте на месте. Если каталог или имена служб заняты другой установкой, сценарий остановится.</p>
+<p>Повторите <a href="#firewall-retry">запуск установщика</a> на том же диске. Для перехода с прежней установки Caddy скачайте <a href="#download-server">новый установщик</a> в <code>%%DRIVE%%:\ClarkServerInstall</code>. Существующие каталоги и службы оставьте на месте. Если каталог или имена служб заняты другой установкой, сценарий остановится.</p>
 <p>В сетевом режиме установщик оставляет проверенный архив и сумму рядом со скриптом. При следующем подключении к GitHub он сверяет архив с опубликованной суммой. Совпадающий архив повторно не загружается. Для автономного обновления замените архив и файл SHA-256 в <code>%%DRIVE%%:\ClarkServerInstall</code> комплектом из <code>server-current</code> и снова укажите <code>-Offline</code>. Когда такой комплект уже установлен, обычный запуск проверит службы без переустановки и при <code>auto</code> восстановит доверие на сервере, если оно отсутствует.</p>
 <p>Обычный запуск на действующем узле сохраняет очередь, результаты, рабочую таблицу и занятие, сертификаты, настройки доступа и расписание. Повторно заполнять <code>server-install.json</code> не требуется. Уже установленные более свежие версии GUI сохраняются. Решатель обновляется отдельно.</p>
 <p>Для ранее установленного сервера с собственным сертификатом сохраняется <code>external</code>. Для перехода на <code>auto</code> в режиме рабочих мест явно укажите <code>"certificateMode": "auto"</code> в <code>server-install.json</code>, подготовьте актуальную копию таблицы, выполните <code>.\Install-ClarkServer.ps1 -ApplyConfig</code> и <a href="#trust">настройте доверие</a> на клиентах. Если сервер уже использует <code>auto</code>, при штатном обновлении каталог <code>%%DRIVE%%:\CLARK-Server\pki</code> и его корень сохраняются.</p>
@@ -736,8 +812,12 @@ Invoke-RestMethod -Uri &quot;$site/api/capabilities&quot; -UseDefaultCredentials
 <td><a href="#resume-setup">Замените прежний скрипт и продолжите установку</a>. Для <code>external</code> проверьте наличие обоих файлов в <code>tlsDirectory</code>.</td>
 </tr>
 <tr class="odd">
+<td>На шаге [4/4] появилось «Нет подходящей подсети» или «Профиль … допускает более широкий доступ»</td>
+<td><a href="#firewall-network">Проверьте адаптер и профили</a>, затем <a href="#firewall-retry">повторите запуск</a> и сверьте <a href="#firewall-rules">действующие правила</a>. Наличие ссылки на сертификат не гарантирует доступ из класса.</td>
+</tr>
+<tr class="odd">
 <td>На сервере сайт работает, с учебного ПК нет соединения</td>
-<td>Сверьте IP-адрес и подсеть на обоих ПК. На сервере проверьте <a href="#firewall">выбранный интерфейс, профиль и правила брандмауэра</a>. Если сеть изменилась, запустите установщик с <code>-SelectNetwork</code>. Повторите <a href="#client-check">проверку TCP 443</a>.</td>
+<td>Сверьте IP-адрес и подсеть на обоих ПК. На сервере проверьте <a href="#firewall-network">подключение</a> и <a href="#firewall-rules">правила брандмауэра</a>. Если сеть изменилась, запустите установщик с <code>-SelectNetwork</code>. Повторите <a href="#firewall-client">проверку портов с учебного ПК</a>.</td>
 </tr>
 <tr class="even">
 <td>Сайт открывается, но сертификат не загружается</td>
@@ -1299,11 +1379,16 @@ function saveTrustRoot(){
  toast('Проверьте папку сохранения и имя CLARK-RootCA.cer.');
 }
 function guideValues(html){
- return html.replaceAll('%%DRIVE%%',disk).replaceAll('%%HOST%%',esc(clientServer()));
+ return html.replaceAll('%%DRIVE%%',disk).replaceAll('%%HOST%%',esc(clientServer())).replaceAll('%%OFFLINE%%',off?' -Offline':'');
 }
-// Use the same steps in the wizard, the searchable manual and the printed copy.
-function trustInstructions(part){
- const block=$('readme').content.querySelector(`[data-trust="${part}"]`).cloneNode(true);
+// Share the same copyable steps between the wizard, the guide and the printed copy.
+const trustInstructions=part=>instructionBlock('trust',part);
+const firewallInstructions=part=>instructionBlock('firewall',part);
+function instructionBlock(kind,part){
+ const block=$('readme').content.querySelector(`[data-${kind}="${part}"]`).cloneNode(true);
+ for(const link of block.querySelectorAll('a[href^="#"]')){
+   link.outerHTML=guide(link.getAttribute('href').slice(1),esc(link.textContent));
+ }
  for(const pre of block.querySelectorAll('pre')){
    const value=pre.textContent;
    pre.outerHTML=pre.classList.contains('address')
@@ -1380,13 +1465,15 @@ function createRows(){
  ${ps(asJSON(settings()).trim(),false,'server-install.json')}<p>Имя задаётся на этапе 3. Значение <code>auto</code> подставляет имя компьютера. Если файл попал в «Загрузки», скопируйте его с правами администратора в <code>${inst}</code>. Не перезаписывайте действующие настройки при обычном обновлении.</p><p>Caddy сам выпускает сертификаты. Папка <code>tls</code> нужна только для ${guide('certificates','внешних сертификатов')}. Также доступны ${guide('domain-caddy','доменный режим')} и ${guide('install-iis','IIS')}.</p>`],
  ['install',1,'Запустите установщик от администратора',`<p>Выполните в Windows PowerShell 5.1 x64 на сервере. При переустановке оставьте службы CLARK запущенными. Если тот же комплект уже установлен, при обычном запуске установщик проверит службы без замены файлов. ${off?'Архив и сумма должны находиться рядом с установщиком.':'Установщик проверит локальную копию и при необходимости загрузит комплект с GitHub.'}</p>
  ${ps(launch)}
+ <details class="variants" id="firewallRetry"><summary>Сервер уже установлен. Как повторить запуск и проверить результат</summary>
+ ${firewallInstructions('retry')}</details>
  <details class="variants"><summary>Предварительная проверка без установки</summary><p>Команда проверит комплект и сеть без изменения служб и правил брандмауэра. Затем выполните основную команду.</p>${ps(launch+' -CheckOnly')}</details>`],
  ['dialog',0,'Ответьте на вопросы, если они появились',`<p>Если <code>server-install.json</code> отсутствует, подтвердите имя ПК клавишей Enter или укажите выбранное имя DNS. Затем нажмите Enter для режима рабочих мест с автоматическим HTTPS. При наличии готовых настроек эти два вопроса пропускаются.</p>
  <p><b>Если PowerShell предложит выбрать сеть</b>, найдите адаптер и подсеть учебных ПК. Введите номер строки и нажмите Enter. Чтобы пропустить настройку брандмауэра, введите <code>0</code>. ${guide('firewall','Пример выбора сети')}</p>
  <details class="variants"><summary>Как выбрать сеть повторно</summary><p>Установщик запомнит сеть для обновлений. Если вы сменили адаптер или пропустили настройку, повторите запуск от администратора с <code>-SelectNetwork</code>.</p>${ps(launch+' -SelectNetwork')}</details>`],
- ['installed',2,'Дождитесь завершения шага [4/4]',`<p>Проверьте в консоли выбранную подсеть и сообщения брандмауэра. Если установщик предупредил о более широком доступе, ${guide('firewall','проверьте сторонние правила')}.</p><p>Сохраните адреса Editor и Viewer и <b>SHA-256 корня CLARK</b>. Для доверия на клиентах нужен этот отпечаток. Сумма ZIP используется только для проверки поставки.</p><p>Если в консоли появилась ссылка для клиентов, скопируйте её <b>целиком</b> вместе с <code>#trust=</code> и <code>&amp;sha256=</code>. Передайте её классу через доверенный канал. По ней откроется <button class="link" data-page="6">этап 7</button>. При недоступном порте 80 используйте ручной перенос.</p><p>При ошибке откройте <code>${inst}\\logs</code> и ${guide('diagnostics','диагностику')}. Код 3 при обновлении означает, что нужно дождаться освобождения очереди.</p>`]
+ ['installed',2,'Дождитесь завершения шага [4/4]',`<p>Проверьте в консоли выбранную подсеть и сообщения брандмауэра. При предупреждениях «Нет подходящей подсети» или «Профиль … допускает более широкий доступ» ${guide('firewall-network','проверьте адаптер и профили')}. Сверьте ${guide('firewall-rules','действующие правила')} на этапе 5.</p><p>Сохраните адреса Editor и Viewer и <b>SHA-256 корня CLARK</b>. Для доверия на клиентах нужен этот отпечаток. Сумма ZIP используется только для проверки поставки.</p><p>Если в консоли появилась ссылка для клиентов, скопируйте её <b>целиком</b> вместе с <code>#trust=</code> и <code>&amp;sha256=</code>. Сначала проверьте доступ с одного учебного ПК, затем передайте ссылку классу через доверенный канал. По ней откроется <button class="link" data-page="6">этап 7</button>. При недоступном порте 80 используйте ручной перенос.</p><p>При ошибке откройте <code>${inst}\\logs</code> и ${guide('diagnostics','диагностику')}. Код 3 при обновлении означает, что нужно дождаться освобождения очереди.</p>`]
  ]],
- ['На сервере','Проверьте службы и сайт','После успешной установки сервер уже работает. Службы запускаются автоматически при включении ПК. Окно установщика можно закрыть.','',[
+ ['На сервере','Проверьте службы, брандмауэр и сайт','После успешной установки сервер уже работает. Службы запускаются автоматически при включении ПК. Окно установщика можно закрыть.','',[
  ['running',1,'Проверьте три службы Windows',`${ps('Get-Service -Name ClarkCaddy, ClarkJobApi, ClarkJobWorker')}<p>Ожидается <code>Running</code> для каждой службы. Caddy обслуживает HTTPS, API принимает задания, Worker запускает Решатель.</p>
  <details id="maintenance" class="variants"><summary>Остановка и повторный запуск сервера</summary>
  <p>Это команды для обслуживания. Для штатной переустановки ручная остановка не требуется. Выполняйте команды отдельно в Windows PowerShell от администратора на сервере.</p>
@@ -1396,6 +1483,13 @@ function createRows(){
  <p><b>Запустить сервер.</b> Выполните после обслуживания и проверьте, что у всех трёх служб появился статус <code>Running</code>. Затем повторите проверку API ниже.</p>
  ${ps(startServer(),false,'Запуск CLARK')}
  </details>`],
+ ['firewall',2,'Проверьте брандмауэр на сервере',`
+ <p>Для сети класса ожидается правило <b>CLARK-HTTPS</b> на TCP 443. При выдаче сертификата с сервера нужно также <b>CLARK-RootCA</b> на TCP 80. Для <code>localhost</code> входящие правила не нужны.</p>
+ <details class="variants" id="firewallNetwork"><summary>Нет подходящей подсети или профиль допускает более широкий доступ</summary>
+ ${firewallInstructions('network')}</details>
+ <details class="variants" id="firewallRules"><summary>Проверить правила, порты, интерфейс и подсеть в PowerShell</summary>
+ ${firewallInstructions('rules')}</details>
+ <p class="noPrint">${guide('firewall-retry','Повторный запуск и выбор сети')} · ${guide('firewall-client','Проверка с учебного ПК')}</p>`],
  ['api',2,'Проверьте готовность к расчёту',`${ps('Invoke-RestMethod https://localhost/api/capabilities')}
  <table class="simple"><tr><th>Поле</th><th>Ожидаемое значение</th></tr><tr><td>deployment / accessMode</td><td>lan / workstation</td></tr><tr><td>isServerHost</td><td>True на сервере, False на учебном ПК</td></tr><tr><td>station</td><td>${localPlace}</td></tr><tr><td>solverInstalled, solverAvailable</td><td>True, проверьте solverVersion</td></tr><tr><td>queueAvailable, serverCalculationEnabled</td><td>True</td></tr><tr><td>authorized, canSubmit</td><td>True на сервере при работающих очереди и Решателе</td></tr><tr><td>omAvailable, omModels</td><td>Для OM нужны True и имя нужной модели в списке. Без OM доступен обычный расчёт.</td></tr><tr><td>readyCount</td><td>Число неполученных результатов. При первом запуске 0.</td></tr></table>
  <p>Сверьте место с действующей таблицей. При обновлении существующее имя места сервера сохраняется. Если в старой таблице нет <code>"local": true</code>, сервер получит отдельное место в первой аудитории. ${guide('diagnostics','Разобрать другие отклонения')}</p>
@@ -1426,14 +1520,16 @@ function createRows(){
  ['На учебном ПК',nav[6],'Сначала получите проверенный сертификат. Затем установите его для всех пользователей Windows или только для своего профиля Google Chrome или Microsoft Edge.',
  hostNote,[
  ['certificate',2,'Получите сертификат с локального сервера',`
+ <details class="variants" id="firewallClient"><summary>Проверить порты 443, 80 и 5180 с учебного ПК</summary>
+ ${firewallInstructions('client')}
+ <p class="noPrint">${guide('firewall-rules','Проверить правила на сервере')}</p></details>
  ${trustPanel()}
  <div class="printOnly">${trustInstructions('automatic')}</div>
  <details class="variants" id="manualTrust"><summary>Перенести файл и сверить SHA-256 вручную</summary>
  ${trustInstructions('files')}${trustInstructions('fingerprint')}</details>
  <details class="variants"><summary>Если сертификат не загружается</summary>
- <p>Проверьте доступ из браузера к локальной сети и имя сервера на <button class="link" data-page="2">этапе 3</button>. Обновите на сервере всю поставку CLARK. Убедитесь, что установщик вывел ссылку для клиентов. Выполните на клиенте в PowerShell проверку порта выдачи сертификата.</p>
- ${ps(`Test-NetConnection -ComputerName ${h} -Port 80`)}
- <p>При <code>TcpTestSucceeded = False</code> попросите администратора проверить ${guide('firewall','правила брандмауэра на сервере')} или перенесите файл вручную. Для собственного сертификата организации следуйте ${guide('certificates','инструкции для этого режима')}.</p></details>`],
+ <p>Проверьте разрешение на доступ к локальной сети в браузере и имя сервера. Выполните ${guide('firewall-client','проверку портов с учебного ПК')}. Убедитесь, что на сервере обновлена вся поставка CLARK и установщик вывел ссылку для клиентов.</p>
+ <p>Если TCP 80 недоступен, проверьте ${guide('firewall-rules','правила брандмауэра на сервере')} или перенесите файл вручную. Для собственного сертификата организации следуйте ${guide('certificates','инструкции для этого режима')}.</p></details>`],
  ['trust',0,'Установите доверие одним из двух способов',`
  <details class="variants trustChoice"><summary>С правами администратора · все пользователи Windows</summary><div class="toolsRow noPrint">${cmdButton('Install-ClarkTrust.ps1','Сохранить Install-ClarkTrust.ps1 из мастера','mini')}</div>${trustInstructions('admin')}</details>
  <details class="variants trustChoice"><summary>Без прав администратора · Google Chrome или Microsoft Edge</summary>${trustInstructions('browser')}</details>
@@ -1442,7 +1538,7 @@ function createRows(){
  ['student',2,'Проверьте HTTPS под обычной учётной записью',`<p>Откройте Editor, Viewer и «Состояние API» в том же профиле браузера. Все три страницы должны открыться без предупреждений HTTPS. На клиенте используйте имя <code>${h}</code>. Адрес <code>localhost</code> ведёт на сам клиент.</p>
  ${links(h)}
  ${hint('<b>Не обходите предупреждение.</b> Если оно осталось, проверьте имя в адресе, дату и время на ПК, профиль браузера и отпечаток корня. '+guide('diagnostics','Диагностика'),'warn')}
- <details class="variants"><summary>Проверить подключение по HTTPS</summary>${ps(`Test-NetConnection -ComputerName ${h} -Port 443`)}<p>Сверьте <code>RemoteAddress</code> с адресом сервера. Ожидается <code>TcpTestSucceeded = True</code>. Если порт недоступен, проверьте DNS и попросите администратора сверить ${guide('firewall','подсеть и правила брандмауэра')}.</p></details>
+ <p class="noPrint">Если страница не открывается, ${guide('firewall-client','проверьте соединение с сервером на TCP 443')}.</p>
  <p>В ответе API сверьте <code>station</code> и занятие. Для зарегистрированного места <code>authorized</code> и <code>canSubmit</code> равны <code>true</code>. Если интерфейсы открылись без предупреждений, но расчёты недоступны, проверьте <button class="link" data-page="5">таблицу рабочих мест</button>.</p>
  <details class="variants"><summary>Дополнительная проверка в PowerShell после установки для всех пользователей</summary>
  <p>PowerShell использует доверие Windows. Если вы добавили корень только в браузер, достаточно проверки API выше. Команда в этом случае может вернуть ошибку сертификата.</p>${ps('Invoke-RestMethod https://'+h+'/api/capabilities')}</details>

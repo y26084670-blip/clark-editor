@@ -186,7 +186,7 @@ Set-Location D:\ClarkServerInstall
 <a id="firewall"></a>
 ### Брандмауэр Windows и выбор сети класса
 
-Установщик по умолчанию разрешает входящие подключения к `D:\CLARK-Server\caddy\caddy.exe`
+Правила CLARK разрешают входящие подключения к `D:\CLARK-Server\caddy\caddy.exe`
 только через выбранный интерфейс из одной его подсети. При другом диске путь меняется.
 
 | Правило | Локальный порт | Назначение |
@@ -198,6 +198,27 @@ Set-Location D:\ClarkServerInstall
 локальным. По HTTP Caddy выдаёт сертификат только клиентам с адресами из
 диапазонов `private_ranges`. Если TCP 80 занят или недоступен, перенесите файл вручную.
 
+#### Повторный запуск на установленном сервере
+
+Сохраните [актуальный Install-ClarkServer.ps1](#download-server) вместо прежнего
+в папке установщика на том же диске. Останавливать службы вручную не нужно.
+В Windows PowerShell 5.1 x64 от имени администратора выполните обе команды.
+
+```powershell
+Set-Location 'D:\ClarkServerInstall'
+.\Install-ClarkServer.ps1
+```
+
+С интернетом установщик сам проверит и при необходимости обновит комплект.
+Без интернета положите рядом актуальные `CLARK-Server.zip` и `CLARK-Server.zip.sha256`
+из того же выпуска и выполните `.\Install-ClarkServer.ps1 -Offline`.
+Действующие настройки сохраняются. Параметры `-ApplyConfig` и `-Repair` не нужны.
+Даже после сообщения «Этот комплект уже установлен» установщик проверит правила.
+Если замена отложена из-за занятой очереди (код `3`), повторите запуск после её
+освобождения. Для предварительной проверки без изменения правил добавьте `-CheckOnly`.
+
+#### Выбор сети на шаге [4/4]
+
 1. Установщик учитывает активные частные (`Private`) и доменные
    (`DomainAuthenticated`) подключения. Профиль сети он не меняет. Если
    подходит одна подсеть физического адаптера, выбор автоматический.
@@ -206,13 +227,6 @@ Set-Location D:\ClarkServerInstall
    `192.168.1.10/24` и учебного ПК `192.168.1.25` выберите `192.168.1.0/24`.
    IPv4 и IPv6 в списке считаются отдельными вариантами. Введите `0`, чтобы
    удалить прежние правила CLARK и отключить их автоматическую настройку.
-   Если нужно уточнить профиль и адрес, откройте на сервере ещё одно окно PowerShell.
-
-   ```powershell
-   Get-NetConnectionProfile | Select-Object InterfaceAlias, NetworkCategory
-   Get-NetIPAddress | Select-Object InterfaceAlias, IPAddress, PrefixLength
-   ```
-
 3. Сверьте результат в консоли и [проверьте доступ с учебного ПК](#client-check).
    Установщик сохраняет выбор в `D:\CLARK-Server\.clark-firewall.json`.
    При повторном запуске он обновляет собственные правила и удаляет устаревшие.
@@ -223,6 +237,58 @@ Set-Location D:\ClarkServerInstall
 Чтобы сменить сеть или вернуться к выбору после пропуска, выполните в папке
 установщика `.\Install-ClarkServer.ps1 -SelectNetwork` без `-ApplyConfig`.
 Без интернета добавьте `-Offline`.
+
+#### Проверка сети и правил на сервере
+
+На шаге [4/4] ожидаются имя интерфейса, IP, подсеть, профиль и сообщение
+«Правило CLARK-HTTPS настроено для TCP 443». При успешной выдаче корня
+появится также «Правило CLARK-RootCA настроено для TCP 80». Сама ссылка
+на сертификат подтверждает проверку выдачи на сервере, но доступ из класса
+нужно проверить отдельно.
+
+```powershell
+Get-NetConnectionProfile | Format-Table InterfaceIndex, InterfaceAlias, NetworkCategory
+Get-NetAdapter | Format-Table ifIndex, Name, Status
+Get-NetIPAddress -AddressState Preferred |
+    Format-Table InterfaceIndex, IPAddress, PrefixLength, SkipAsSource
+Get-NetFirewallProfile -PolicyStore ActiveStore |
+    Format-List Name, Enabled, DefaultInboundAction, AllowLocalFirewallRules, AllowInboundRules
+```
+
+- **«Нет подходящей подсети».** Установщик не создаёт разрешений и удаляет
+  прежние правила CLARK, если они были.
+  По индексу найдите адаптер класса. Ожидаются `Up`, один профиль `Private` или
+  `DomainAuthenticated`, рабочий адрес с `SkipAsSource = False` и префиксом подсети.
+  Адреса `127.*`, `169.254.*`, `::1`, `fe80::/10` и префиксы `/32` для IPv4 или `/128`
+  для IPv6 не подходят. При `Public` уточните у администратора, можно ли доверять
+  именно этой сети. Не переводите общественную сеть в частную ради установки.
+  Устраните причину и повторите запуск с `-SelectNetwork`.
+- **«Профиль … допускает более широкий доступ».** Для указанного профиля
+  `Enabled = False` либо `DefaultInboundAction = Allow`. Установщик проверяет
+  все профили, включая неактивные. Для сети класса ожидаются включённый
+  брандмауэр и блокировка входящих подключений по умолчанию. При
+  `AllowLocalFirewallRules = False` или `AllowInboundRules = False` проверьте политику организации.
+  Если защитой управляет сторонний брандмауэр, проверьте ограничения и в нём.
+
+Проверьте действующие правила и их ограничения в том же окне PowerShell.
+
+```powershell
+$rules = Get-NetFirewallRule -PolicyStore ActiveStore |
+    Where-Object { $_.Group -eq 'CLARK Server' -and $_.Name -in 'CLARK-HTTPS','CLARK-RootCA' }
+if (!$rules) { Write-Warning 'Правила CLARK не найдены' }
+foreach ($rule in $rules) {
+    $rule | Format-List Name, Enabled, Direction, Action, Profile
+    $rule | Get-NetFirewallPortFilter | Format-List Protocol, LocalPort
+    $rule | Get-NetFirewallAddressFilter | Format-List LocalAddress, RemoteAddress
+    $rule | Get-NetFirewallInterfaceFilter | Format-List InterfaceAlias
+    $rule | Get-NetFirewallApplicationFilter | Format-List Program
+}
+```
+
+Ожидаются `True`, `Inbound`, `Allow`, профили `Domain` и `Private`, порты из таблицы,
+имя интерфейса класса и путь к установленному `caddy.exe`. В `LocalAddress` и
+`RemoteAddress` должна быть выбрана подсеть класса, например `192.168.1.0/24`.
+Значение `Any` для удалённых адресов допускает подключения и из других сетей.
 
 **Проверка правил вручную.** Нажмите Win+R, введите `wf.msc` и откройте
 «Правила для входящих подключений». Установщик предупреждает о найденных
@@ -315,12 +381,22 @@ Get-Content -LiteralPath D:\CLARK-Server\web\workstations.json -Encoding UTF8
 
 ```powershell
 Test-NetConnection -ComputerName CLARK01 -Port 443
+Test-NetConnection -ComputerName CLARK01 -Port 80
+Test-NetConnection -ComputerName CLARK01 -Port 5180
 ```
 
-Убедитесь, что `RemoteAddress` соответствует адресу сервера и
-`TcpTestSucceeded` равно `True`. При ошибке проверьте разрешение имени
-и [выбранную подсеть для TCP 443](#firewall) на сервере.
-Порт 5180 используется только внутри сервера.
+Сначала убедитесь, что `RemoteAddress` соответствует адресу сервера в сети класса.
+Проверьте поле `TcpTestSucceeded` для каждого порта.
+
+| TCP | Ожидаемый результат с учебного ПК |
+|---|---|
+| 443 | `True` для HTTPS. Доверие к сертификату проверяется отдельно в браузере. |
+| 80 | `True`, если включена выдача корня. Проверьте сам файл через мастер. При недоступности используйте ручной перенос. |
+| 5180 | `False`. Предупреждение о неудачном подключении ожидаемо. При `True` проверьте, какая программа открыла порт. |
+
+При ошибке проверьте разрешение имени, [профиль сети и правила сервера](#firewall).
+Для проверки ограничения по подсети повторите тесты 443 и 80 с ПК вне сети класса,
+если оттуда есть маршрут к тому же адресу сервера. Для служб CLARK ожидается `False`.
 
 <a id="trust"></a>
 #### Установить доверие к корневому сертификату CLARK

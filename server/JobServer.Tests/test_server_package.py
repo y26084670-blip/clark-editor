@@ -2,9 +2,11 @@
 import base64
 import contextlib
 import hashlib
+from html import unescape
 import io
 import json
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -92,6 +94,69 @@ class ServerPackage(unittest.TestCase):
         self.assertIn("launch+' -SelectNetwork'", html)
         self.assertIn("guide('firewall'", html)
         self.assertNotIn('Установщик не меняет правила брандмауэра', html)
+
+    def test_wizard_firewall_diagnostics(self):
+        html = (bundle.SERVER / bundle.WIZARD).read_text(encoding="utf-8")
+        blocks = dict(re.findall(r'<div data-firewall="(\w+)">(.*?)</div>', html, re.S))
+        for key in ('retry', 'network', 'rules', 'client'):
+            self.assertIn(f"firewallInstructions('{key}')", html)
+            self.assertIn(f'id="firewall-{key}"', html)
+            self.assertIn('class="powershell"', blocks[key])
+        self.assertIn(r'.\Install-ClarkServer.ps1%%OFFLINE%%', blocks['retry'])
+        self.assertIn('%%DRIVE%%', blocks['retry'])
+        for field in ('Нет подходящей подсети', 'допускает более широкий доступ',
+                      'Get-NetConnectionProfile', 'Get-NetIPAddress', 'Get-NetFirewallProfile',
+                      'SkipAsSource', 'DefaultInboundAction', 'Enabled = False'):
+            self.assertIn(field, blocks['network'])
+        for field in ('ActiveStore', 'RemoteAddress', 'LocalAddress', 'InterfaceAlias',
+                      'Get-NetFirewallApplicationFilter', 'Inbound', 'Allow', 'CLARK-HTTPS', 'CLARK-RootCA'):
+            self.assertIn(field, blocks['rules'])
+        for port, expected in ((443, 'True'), (80, 'True'), (5180, 'False')):
+            self.assertIn(f'Test-NetConnection -ComputerName %%HOST%% -Port {port}', blocks['client'])
+            self.assertIn(f'<td>{port}</td><td><code>{expected}</code>', blocks['client'])
+
+    @unittest.skipUnless(shutil.which("pwsh"), "Requires PowerShell")
+    def test_wizard_firewall_commands(self):
+        html = (bundle.SERVER / bundle.WIZARD).read_text(encoding="utf-8")
+        # Parse copied commands in both modes. Run only the read-only rule report against fixtures.
+        commands = []
+        for part in ('retry', 'network', 'rules', 'client'):
+            block = html.split(f'<div data-firewall="{part}">', 1)[1].split('</div>', 1)[0]
+            for command in re.findall(r'<pre class="powershell"><code>(.*?)</code></pre>', block, re.S):
+                command = unescape(command).replace('%%DRIVE%%', 'F').replace('%%HOST%%', 'lab-01')
+                for mode in ('', ' -Offline'):
+                    commands.append(command.replace('%%OFFLINE%%', mode))
+        check = r"""
+            $ErrorActionPreference = 'Stop'
+            $commands = [Console]::In.ReadToEnd() | ConvertFrom-Json
+            foreach ($text in $commands) { [void][scriptblock]::Create($text) }
+            function Get-NetFirewallRule($PolicyStore) {
+                if ($PolicyStore -ne 'ActiveStore') { throw 'Wrong policy store' }
+                if ($empty) { return }
+                foreach ($name in 'CLARK-HTTPS','CLARK-RootCA','Other') {
+                    [pscustomobject]@{Name=$name; Group='CLARK Server'; Enabled=$true; Direction='Inbound';
+                        Action='Allow'; Profile='Private, Domain'}
+                }
+            }
+            function Get-NetFirewallPortFilter {
+                process { [pscustomobject]@{Protocol='TCP';LocalPort=if ($_.Name -eq 'CLARK-HTTPS') {443} else {80}} }
+            }
+            function Get-NetFirewallInterfaceFilter { [pscustomobject]@{InterfaceAlias='Ethernet'} }
+            function Get-NetFirewallAddressFilter { [pscustomobject]@{LocalAddress='10.1.0.0/24';RemoteAddress='10.1.0.0/24'} }
+            function Get-NetFirewallApplicationFilter { [pscustomobject]@{Program='F:\CLARK-Server\caddy\caddy.exe'} }
+            $reports = @($commands | Where-Object { $_ -match 'Get-NetFirewallRule ' })
+            $report = [scriptblock]::Create($reports[0])
+            $empty = $false
+            $output = & $report | Out-String -Width 180
+            foreach ($expected in 'CLARK-HTTPS','CLARK-RootCA','443','80','Ethernet','10.1.0.0/24','caddy.exe') {
+                if (!$output.Contains($expected)) { throw "Missing $expected in $output" }
+            }
+            if ($output.Contains('Other')) { throw 'Unexpected rule' }
+            $empty = $true
+            if ((& $report 3>&1 | Out-String) -notmatch 'не найдены') { throw 'Missing no-rules warning' }
+        """
+        subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command", check],
+                       input=json.dumps(commands).encode(), check=True, timeout=30)
 
     def test_wizard_explains_both_queue_actions(self):
         html = (bundle.SERVER / bundle.WIZARD).read_text(encoding="utf-8")
