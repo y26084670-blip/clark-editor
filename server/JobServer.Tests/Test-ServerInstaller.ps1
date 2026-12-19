@@ -363,6 +363,30 @@ function Test-AutomatedInstaller($Script, $Source, $Staging, $Sample) {
     Check ($existing.UseCurrent -and $existing.Repair -and !$existing.ContainsKey('Workstations') -and
            !$existing.ContainsKey('Groups') -and !$existing.ContainsKey('TlsKey') -and
            !$existing.ContainsKey('CertificateMode')) 'repair retains the active configuration'
+    Check (!$existing.ContainsKey('SelectNetwork') -and !$existing.ContainsKey('NonInteractive')) 'standard upgrade uses the saved network'
+    $choose = Invoke-ClarkBundle @opts -UseCurrent -SelectNetwork
+    Check ($choose.UseCurrent -and $choose.SelectNetwork -and !$choose.ContainsKey('ApplyConfig')) 'network selection preserves server settings'
+    $quiet = Invoke-ClarkBundle @opts -UseCurrent -NonInteractive
+    Check ($quiet.UseCurrent -and $quiet.NonInteractive -and !$quiet.ContainsKey('SelectNetwork')) 'scheduled upgrade forwards non-interactive mode'
+    $plan = Invoke-ClarkBundle @opts -Settings $conf -CheckOnly -NonInteractive
+    Check ($plan.CheckOnly -and $plan.NonInteractive -and $plan.CertificateMode -eq 'auto') 'unattended preview cannot prompt for an adapter'
+    Expect-Error { Invoke-ClarkBundle @opts -UseCurrent -NonInteractive -SelectNetwork } 'network selection requires an interactive run'
+
+    # Старый комплект не знает новых ключей. Его запуск по расписанию остаётся совместимым.
+    $previous = $opts.Clone()
+    $previous.Bundle = Join-Path $Staging 'old-bundle'
+    Copy-Item -LiteralPath $unpacked -Destination $previous.Bundle -Recurse
+    [IO.File]::WriteAllText((Join-Path $previous.Bundle 'JobServer/Install-CaddyJobServer.ps1'), @'
+[CmdletBinding()]
+param($Drive, $CaddyExe, $EditorDist, $ViewerDist, $BundleSha256, [switch] $UseCurrent)
+return $PSBoundParameters
+'@)
+    $legacyRun = Invoke-ClarkBundle @previous -UseCurrent -NonInteractive
+    Check ($legacyRun.UseCurrent -and !$legacyRun.ContainsKey('NonInteractive')) 'old archive receives only supported options'
+    $rejected = $false
+    try { [void] (Invoke-ClarkBundle @previous -UseCurrent -SelectNetwork) }
+    catch { $rejected = $_.Exception.Message -like '*CLARK-Server.zip*-SelectNetwork*' }
+    Check $rejected 'explicit selection reports unsupported archive before dispatch'
 
     [IO.File]::WriteAllText($settingsFile, '{"dnsName":"clark.school.local","tlsDirectory":"tls"}')
     $legacy = Resolve-ClarkSettings $Staging -NonInteractive
@@ -447,7 +471,7 @@ try {
 [CmdletBinding()]
 param($Drive, $DnsName, $Groups, $CaddyExe, $CertificateMode, $TlsCertificate, $TlsKey, $ClientRootSha256,
       $EditorDist, $ViewerDist, $Workstations, $BundleSha256, [switch] $UseCurrent,
-      [switch] $CheckOnly, [switch] $Repair, [switch] $ApplyConfig)
+      [switch] $CheckOnly, [switch] $Repair, [switch] $ApplyConfig, [switch] $NonInteractive, [switch] $SelectNetwork)
 [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'called'), 'called')
 return $PSBoundParameters
 '@)
@@ -475,6 +499,9 @@ return $PSBoundParameters
            'ClientRootSha256' -notin $workstationSet) 'standalone workstation parameter set'
     Check ('Groups' -in $domainSet -and 'ClientRootSha256' -in $domainSet -and
            'Workstations' -notin $domainSet) 'standalone domain parameter set'
+    foreach ($set in $sets) {
+        Check ('NonInteractive' -in $set.Parameters.Name -and 'SelectNetwork' -in $set.Parameters.Name) "network options in $($set.Name) mode"
+    }
 
     # В доверенном классе для HTTPS достаточно сертификата сайта и ключа.
     $file = Join-Path $work 'workstations.json'
@@ -493,6 +520,14 @@ return $PSBoundParameters
            !$actual.ContainsKey('Groups')) 'external table without domain settings'
     Check ($actual.TlsCertificate -eq (Join-Path $tls 'server.pem') -and
            $actual.TlsKey -eq (Join-Path $tls 'server.key')) 'site TLS in workstation mode'
+    $chosen = & $entry @params -SelectNetwork
+    Check ($chosen.SelectNetwork -and !$chosen.ContainsKey('ApplyConfig')) 'unpacked installer forwards explicit network selection'
+    [IO.File]::Delete($called)
+    $params.NonInteractive = $true
+    $params.SelectNetwork = $true
+    Expect-Rejection 'unpacked installer rejects non-interactive network selection'
+    $params.Remove('SelectNetwork')
+    $params.Remove('NonInteractive')
     $params.Groups = $domain.Groups
     Expect-Rejection 'mutually exclusive modes'
     $params.Remove('Groups')

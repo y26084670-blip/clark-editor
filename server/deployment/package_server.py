@@ -137,7 +137,8 @@ def add_distribution(out, source, folder, digest, gui=None):
             parts = name.casefold().split("/")
             require(not parts[-1].endswith(CERT_EXTENSIONS) and not LOCAL_FOLDERS.intersection(parts)
                     and not {".git", "web.config", "caddyfile", "caddyfile.auto", "caddyfile.workstation",
-                             "appsettings.json", "server-install.json", "workstations.json"}.intersection(parts),
+                             "appsettings.json", "server-install.json", "workstations.json",
+                             ".clark-firewall.json"}.intersection(parts),
                     f"Unexpected file {name}")
             with z.open(item) as src, out.open(f"{folder}/{name}", "w") as dst:
                 shutil.copyfileobj(src, dst, 1024 * 1024)
@@ -236,7 +237,11 @@ def package(published, inputs, output, tag, commit, editor_version):
              "Решатель установите отдельно на тот же диск. Для первого запуска на сервере "
              "выберите доступ по рабочим местам с автоматическим HTTPS. "
              "Установщик настроит доверие на самом сервере.\n\n"
-             "Для загрузки `CLARK-RootCA.cer` разрешите TCP 80 из сети класса. Передайте ссылку "
+             "Установщик настраивает брандмауэр Windows для Caddy в выбранной подсети класса. "
+             "Если появится список, выберите номер интерфейса и подсети. Для повторного выбора "
+             "запустите установщик с `-SelectNetwork`. Для HTTPS используется TCP 443, "
+             "для выдачи `CLARK-RootCA.cer` — TCP 80.\n\n"
+             "Передайте ссылку "
              "из консоли установщика по независимому доверенному каналу. На этапе 7 мастер сверит "
              "SHA-256 из ссылки с полученным сертификатом. При недоступности HTTP перенесите файл "
              "вручную и отдельно сверьте отпечаток. Импортируйте проверенный сертификат в Chrome или Edge "

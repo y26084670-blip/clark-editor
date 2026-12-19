@@ -10,14 +10,18 @@
 укажите external, для домена — domain. Действующие настройки сохраняются
 до явного -ApplyConfig. -CheckOnly не меняет установку. -Offline использует
 CLARK-Server.zip и CLARK-Server.zip.sha256 рядом со сценарием. -Repair
-проверяет и восстанавливает установленный сервер. -NonInteractive запрещает
-вопросы. Код 3 означает отложенное обновление из-за занятой очереди.
+проверяет и восстанавливает установленный сервер. Для правил брандмауэра
+установщик предложит выбрать сеть при нескольких подходящих вариантах.
+-SelectNetwork повторяет выбор без -ApplyConfig. -NonInteractive запрещает
+вопросы и несовместим с -SelectNetwork. Код 3 означает отложенное обновление
+из-за занятой очереди.
 С -Drive используется прежняя команда из распакованного комплекта без сети.
 #>
 [CmdletBinding(DefaultParameterSetName='Automatic')]
 param(
     [Parameter(ParameterSetName='Automatic')][switch] $Offline,
-    [Parameter(ParameterSetName='Automatic')][switch] $NonInteractive,
+    [switch] $NonInteractive,
+    [switch] $SelectNetwork,
     [switch] $CheckOnly,
     [switch] $Repair,
     [switch] $ApplyConfig,
@@ -427,8 +431,10 @@ function Expand-ClarkArchive([string] $Archive, [string] $Directory) {
 
 function Invoke-ClarkBundle {
     param([string] $Bundle, [string] $Drive, [hashtable] $Settings, [string] $Sha256,
-          [switch] $CheckOnly, [switch] $Repair, [switch] $ApplyConfig, [switch] $UseCurrent)
+          [switch] $CheckOnly, [switch] $Repair, [switch] $ApplyConfig, [switch] $UseCurrent,
+          [switch] $NonInteractive, [switch] $SelectNetwork)
 
+    if ($SelectNetwork -and $NonInteractive) { throw 'Для выбора сети запустите -SelectNetwork без -NonInteractive.' }
     $bundle = Get-BundlePath $Bundle -Directory
     $install = Get-BundlePath (Join-Path $bundle 'JobServer/Install-CaddyJobServer.ps1')
     foreach ($file in 'server-bundle.json', 'JobServer/JobServer.exe', 'JobServer/Update-ClarkGui.ps1',
@@ -445,6 +451,17 @@ function Invoke-ClarkBundle {
     if ($Repair) { $options.Repair = $true }
     if ($ApplyConfig) { $options.ApplyConfig = $true }
     if ($Sha256) { $options.BundleSha256 = $Sha256 }
+    if ($NonInteractive -or $SelectNetwork) {
+        # Старые автономные комплекты не запрашивали сеть и не знали этих параметров.
+        $supported = (Get-Command -Name $install -CommandType ExternalScript).Parameters
+        if ($NonInteractive -and $supported.ContainsKey('NonInteractive')) { $options.NonInteractive = $true }
+        if ($SelectNetwork) {
+            if (!$supported.ContainsKey('SelectNetwork')) {
+                throw 'Для выбора сети нужен новый комплект CLARK-Server.zip с поддержкой -SelectNetwork.'
+            }
+            $options.SelectNetwork = $true
+        }
+    }
     $auto = if ($UseCurrent) { [IO.File]::Exists($Drive + ':\CLARK-Server\.clark-root.sha256') }
             else { $Settings.certificateMode -eq 'auto' }
     if ($auto) {
@@ -734,8 +751,9 @@ function Export-ClarkTrust([string] $Root, [string] $Folder) {
 
 function Invoke-ClarkSetup {
     param([string] $Folder, [switch] $Offline, [switch] $NonInteractive, [switch] $CheckOnly,
-          [switch] $Repair, [switch] $ApplyConfig)
+          [switch] $Repair, [switch] $ApplyConfig, [switch] $SelectNetwork)
 
+    if ($SelectNetwork -and $NonInteractive) { throw 'Для выбора сети запустите -SelectNetwork без -NonInteractive.' }
     if ($PSVersionTable.PSEdition -ne 'Desktop' -or ![Environment]::Is64BitProcess) {
         throw 'Требуется Windows PowerShell 5.1 x64.'
     }
@@ -754,7 +772,9 @@ function Invoke-ClarkSetup {
                (Test-Path -LiteralPath (Join-Path $root '.clark-install.json'))
     $maintenance = $folder -eq (Join-Path $root 'maintenance')
     if ($maintenance) {
+        if ($SelectNetwork) { throw 'Для выбора сети запустите установщик из папки администратора вне maintenance.' }
         if (!$current -or $ApplyConfig) { throw 'Из папки maintenance разрешено только обновление действующей установки.' }
+        $NonInteractive = $true
         Assert-ClarkScriptAccess $root -Directory
         Assert-ClarkScriptAccess $folder -Directory
     } elseif ($folder -eq $root -or $folder.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) {
@@ -799,6 +819,8 @@ function Invoke-ClarkSetup {
             CheckOnly = $CheckOnly
             ApplyConfig = $ApplyConfig
             Repair = $Repair
+            NonInteractive = $NonInteractive
+            SelectNetwork = $SelectNetwork
         }
         if ($CheckOnly) { Write-Host '[4/4] Проверка без установки.' }
         else { Write-Host '[4/4] Проверка компонентов и установка сервера.' }
@@ -831,7 +853,7 @@ if ($PSCmdlet.ParameterSetName -ne 'Automatic') {
         groups = $Groups
     }
     $current = !$ApplyConfig -and [IO.File]::Exists($Drive + ':\CLARK-Server\web\appsettings.json')
-    $result = Invoke-ClarkBundle $PSScriptRoot $Drive $settings -CheckOnly:$CheckOnly -Repair:$Repair -ApplyConfig:$ApplyConfig -UseCurrent:$current
+    $result = Invoke-ClarkBundle $PSScriptRoot $Drive $settings -CheckOnly:$CheckOnly -Repair:$Repair -ApplyConfig:$ApplyConfig -UseCurrent:$current -NonInteractive:$NonInteractive -SelectNetwork:$SelectNetwork
     if ($result -contains 'Deferred') { exit 3 }
     return $result
 }

@@ -12,6 +12,8 @@
 Для домена нужны -Groups и -ClientRootSha256 с отпечатком корня AD CS.
 При обновлении сохраняются действующая конфигурация и очередь. Для изменения настроек
 явно передайте -ApplyConfig. Параметр -Repair восстанавливает недостающие службы.
+Брандмауэр настраивается для одной локальной подсети. Для повторного выбора
+запустите с -SelectNetwork. В режиме -NonInteractive установщик не задаёт вопросов.
 #>
 [CmdletBinding()]
 param(
@@ -30,6 +32,8 @@ param(
     [switch] $Repair,
     [switch] $CheckOnly,
     [switch] $ApplyConfig,
+    [switch] $NonInteractive,
+    [switch] $SelectNetwork,
     [ValidatePattern('^[a-fA-F0-9]{64}$')][string] $BundleSha256
 )
 
@@ -40,6 +44,15 @@ if ($PSVersionTable.PSEdition -ne 'Desktop' -or -not [Environment]::Is64BitProce
 }
 
 $byStation = $PSCmdlet.ParameterSetName -eq 'Workstation'
+# Earlier maintenance scripts do not pass the mode to the bundle.
+if (![Environment]::UserInteractive -or [Security.Principal.WindowsIdentity]::GetCurrent().IsSystem -or
+    [Environment]::GetCommandLineArgs() -contains '-NonInteractive' -or
+    (Get-PSCallStack | Where-Object {
+        $_.Command -eq 'Invoke-ClarkSetup' -and $_.InvocationInfo.BoundParameters -and $_.InvocationInfo.BoundParameters['NonInteractive']
+    })) {
+    $NonInteractive = $true
+}
+if ($NonInteractive -and $SelectNetwork) { throw 'Для выбора сети запустите -SelectNetwork без -NonInteractive.' }
 
 function Get-PlainPath {
     param([string] $Path, [switch] $Directory)
@@ -79,7 +92,7 @@ function Get-GuiFolder {
     }
     if (Get-ChildItem -LiteralPath $folder -Recurse -Force | Where-Object {
         ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-        $_.Name -in @('server-install.json', 'Caddyfile', 'Caddyfile.workstation', 'Caddyfile.auto', 'Install-ClarkTrust.ps1', '.clark-root.sha256', 'workstations.json', 'appsettings.json', 'web.config', '.git') -or
+        $_.Name -in @('server-install.json', 'Caddyfile', 'Caddyfile.workstation', 'Caddyfile.auto', 'Install-ClarkTrust.ps1', '.clark-root.sha256', '.clark-firewall.json', 'workstations.json', 'appsettings.json', 'web.config', '.git') -or
         $_.Extension -in @('.pem', '.key', '.pfx', '.p12', '.cer', '.crt')
     } | Select-Object -First 1) { throw "В $folder обнаружена ссылка или служебный файл." }
     return $folder
@@ -138,6 +151,238 @@ function Test-RootPortAvailable($Registered, $Listeners) {
         }
     }
     return $true
+}
+
+function Get-ClarkSubnet([string] $Address, [int] $PrefixLength) {
+    $ip = $null
+    if (![Net.IPAddress]::TryParse($Address, [ref]$ip) -or [Net.IPAddress]::IsLoopback($ip)) { return }
+    $bytes = $ip.GetAddressBytes()
+    if ($PrefixLength -le 0 -or $PrefixLength -ge 8 * $bytes.Length) { return }
+    if ($bytes.Length -eq 4) {
+        if ($bytes[0] -in 0,127 -or $bytes[0] -ge 224 -or ($bytes[0] -eq 169 -and $bytes[1] -eq 254)) { return }
+    } elseif ($ip.IsIPv6Multicast -or $ip.IsIPv6LinkLocal -or $ip.IsIPv4MappedToIPv6 -or
+              $ip.Equals([Net.IPAddress]::IPv6Any)) { return }
+    for ($i = 0; $i -lt $bytes.Length; $i++) {
+        $bits = [Math]::Min(8, [Math]::Max(0, $PrefixLength - 8 * $i))
+        $bytes[$i] = [int]$bytes[$i] -band (255 -shl (8 - $bits))
+    }
+    return [Net.IPAddress]::new($bytes).ToString() + '/' + $PrefixLength
+}
+
+function Get-ClarkNetworks {
+    $profiles = @(Get-NetConnectionProfile)
+    $addresses = @(Get-NetIPAddress -AddressState Preferred)
+    $seen = @{}
+    foreach ($nic in @(Get-NetAdapter)) {
+        if ($nic.Status -ne 'Up' -or !$nic.InterfaceGuid) { continue }
+        $index = $nic.ifIndex
+        $matchesOnNic = @($profiles | Where-Object { $_.InterfaceIndex -eq $index })
+        if ($matchesOnNic.Count -ne 1) { continue }
+        $profile = $matchesOnNic[0]
+        if ($profile.NetworkCategory -notin 'Private','DomainAuthenticated') { continue }
+        # NetSecurity interprets InterfaceAlias as a wildcard pattern.
+        $alias = [string]$nic.Name
+        if (!$alias -or $alias -eq 'Any' -or [Management.Automation.WildcardPattern]::ContainsWildcardCharacters($alias)) {
+            Write-Warning "Проверьте имя интерфейса «$alias». В правилах CLARK нельзя использовать шаблоны."
+            continue
+        }
+        $id = ([guid]$nic.InterfaceGuid).ToString()
+        foreach ($ip in $addresses) {
+            if ($ip.InterfaceIndex -ne $index -or $ip.SkipAsSource) { continue }
+            $subnet = Get-ClarkSubnet $ip.IPAddress $ip.PrefixLength
+            if (!$subnet -or $seen["$id/$subnet"]) { continue }
+            $seen["$id/$subnet"] = $true
+            [pscustomobject]@{
+                Id = $id; Alias = $alias; Network = [string]$profile.Name
+                Physical = [bool]$nic.HardwareInterface; Profile = [string]$profile.NetworkCategory
+                Address = $ip.IPAddress; Subnet = $subnet
+            }
+        }
+    }
+}
+
+function Select-ClarkNetwork($Candidates, $Saved, [switch] $NonInteractive, [switch] $SelectNetwork, [switch] $CheckOnly) {
+    if (!$SelectNetwork -and $Saved -and $Saved.PSObject.Properties['Skip'] -and $Saved.Skip -eq $true) {
+        return $Saved
+    }
+    if (!$Candidates.Count) {
+        Write-Warning 'Нет подходящей подсети. Проверьте подключение и профиль Windows (Частная или Доменная сеть).'
+        return
+    }
+    if (!$SelectNetwork) {
+        if ($Saved) {
+            foreach ($item in $Candidates) {
+                if ($item.Id -eq $Saved.Id -and $item.Network -ceq $Saved.Network -and $item.Subnet -eq $Saved.Subnet) {
+                    return $item
+                }
+            }
+            Write-Warning 'Сохранённая сеть класса недоступна или её подсеть изменилась.'
+        } elseif ($Candidates.Count -eq 1 -and $Candidates[0].Physical) {
+            return $Candidates[0]
+        }
+    }
+    Write-Host 'Выберите интерфейс и подсеть учебных ПК для брандмауэра Windows.'
+    for ($i = 0; $i -lt $Candidates.Count; $i++) {
+        $c = $Candidates[$i]
+        $kind = if ($c.Physical) { '' } else { ', виртуальный' }
+        Write-Host "[$($i + 1)] $($c.Alias)$kind · $($c.Network) ($($c.Profile)) · IP $($c.Address) · подсеть $($c.Subnet)"
+    }
+    if ($NonInteractive -or $CheckOnly) {
+        Write-Warning 'Сеть не выбрана. Запустите Install-ClarkServer.ps1 -SelectNetwork в интерактивном режиме.'
+        return
+    }
+    Write-Host '[0] Пропустить автоматическую настройку и убрать ранее созданные правила CLARK.'
+    do {
+        $answer = Read-Host 'Введите номер'
+        if ($null -eq $answer) { throw 'Не удалось прочитать номер интерфейса.' }
+        $choice = 0
+    } until ([int]::TryParse($answer, [ref]$choice) -and $choice -ge 0 -and $choice -le $Candidates.Count)
+    if (!$choice) { return [pscustomobject]@{Skip=$true} }
+    return $Candidates[$choice - 1]
+}
+
+function Save-ClarkNetwork([string] $Path, $Choice) {
+    # Persist only the identity. Never read a firewall filter or executable path from disk.
+    $data = if ($Choice.PSObject.Properties['Skip']) { @{Skip=$true} }
+            else { [ordered]@{Id=$Choice.Id; Network=$Choice.Network; Subnet=$Choice.Subnet} }
+    $json = $data | ConvertTo-Json
+    $existing = Test-Path -LiteralPath $Path
+    if ($existing -and [IO.File]::ReadAllText((Get-PlainPath $Path)) -ceq $json) { return }
+    $temp = $Path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+    try {
+        [IO.File]::WriteAllText($temp, $json, [Text.UTF8Encoding]::new($false))
+        if ($existing) {
+            [IO.File]::Replace($temp, $Path, [Management.Automation.Language.NullString]::Value)
+        } else { [IO.File]::Move($temp, $Path) }
+    } finally { [IO.File]::Delete($temp) }
+}
+
+function Set-ClarkFirewallRules([string] $Program, $Network, [bool] $ServeRoot, [switch] $CheckOnly) {
+    $group = 'CLARK Server'
+    $ports = [ordered]@{'CLARK-HTTPS'=443; 'CLARK-RootCA'=80}
+    $local = @(Get-NetFirewallRule -PolicyStore PersistentStore | Where-Object { $ports.Contains($_.Name) })
+    foreach ($name in $ports.Keys) {
+        $port = $ports[$name]
+        $rule = $local | Where-Object { $_.Name -eq $name }
+        if ($rule -and $rule.Group -ne $group) {
+            Write-Warning "Правило $name принадлежит другой группе. Оно оставлено без изменений. Проверьте TCP $port в wf.msc."
+            continue
+        }
+        try {
+            if (!$Network -or ($port -eq 80 -and !$ServeRoot)) {
+                if ($rule) {
+                    if ($CheckOnly) { Write-Host "Брандмауэр Windows. При установке будет удалено правило $name." }
+                    else {
+                        Remove-NetFirewallRule -Name $name -PolicyStore PersistentStore
+                        Write-Host "Брандмауэр Windows. Удалено правило $name."
+                    }
+                }
+                continue
+            }
+            $params = @{
+                Name=$name; PolicyStore='PersistentStore'; Enabled='True'; Direction='Inbound'
+                Profile=@('Domain','Private'); Action='Allow'; Protocol='TCP'; LocalPort=$port
+                Program=$Program; InterfaceAlias=$Network.Alias
+                LocalAddress=$Network.Subnet; RemoteAddress=$Network.Subnet
+            }
+            if ($CheckOnly) {
+                $action = if ($rule) { 'проверка и обновление' } else { 'создание' }
+                Write-Host "Брандмауэр Windows. Планируется $action правила $name для TCP $port."
+                continue
+            }
+            if ($rule) { Set-NetFirewallRule @params | Out-Null }
+            else { New-NetFirewallRule @params -DisplayName $name -Group $group | Out-Null }
+            Write-Host "Брандмауэр Windows. Правило $name настроено для TCP $port."
+        } catch {
+            Write-Warning "Не удалось настроить $name. Проверьте действующие правила в wf.msc. $($_.Exception.Message)"
+        }
+    }
+}
+
+function Test-ClarkWebPort($Filter) {
+    if ($Filter.Protocol -notin 'TCP','6','Any','256') { return $false }
+    foreach ($port in $Filter.LocalPort) {
+        if ($port -in 'Any','80','443') { return $true }
+        if ($port -match '^(\d+)-(\d+)$') {
+            $lower = [int]$Matches[1]
+            $upper = [int]$Matches[2]
+            if (($lower -le 80 -and $upper -ge 80) -or ($lower -le 443 -and $upper -ge 443)) { return $true }
+        }
+    }
+    return $false
+}
+
+function Show-ClarkFirewallPolicy([string] $Program, $Network, [bool] $ServeRoot, [switch] $CheckOnly) {
+    foreach ($profile in @(Get-NetFirewallProfile -PolicyStore ActiveStore)) {
+        if ([string]$profile.Enabled -eq 'False' -or [string]$profile.DefaultInboundAction -eq 'Allow') {
+            Write-Warning "Профиль $($profile.Name) допускает более широкий доступ. Проверьте брандмауэр Windows."
+        }
+        if ($profile.Name -in 'Private','Domain' -and
+            ([string]$profile.AllowLocalFirewallRules -eq 'False' -or [string]$profile.AllowInboundRules -eq 'False')) {
+            Write-Warning "Политика профиля $($profile.Name) ограничивает применение локальных правил. Обратитесь к администратору сети."
+        }
+    }
+    $active = @(Get-NetFirewallRule -PolicyStore ActiveStore -TracePolicyStore -Direction Inbound -Action Allow -Enabled True)
+    $managed = @($active | Where-Object {
+        $_.Name -in 'CLARK-HTTPS','CLARK-RootCA' -and $_.Group -eq 'CLARK Server' -and $_.PolicyStoreSourceType -eq 'Local'
+    })
+    if ($Network -and !$CheckOnly) {
+        foreach ($name in 'CLARK-HTTPS','CLARK-RootCA') {
+            if ($name -eq 'CLARK-RootCA' -and !$ServeRoot) { continue }
+            if (!($managed | Where-Object { $_.Name -eq $name })) {
+                Write-Warning "Правило $name не найдено среди действующих локальных разрешений. Проверьте доменную политику."
+            }
+        }
+    }
+    # Other local rules and GPO can allow traffic beyond our scope. Never change them.
+    foreach ($rule in $active) {
+        if ($rule -in $managed) { continue }
+        $portFilter = $rule | Get-NetFirewallPortFilter
+        if (!(Test-ClarkWebPort $portFilter)) { continue }
+        $app = $rule | Get-NetFirewallApplicationFilter
+        if ([Environment]::ExpandEnvironmentVariables([string]$app.Program) -notin 'Any',$Program) { continue }
+        if ($app.PSObject.Properties['Package'] -and $app.Package -and $app.Package -ne 'Any') { continue }
+        $service = $rule | Get-NetFirewallServiceFilter
+        if ($service.Service -notin 'Any','ClarkCaddy') { continue }
+        $addresses = $rule | Get-NetFirewallAddressFilter
+        $interfaces = $rule | Get-NetFirewallInterfaceFilter
+        if (!$Network -or ($addresses.RemoteAddress -join ',') -ne $Network.Subnet -or
+            ($interfaces.InterfaceAlias -join ',') -ne $Network.Alias -or [string]$rule.Profile -match 'Any|Public') {
+            Write-Warning "Стороннее правило «$($rule.DisplayName)» ($($rule.Name), порт $($portFilter.LocalPort)) может разрешать доступ шире сети класса. Проверьте его в wf.msc."
+        }
+    }
+}
+
+function Sync-ClarkFirewall([string] $Root, [string] $ServerName, [bool] $ServeRoot,
+                            [switch] $NonInteractive, [switch] $SelectNetwork, [switch] $CheckOnly) {
+    $path = Join-Path $Root '.clark-firewall.json'
+    $program = Join-Path $Root 'caddy\caddy.exe'
+    $network = $null
+    try {
+        $saved = $null
+        if ($ServerName -ine 'localhost') {
+            if (!$SelectNetwork -and (Test-Path -LiteralPath $path)) {
+                $saved = Read-InstallJson $path
+                if (!$saved -or $saved -isnot [pscustomobject]) { throw "Некорректный файл $path." }
+            }
+            $candidates = @(Get-ClarkNetworks)
+            $choice = Select-ClarkNetwork $candidates $saved -NonInteractive:$NonInteractive -SelectNetwork:$SelectNetwork -CheckOnly:$CheckOnly
+            if ($choice) {
+                if ($choice.PSObject.Properties['Skip']) {
+                    Write-Host 'Автоматическая настройка пропущена. Для выбора сети запустите установщик с -SelectNetwork.'
+                } else {
+                    $network = $choice
+                    Write-Host "Брандмауэр Windows. Интерфейс $($network.Alias), IP $($network.Address), подсеть $($network.Subnet), профиль $($network.Profile)."
+                }
+                if (!$CheckOnly) { Save-ClarkNetwork $path $choice }
+            }
+        } else { Write-Host 'Для localhost входящие правила CLARK не нужны.' }
+        Set-ClarkFirewallRules $program $network $ServeRoot -CheckOnly:$CheckOnly
+    } catch {
+        Write-Warning "Автоматическая настройка брандмауэра не завершена. Проверьте правила в wf.msc и повторите с -SelectNetwork. $($_.Exception.Message)"
+    }
+    try { Show-ClarkFirewallPolicy $program $network $ServeRoot -CheckOnly:$CheckOnly }
+    catch { Write-Warning "Не удалось проверить все действующие правила брандмауэра. $($_.Exception.Message)" }
 }
 
 function Test-QueueIdle([string] $Exe, [string] $Database) {
@@ -349,19 +594,17 @@ function Get-RootLink([string] $ServerName, [string] $Pin, [int] $Port = 80) {
     return "https://y26084670-blip.github.io/clark-editor/ClarkServerInstall.html#trust=$ServerName&sha256=$Pin"
 }
 
-function Show-RootLink([string] $ServerName, [string] $Pin) {
+function Get-VerifiedRootLink([string] $ServerName, [string] $Pin) {
     try {
         $svc = Get-ClarkService 'ClarkCaddy'
         if (!(Get-NetTCPConnection -State Listen -LocalPort 80 -OwningProcess $svc.ProcessId -ErrorAction Stop)) {
             throw 'TCP 80'
         }
-        $link = Get-RootLink $ServerName $Pin
+        return Get-RootLink $ServerName $Pin
     } catch {
         Write-Warning 'Выдача сертификата на TCP 80 не прошла проверку. Используйте ручной способ.'
         return
     }
-    Write-Host 'Разрешите входящий TCP 80 только из сети класса. Передайте ссылку доверенным каналом:'
-    Write-Host $link
 }
 
 function Install-ServerTrust([string] $Root, [string] $Expected) {
@@ -885,8 +1128,10 @@ if ($UseCurrent) {
         }
     }
 }
+$firewallOptions = @{ Root=$base; ServerName=$DnsName; NonInteractive=$NonInteractive; SelectNetwork=$SelectNetwork }
 if ($CheckOnly) {
     Assert-ConfiguredTls $serveRoot
+    Sync-ClarkFirewall @firewallOptions -ServeRoot $serveRoot -CheckOnly
     if ($installed -and !(Test-QueueIdle "$PSScriptRoot\JobServer.exe" $database)) { return 'Deferred' }
     Write-Host 'Комплект, настройки и условия установки проверены. Изменения не вносились.'
     return
@@ -916,11 +1161,21 @@ try {
         if ($result -eq 'Deferred') { return 'Deferred' }
     }
     if (Test-Path -LiteralPath $pending) { [IO.File]::Delete($pending) }
+    # Reconcile the installed executable only after the services pass their checks,
+    # including no-op upgrades. A failed or deferred switch leaves firewall state intact.
+    $rootLink = $null
+    if ($autoTls) {
+        $rootPin = Get-AuthorityPin $base
+        if ($serveRoot) { $rootLink = Get-VerifiedRootLink $DnsName $rootPin }
+    }
+    Sync-ClarkFirewall @firewallOptions -ServeRoot ([bool]$rootLink)
 } finally { $guard.Dispose() }
 if ($autoTls) {
-    $rootPin = Get-AuthorityPin $base
     Write-Host "SHA-256 корня CLARK: $rootPin"
-    if ($serveRoot) { Show-RootLink $DnsName $rootPin }
+    if ($rootLink) {
+        Write-Host 'После проверки доступа из сети класса передайте ссылку доверенным каналом.'
+        Write-Host $rootLink
+    }
     Write-Host "Файлы для рабочих мест: $base\CLARK-RootCA.cer и $base\Install-ClarkTrust.ps1"
     if ($DnsName -ine 'localhost') {
         Write-Host 'На этом ПК: https://localhost/clark-editor/ и https://localhost/clark-viewer/'

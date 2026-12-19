@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
-# Exercise the real validation, queue barriers and file switch. Services, ACLs
-# and the job API are simulated. With -CaddyExe, exercise the real certificate
+# Exercise the real validation, queue barriers and file switch. Services, ACLs,
+# firewall and the job API are simulated. With -CaddyExe, exercise the real certificate
 # download on an ephemeral loopback port. No system services or tasks are changed.
 param([string] $CaddyExe)
 Set-StrictMode -Version Latest
@@ -45,6 +45,198 @@ function Test-QueueIdle($Exe, $Database) {
 }
 function Stop-ClarkService([string] $Name) { $events.Add("stop-$Name") }
 function Start-ClarkService([string] $Name) { $events.Add("start-$Name") }
+
+function Test-NetworkDiscovery {
+    function Get-NetAdapter {
+        foreach ($i in 1..4) {
+            [pscustomobject]@{
+                InterfaceGuid = [guid]::NewGuid(); ifIndex = $i; Name = "LAN$i"
+                Status = if ($i -eq 4) { 'Down' } else { 'Up' }; HardwareInterface = $true
+            }
+        }
+    }
+    function Get-NetConnectionProfile {
+        foreach ($i in 1..4) {
+            [pscustomobject]@{ InterfaceIndex=$i; Name="Room$i"; NetworkCategory=@('Private','DomainAuthenticated','Public','Private')[$i-1] }
+        }
+    }
+    function Get-NetIPAddress($AddressState) {
+        Check ($AddressState -eq 'Preferred') 'only preferred addresses used'
+        foreach ($i in 1..4) {
+            foreach ($suffix in 10,20) {
+                [pscustomobject]@{ InterfaceIndex=$i; IPAddress="10.$i.0.$suffix"; PrefixLength=24; SkipAsSource=$false }
+            }
+        }
+        [pscustomobject]@{ InterfaceIndex=1; IPAddress='172.18.0.5'; PrefixLength=16; SkipAsSource=$true }
+    }
+    $found = @(Get-ClarkNetworks)
+    Check ($found.Count -eq 2 -and $found.Subnet -contains '10.1.0.0/24' -and
+        $found.Subnet -contains '10.2.0.0/24') 'only active private and domain subnets, without duplicate addresses'
+}
+
+function Test-NetworkChoice {
+    Check ((Get-ClarkSubnet '192.168.53.244' 23) -eq '192.168.52.0/23') 'IPv4 subnet uses the actual prefix'
+    Check ((Get-ClarkSubnet '10.7.5.203' 27) -eq '10.7.5.192/27') 'IPv4 prefix can end inside the last byte'
+    Check ((Get-ClarkSubnet 'fd12:3456:789a:bcde:cdef::1' 67) -eq 'fd12:3456:789a:bcde:c000::/67') 'IPv6 subnet preserves prefix bits'
+    foreach ($ip in '0.0.0.0','127.0.0.2','169.254.1.2','224.0.0.1','::','::1','fe80::1','ff02::1') {
+        Check ($null -eq (Get-ClarkSubnet $ip 24)) "not a classroom source: $ip"
+    }
+    foreach ($prefix in -1,0,32,33) {
+        Check ($null -eq (Get-ClarkSubnet '10.1.0.10' $prefix)) "exclude invalid or host-only IPv4 /$prefix"
+    }
+    foreach ($prefix in 0,128,129) {
+        Check ($null -eq (Get-ClarkSubnet 'fd01::10' $prefix)) "exclude invalid or host-only IPv6 /$prefix"
+    }
+
+    $fakeAnswers = [Collections.Queue]::new()
+    function Read-Host($Prompt) { return $fakeAnswers.Dequeue() }
+    $lan = [pscustomobject]@{
+        Id = [guid]::NewGuid().ToString(); Alias = 'Ethernet'; Network = 'A101'
+        Subnet = '10.1.0.0/24'; Address = '10.1.0.10'; Physical = $true; Profile = 'Private'
+    }
+    $vpn = [pscustomobject]@{
+        Id = [guid]::NewGuid().ToString(); Alias = 'VPN'; Network = 'Remote'
+        Subnet = '10.5.0.0/24'; Address = '10.5.0.10'; Physical = $false; Profile = 'Domain'
+    }
+    $both = @($lan,$vpn)
+    Check ((Select-ClarkNetwork @($lan) $null).Id -eq $lan.Id) 'single physical network selected automatically'
+    Check ($null -eq (Select-ClarkNetwork @() $null -NonInteractive)) 'no candidate means no open network'
+    Check ($null -eq (Select-ClarkNetwork @($vpn) $null -NonInteractive)) 'never guess a virtual interface'
+    Check ($null -eq (Select-ClarkNetwork $both $null -NonInteractive)) 'unattended setup cannot guess between networks'
+    Check ($null -eq (Select-ClarkNetwork $both $null -CheckOnly)) 'check only does not prompt'
+    $fakeAnswers.Enqueue('2')
+    Check ((Select-ClarkNetwork $both $null).Id -eq $vpn.Id -and !$fakeAnswers.Count) 'administrator can pick the second interface'
+    [void] [IO.Directory]::CreateDirectory($work)
+    $path = Join-Path $work '.clark-firewall.json'
+    Save-ClarkNetwork $path $lan
+    $saved = Read-InstallJson $path
+    $keys = $saved.PSObject.Properties | ForEach-Object { $_.Name } | Sort-Object
+    Check (($keys -join ',') -eq 'Id,Network,Subnet') 'save network identity without executable path or alias'
+    $lan.Alias = 'Classroom'
+    $lan.Address = '10.1.0.30'
+    Check ((Select-ClarkNetwork @($vpn,$lan) $saved -NonInteractive).Id -eq $lan.Id) 'saved choice survives interface reorder, rename and DHCP renewal'
+    foreach ($key in 'Id','Network','Subnet') {
+        $changed = $saved.PSObject.Copy()
+        $changed.$key = $vpn.$key
+        Check ($null -eq (Select-ClarkNetwork @($lan) $changed -NonInteractive)) "saved $key mismatch prevents silent reassignment"
+    }
+    $fakeAnswers.Enqueue('2')
+    Check ((Select-ClarkNetwork $both $saved -SelectNetwork).Id -eq $vpn.Id -and !$fakeAnswers.Count) 'explicit choice overrides a valid saved network'
+    $fakeAnswers.Enqueue('0')
+    $skip = Select-ClarkNetwork @($lan) $saved -SelectNetwork
+    Check ($skip.Skip -and !$fakeAnswers.Count) 'operator may explicitly skip automatic firewall management'
+    Save-ClarkNetwork $path $skip
+    Check ((Select-ClarkNetwork @($lan) (Read-InstallJson $path) -NonInteractive).Skip) 'unattended setup respects the saved opt-out'
+}
+
+function Test-FirewallRules {
+    if ($PSVersionTable.PSEdition -eq 'Desktop') {
+        # Check the real NetSecurity parameter sets without writing to the system firewall.
+        Import-Module NetSecurity -Scope Local
+        foreach ($command in 'New-NetFirewallRule','Set-NetFirewallRule') {
+            $sets = (Get-Command -Name $command -Module NetSecurity).ParameterSets
+            $valid = @($sets | Where-Object {
+                $names = $_.Parameters.Name
+                $required = @('Name','Enabled','PolicyStore','Direction','Action','Protocol','LocalPort',
+                    'Profile','Program','InterfaceAlias','LocalAddress','RemoteAddress')
+                if ($command -eq 'New-NetFirewallRule') { $required += @('DisplayName','Group') }
+                !($required | Where-Object { $_ -notin $names })
+            })
+            Check ($valid.Count -gt 0) "NetSecurity supports required filters for $command"
+        }
+    }
+    Check (Test-ClarkWebPort @{ Protocol='TCP'; LocalPort=@('22','440-445') }) 'range includes HTTPS'
+    Check (Test-ClarkWebPort @{ Protocol='Any'; LocalPort='Any' }) 'unrestricted ports include both web ports'
+    Check (!(Test-ClarkWebPort @{ Protocol='UDP'; LocalPort='443' })) 'UDP is not TCP'
+    Check (!(Test-ClarkWebPort @{ Protocol='TCP'; LocalPort='5180' })) 'internal API port is not a public web port'
+    # All NetSecurity commands are local stubs, including when run as an administrator.
+    $fakeFirewall = @{}
+    function Get-NetFirewallRule($PolicyStore, $Name) {
+        if ($PolicyStore -ne 'PersistentStore') { throw 'Expected local rules only' }
+        $fakeFirewall.Values | Where-Object { !$Name -or $_.Name -in $Name }
+    }
+    function New-NetFirewallRule($Name,$DisplayName,$Group,$PolicyStore,$Enabled,$Profile,$Direction,$Action,
+                                 $Protocol,$Program,$InterfaceAlias,$RemoteAddress,$LocalAddress,$LocalPort) {
+        if ($Group -ne 'CLARK Server' -or !$DisplayName) { throw 'Expected a named CLARK rule' }
+        $fakeFirewall.Add($Name,[pscustomobject](@{} + $PSBoundParameters))
+    }
+    function Set-NetFirewallRule($Name,$PolicyStore,$Enabled,$Profile,$Direction,$Action,
+                                 $Protocol,$Program,$InterfaceAlias,$RemoteAddress,$LocalAddress,$LocalPort) {
+        if ($fakeFirewall[$Name].Group -ne 'CLARK Server') { throw 'Cannot change a foreign rule' }
+        foreach ($key in $PSBoundParameters.Keys) { $fakeFirewall[$Name].$key = $PSBoundParameters[$key] }
+    }
+    function Remove-NetFirewallRule($Name,$PolicyStore) {
+        if ($PolicyStore -ne 'PersistentStore' -or $fakeFirewall[$Name].Group -ne 'CLARK Server') { throw 'Unsafe removal' }
+        $fakeFirewall.Remove($Name)
+    }
+    $exe = 'D:\CLARK-Server\caddy\caddy.exe'
+    $nic = [pscustomobject]@{ Alias='Ethernet'; Subnet='10.1.0.0/24'; Profile='Private' }
+    Set-ClarkFirewallRules $exe $nic $true -CheckOnly
+    Check (!$fakeFirewall.Count) 'check only creates no firewall rules'
+    Set-ClarkFirewallRules $exe $nic $true
+    Check ($fakeFirewall.Count -eq 2 -and $fakeFirewall['CLARK-HTTPS'].LocalPort -eq 443 -and
+        $fakeFirewall['CLARK-RootCA'].LocalPort -eq 80) 'only HTTPS and public root ports'
+    foreach ($rule in $fakeFirewall.Values) {
+        Check ($rule.PolicyStore -eq 'PersistentStore' -and $rule.Enabled -eq 'True' -and
+            (($rule.Profile | Sort-Object) -join ',') -eq 'Domain,Private' -and $rule.Direction -eq 'Inbound' -and
+            $rule.Action -eq 'Allow' -and $rule.Protocol -eq 'TCP' -and $rule.Program -eq $exe -and
+            $rule.InterfaceAlias -eq $nic.Alias -and $rule.RemoteAddress -eq $nic.Subnet -and
+            $rule.LocalAddress -eq $nic.Subnet) "restricted inbound rule $($rule.Name)"
+    }
+    $nic.Alias = 'Classroom'; $nic.Subnet = '10.9.0.0/24'
+    Set-ClarkFirewallRules $exe $nic $false -CheckOnly
+    Check ($fakeFirewall.Count -eq 2 -and $fakeFirewall['CLARK-HTTPS'].InterfaceAlias -eq 'Ethernet') 'check only does not update or remove rules'
+    Set-ClarkFirewallRules $exe $nic $false
+    Check ($fakeFirewall.Count -eq 1 -and $fakeFirewall['CLARK-HTTPS'].InterfaceAlias -eq $nic.Alias -and
+        $fakeFirewall['CLARK-HTTPS'].RemoteAddress -eq $nic.Subnet) 'reconfigure HTTPS and remove stale public root rule'
+    $fakeFirewall['CLARK-RootCA'] = [pscustomobject]@{ Name='CLARK-RootCA'; Group='Other' }
+    Set-ClarkFirewallRules $exe $nic $true
+    Set-ClarkFirewallRules $exe $null $false
+    Check ($fakeFirewall.Count -eq 1 -and $fakeFirewall['CLARK-RootCA'].Group -eq 'Other') 'no network removes only installer-owned rules'
+    $fakeFirewall.Clear()
+    function Get-ClarkNetworks { $exampleNetwork }
+    function Show-ClarkFirewallPolicy {}
+    $exampleNetwork = [pscustomobject]@{
+        Id=[guid]::NewGuid().ToString(); Alias='Classroom'; Network='A101'; Subnet='10.1.0.0/24'
+        Address='10.1.0.10'; Physical=$true; Profile='Private'
+    }
+    $serverFolder = Join-Path $work 'network-test'
+    [void] [IO.Directory]::CreateDirectory($serverFolder)
+    $choiceFile = Join-Path $serverFolder '.clark-firewall.json'
+    Sync-ClarkFirewall $serverFolder 'CLASS-PC' $true -CheckOnly
+    Check (!$fakeFirewall.Count -and ![IO.File]::Exists($choiceFile)) 'preview leaves no rules or network file'
+    Sync-ClarkFirewall $serverFolder 'CLASS-PC' $true -NonInteractive
+    Check ($fakeFirewall.Count -eq 2 -and $fakeFirewall['CLARK-HTTPS'].Program -eq
+        (Join-Path $serverFolder 'caddy\caddy.exe')) 'bind to the installed proxy, not the staging directory'
+    $exampleNetwork.Subnet = '10.5.0.0/24'
+    Sync-ClarkFirewall $serverFolder 'CLASS-PC' $true -NonInteractive
+    Check (!$fakeFirewall.Count -and (Read-InstallJson $choiceFile).Subnet -eq '10.1.0.0/24') 'scheduled update cannot switch subnets'
+    $exampleNetwork.Subnet = '10.1.0.0/24'
+    Sync-ClarkFirewall $serverFolder 'CLASS-PC' $false -NonInteractive
+    Check ($fakeFirewall.Count -eq 1 -and $fakeFirewall.ContainsKey('CLARK-HTTPS')) 'restore saved network without certificate download'
+    Sync-ClarkFirewall $serverFolder 'localhost' $false -NonInteractive
+    Check (!$fakeFirewall.Count) 'local-only installation needs no incoming rules'
+}
+
+function Test-FirewallPolicy {
+    function Get-NetFirewallProfile { }
+    function Get-NetFirewallRule {
+        [pscustomobject]@{Name='foreign'; DisplayName='Test rule'; Profile='Any'; Group='other'}
+    }
+    function Get-NetFirewallPortFilter { [pscustomobject]@{Protocol='TCP'; LocalPort='443'} }
+    function Get-NetFirewallApplicationFilter { [pscustomobject]@{Program=$otherProgram} }
+    function Get-NetFirewallServiceFilter { [pscustomobject]@{Service='Any'} }
+    function Get-NetFirewallAddressFilter { [pscustomobject]@{RemoteAddress='Any'} }
+    function Get-NetFirewallInterfaceFilter { [pscustomobject]@{InterfaceAlias='Any'} }
+    $exe = 'D:\CLARK-Server\caddy\caddy.exe'
+    $nic = [pscustomobject]@{ Alias='Ethernet'; Subnet='10.1.0.0/24' }
+    $otherProgram = 'Any'
+    $report = @(Show-ClarkFirewallPolicy $exe $nic $true -CheckOnly 3>&1)
+    Check ($report.Count -eq 1 -and $report[0].ToString().Contains('foreign')) 'warn about overlapping global allow rule'
+    $otherProgram = 'C:\Other\server.exe'
+    $report = @(Show-ClarkFirewallPolicy $exe $nic $true -CheckOnly 3>&1)
+    Check (!$report.Count) 'ignore program-specific rule for an unrelated executable'
+}
 
 function Test-RootDownload([string] $Config, [string] $Site) {
     # Run only the production HTTP block. Never bind 80, 443 or an external interface.
@@ -116,6 +308,10 @@ function Test-RootDownload([string] $Config, [string] $Site) {
 }
 
 try {
+    Test-NetworkDiscovery
+    Test-NetworkChoice
+    Test-FirewallRules
+    Test-FirewallPolicy
     $svc = [pscustomobject]@{ State='Running'; StartName='NT SERVICE\ClarkJobApi'; PathName='D:\CLARK-Server\web\JobServer.exe --caddy' }
     Assert-ServiceIdentity $svc 'ClarkJobApi' $svc.PathName
     Reject { Assert-ServiceIdentity $svc 'ClarkJobApi' 'foreign.exe' } 'foreign service path is rejected'

@@ -83,6 +83,16 @@ class ServerPackage(unittest.TestCase):
                 self.assertEqual(constant("installerHashes"),
                                  [hashlib.sha256(data).hexdigest() for data in (published, lf)])
 
+    def test_wizard_firewall_selection_and_recovery(self):
+        html = (bundle.SERVER / bundle.WIZARD).read_text(encoding="utf-8")
+        instructions = html.split('<h3 id="firewall">', 1)[1].split('<h2 id="first-job">', 1)[0]
+        for expected in ('CLARK-HTTPS', 'CLARK-RootCA', 'Private', 'DomainAuthenticated',
+                         '.clark-firewall.json', '-SelectNetwork', '-NonInteractive', '5180'):
+            self.assertIn(expected, instructions)
+        self.assertIn("launch+' -SelectNetwork'", html)
+        self.assertIn("guide('firewall'", html)
+        self.assertNotIn('Установщик не меняет правила брандмауэра', html)
+
     def test_wizard_explains_both_queue_actions(self):
         html = (bundle.SERVER / bundle.WIZARD).read_text(encoding="utf-8")
         steps = html[html.index(" ['send',0,"):html.index(" ['maintain',0,")]
@@ -361,7 +371,9 @@ class ServerPackage(unittest.TestCase):
             self.assertIn(link, notes)
             self.assertIn(bundle.DOWNLOAD + "/Install-ClarkTrust.ps1", notes)
             self.assertIn("CLARK-RootCA.cer", notes)
+            self.assertIn("-SelectNetwork", notes)
             quick = z.read("START.txt").decode("utf-8-sig")
+            self.assertIn("-SelectNetwork", quick)
             self.assertIn(r".\Install-ClarkTrust.ps1", quick)
             self.assertNotRegex(quick, r"(?m)^#|<a id=|```")
             for help_file in ("START.txt", "README.md"):
@@ -399,7 +411,7 @@ class ServerPackage(unittest.TestCase):
                      "INDEX.html/child", "dir/server.key", "web.config", "dir/appsettings.json",
                      "dir/workstations.JSON", "server-install.json", "sub/CLARK-RootCA.CER",
                      "root.crt", "intermediate.der", "key.pfx", "private/backup.txt", "sub/pKI/local/data",
-                     "tls/server.cache", "Caddyfile.auto", link):
+                     "tls/server.cache", "Caddyfile.auto", "local/.clark-firewall.json", link):
             with self.subTest(path=path):
                 self.gui("viewer", extra=[path])
                 self.rejected()
