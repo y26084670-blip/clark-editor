@@ -64,6 +64,13 @@ pre{margin:0;font:13.5px/1.56 var(--mono);white-space:pre-wrap;overflow-wrap:any
 .hint{background:#f2f6fc;border-radius:8px;color:#385778;padding:11px 13px;font-size:14px;margin:12px 0 4px}
 .warn{background:#fff5e3;color:#7a4e0e}.success{background:#e8f7ef;color:#116044}.error{background:#fff0ee;color:#aa3329}
 .variants{margin:15px 0 0}.variants summary{font-weight:600;color:var(--blue);font-size:14px}details[open] summary{margin-bottom:10px}
+.trustChoice{border:1px solid var(--rule);border-radius:9px;padding:12px 14px}
+.trustChoice summary{font-size:15px}
+.trustChoice ol{margin:8px 0;padding-left:22px}
+.trustChoice li+li{margin-top:10px}
+.trustAddress{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin:5px 0 10px}
+.trustAddress code{min-width:0;overflow-wrap:anywhere}
+.trustAddress button{flex-shrink:0}
 .file{display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-bottom:1px solid #e5ebf2;padding:11px 0}.file:last-child{border:0}.file .filename{min-width:135px;margin-right:auto}.file strong{font:600 14px var(--mono);display:block}.file .small{font-size:12.5px}.file .ico{height:16px;width:16px}
 .serverSeat{margin-top:14px;display:flex;gap:14px;align-items:center;flex-wrap:wrap;background:#f1f6ff;border:1px solid #d5e5ff;border-left:4px solid var(--blue);border-radius:8px;padding:12px 14px}
 .serverSeat label{display:grid;gap:5px;font-weight:600;color:#164a99;flex:1 1 152px;min-width:0}
@@ -132,8 +139,11 @@ dialog::backdrop{background:#0d213c75}#dialogHead{border-bottom:1px solid var(--
  .printOnly .taskhead input{width:14px;height:14px;margin:0}
  .printOnly .pathbox{margin-top:8px;padding:6px 9px}
  .printOnly .file{padding:6px 0;gap:3px}.printOnly .file .filename{width:100%}.printOnly .file a{font:10.5px/1.4 var(--mono);padding:0;min-height:0;border:0;background:none;color:black}
- .printOnly .toolsRow:has(a){display:flex!important}.printOnly .toolsRow a{min-height:0;padding:2px 6px;font-size:10px}
+ .printOnly .toolsRow:has(a){display:flex!important}.printOnly .toolsRow a{display:inline-block!important;min-height:0;padding:2px 6px;font:10px/1.35 var(--mono);color:#111;overflow-wrap:anywhere}
  .printOnly .hint{padding:5px 8px}.printOnly .tag{font-size:10px}.printOnly .fields{margin:6px 0}.printOnly summary{font-weight:bold;list-style-type:none}
+ .printOnly .trustChoice{padding:5px 10px;break-inside:avoid}.printOnly .trustChoice li{break-inside:avoid}
+ .printOnly .trustChoice summary{break-after:avoid}
+ .printOnly .trustAddress{margin:2px 0 4px;break-inside:avoid}
  .printOnly .noPrint{display:none!important}.printOnly .path{font-size:13px}
 }
 </style></head>
@@ -301,17 +311,52 @@ Invoke-RestMethod https://localhost/api/capabilities</code></pre>
 <p>Вместо <code>%%HOST%%</code> укажите имя сервера из адресов, которые вывел установщик. На учебном ПК <code>localhost</code> указывает на сам учебный ПК.</p>
 <pre class="powershell"><code>Test-NetConnection -ComputerName %%HOST%% -Port 443</code></pre>
 <p>Убедитесь, что <code>RemoteAddress</code> соответствует адресу сервера и <code>TcpTestSucceeded</code> равно <code>True</code>. При ошибке проверьте разрешение имени и правило брандмауэра сервера для входящих подключений из сети класса на TCP 443. Порт 5180 используется только внутри сервера.</p>
-<h4 id="trust">Установить доверие к корневому сертификату CLARK</h4>
-<p>При <code>certificateMode = auto</code> администратор выполняет эту операцию один раз на каждом учебном ПК. Она позволяет браузеру проверить сертификат сервера. Доступ к расчётам задаётся отдельно в <a href="#classroom">таблице рабочих мест</a>.</p>
-<ol type="1">
-<li><p>Возьмите из <code>%%DRIVE%%:\ClarkServerInstall</code> на сервере только открытый корневой сертификат <code>CLARK-RootCA.cer</code> (двоичный DER) и <code>Install-ClarkTrust.ps1</code>. Скопируйте оба файла в одну защищённую папку на каждом учебном ПК. Используйте проверенную копию скрипта. Закрытые ключи остаются на сервере.</p></li>
-<li><p>Получите SHA-256 корневого сертификата <strong>по независимому доверенному каналу</strong>. Например, сверьтесь с консолью сервера лично. Если окно уже закрыто, прочитайте сохранённый отпечаток на самом сервере.</p>
-<pre class="powershell"><code>Get-Content -LiteralPath %%DRIVE%%:\CLARK-Server\.clark-root.sha256</code></pre></li>
-<li><p>На учебном ПК откройте Windows PowerShell 5.1 x64 от имени администратора в папке с двумя файлами.</p>
+<h4 id="trust">Установка доверия на клиентском ПК</h4>
+<p>Инструкция подходит для <code>certificateMode = auto</code>. Если у сервера сертификат организации, следуйте <a href="#certificates">инструкции для собственного сертификата</a>. Разрешение на расчёты задаётся отдельно в <a href="#classroom">таблице рабочих мест</a>.</p>
+<div data-trust="files">
+<p>Получите у администратора <strong>открытый корневой сертификат</strong> <code>CLARK-RootCA.cer</code> (двоичный DER) из папки <code>%%DRIVE%%:\ClarkServerInstall</code> на сервере. На клиентском ПК сохраните его в папке, защищённой от записи посторонними.</p>
+<p>Для установки с правами администратора скопируйте туда же проверенный скрипт <code>Install-ClarkTrust.ps1</code> из той же поставки. Для настройки через браузер нужен только файл <code>.cer</code>. Закрытые ключи из папки <code>pki</code> остаются на сервере.</p>
+</div>
+<div data-trust="fingerprint">
+<p><strong>На сервере</strong> найдите строку «SHA-256 корня CLARK» в выводе установщика или выполните команду.</p>
+<pre class="powershell"><code>Get-Content -LiteralPath '%%DRIVE%%:\CLARK-Server\.clark-root.sha256'</code></pre>
+<p>Если у вас нет доступа к серверу, получите эти 64 знака у администратора по независимому каналу, например по телефону. Контрольная сумма ZIP здесь не подходит.</p>
+<p><strong>На клиентском ПК</strong> откройте папку с сертификатом в Проводнике. Введите <code>powershell</code> в адресную строку и нажмите Enter. В открывшемся окне выполните команду без повышения прав.</p>
+<pre class="powershell"><code>(Get-FileHash -LiteralPath '.\CLARK-RootCA.cer' -Algorithm SHA256).Hash</code></pre>
+<p class="hint warn"><strong>Сверьте все 64 знака.</strong> Регистр букв не важен. Если отпечаток неизвестен или не совпадает, остановитесь. Не запускайте скрипт и не импортируйте сертификат.</p>
+</div>
+<p>Выберите один из двух способов. Если вы пользуетесь обоими браузерами, после установки в Windows отдельно настраивать каждый браузер обычно не требуется.</p>
+<h4 id="trust-admin">С правами администратора — для всех пользователей Windows</h4>
+<div data-trust="admin">
+<ol>
+<li>В меню «Пуск» найдите <strong>Windows PowerShell</strong> (5.1, x64) и выберите «Запуск от имени администратора».</li>
+<li>Перейдите в папку с обоими файлами. Вместо <code>C:\ClarkTrust</code> укажите путь к этой папке на клиентском ПК.
+<pre class="powershell"><code>Set-Location -LiteralPath 'C:\ClarkTrust'</code></pre></li>
+<li>Убедитесь, что в приглашении PowerShell указана нужная папка. Запустите скрипт.
 <pre class="powershell"><code>.\Install-ClarkTrust.ps1</code></pre></li>
-<li><p>Введите полученные от администратора 64 шестнадцатеричные цифры SHA-256 без пробелов. Скрипт проверит сертификат и установит доверие для всех пользователей компьютера в <code>Cert:\LocalMachine\Root</code>. При повторном запуске ожидается «Корневой сертификат CLARK уже находится в доверенных». При несовпадении SHA-256 остановитесь и проверьте источник файлов. Для запуска без диалога передайте отпечаток из консоли сервера параметром <code>-Sha256</code>. Для сертификата в другой папке укажите полный путь через <code>-CertificatePath</code>.</p></li>
+<li>По запросу введите проверенный SHA-256 без пробелов. Дождитесь сообщения «Доверие к корневому сертификату CLARK установлено» или «Корневой сертификат CLARK уже находится в доверенных».</li>
 </ol>
-<p>Доверие к этому корню распространяется на все сертификаты, выданные этим центром. Защитите <a href="#certificates">его ключи</a>. На учебном ПК повторная настройка потребуется при смене корня. Обновление сертификата сайта под тем же корнем не требует действий на клиентах.</p>
+<p>Скрипт проверяет сертификат и добавляет его в <code>Cert:\LocalMachine\Root</code>. Теперь все пользователи ПК доверяют сертификатам, выданным этим центром. Перейдите к проверке в браузере.</p>
+</div>
+<p>Для запуска без диалога передайте проверенный отпечаток параметром <code>-Sha256</code>. Для сертификата в другой папке укажите полный путь через <code>-CertificatePath</code>. Защитите <a href="#certificates">закрытые ключи центра</a> на сервере.</p>
+<h4 id="trust-browser">Без прав администратора — для профиля Google Chrome или Microsoft Edge</h4>
+<div data-trust="browser">
+<p>Выберите обычный профиль, в котором будете открывать CLARK. У каждого браузера и профиля своё хранилище. Для работы в обоих браузерах повторите эти шаги в каждом.</p>
+<ol>
+<li>Скопируйте адрес для своего браузера. Откройте новую вкладку, вставьте адрес в адресную строку (<code>Ctrl+L</code>, <code>Ctrl+V</code>) и нажмите Enter.
+<p><strong>Google Chrome</strong> · версия 134 и новее</p>
+<pre class="address"><code>chrome://certificate-manager/localcerts/usercerts</code></pre>
+<p><strong>Microsoft Edge</strong> · версия 136 и новее</p>
+<pre class="address"><code>edge://certificate-manager/localcerts/usercerts</code></pre>
+</li>
+<li>Если открылся начальный экран менеджера, выберите «Локальные сертификаты» → «Установленные вами» (Installed by you). В разделе <strong>«Доверенные сертификаты»</strong> (Trusted Certificates) нажмите «Импорт» (Import). Хранилище Windows при этом не меняется.</li>
+<li>Выберите проверенный файл <code>CLARK-RootCA.cer</code>. Подтвердите импорт. Раскройте список доверенных сертификатов и найдите добавленный корень по его SHA-256.</li>
+<li>Чтобы ограничить доверие, нажмите значок карандаша рядом с корнем, если он доступен. На вкладке «Модификации» (Modifications) в разделе «Добавление ограничений» введите подтверждённое имя сервера (здесь <code>%%HOST%%</code>) без <code>https://</code>, порта и пути. Нажмите «Добавить» и проверьте список ограничений.</li>
+</ol>
+<p>До добавления ограничений профиль доверяет всем сертификатам этого центра. Ограничение DNS включает поддомены и не ограничивает IP-адреса. Для одного фиксированного IPv4 добавьте отдельную запись в формате <code>192.168.1.10/32</code>, заменив пример адресом сервера. Для входа используйте имя из сертификата.</p>
+<p class="hint warn">Если импорт недоступен или политика организации запрещает изменение доверия, обратитесь к администратору. Если требуемое ограничение задать не удалось, удалите только что добавленный корень из этого профиля и согласуйте настройку с администратором.</p>
+</div>
+<p>При смене корневого сертификата получите новый файл и заново сверьте отпечаток. При автоматическом продлении сертификата сайта под тем же корнем повторная установка не нужна.</p>
 <h4 id="client-access">Проверить доступ под обычной учётной записью учащегося</h4>
 <p>Подставьте имя сервера вместо <code>%%HOST%%</code>. Откройте страницы в одном профиле Edge или Chrome. При предупреждении HTTPS остановитесь и <a href="#diagnostics">проверьте сертификат</a>.</p>
 <div class="scrolltable"><table>
@@ -336,7 +381,7 @@ Invoke-RestMethod https://localhost/api/capabilities</code></pre>
 </tr>
 </tbody>
 </table></div>
-<p>Для проверки из PowerShell на учебном ПК выполните команду.</p>
+<p>Если вы установили доверие в профиле браузера, проверяйте API в том же профиле. PowerShell использует доверие Windows и может по-прежнему сообщать об ошибке сертификата. После установки для всех пользователей можно дополнительно выполнить команду.</p>
 <pre class="powershell"><code>Invoke-RestMethod https://%%HOST%%/api/capabilities</code></pre>
 <p>Сверьте <code>station</code> с записью именно этого ПК. В примере ожидается <code>PC02</code>. Значения <code>authorized</code> и <code>canSubmit</code> должны быть <code>True</code>. На ПК вне таблицы оба интерфейса открываются, но оба признака равны <code>False</code>. Если место не распознано, проверьте <a href="#diagnostics">адреса и DNS</a>.</p>
 <h3 id="test-calculation">4.4. Выполнить пробный расчёт и получить результат</h3>
@@ -757,7 +802,7 @@ external:'<path d="M14 4h6v6m0-6-10 10M9 5H4v15h15v-5"/>',hand:'<path d="M8 13V4
 const ico=k=>`<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${icons[k]}</svg>`;
 document.querySelectorAll('i[data-icon]').forEach(x=>x.outerHTML=ico(x.dataset.icon));
 const release='https://github.com/y26084670-blip/clark-editor/releases/download/server-current/';
-const nav=['Папка установки','Файлы поставки','Подготовка сервера','Установка CLARK','Проверка сервера','Рабочие места','Учебные ПК','Пробный расчёт'];
+const nav=['Папка установки','Файлы поставки','Подготовка сервера','Установка CLARK','Проверка сервера','Рабочие места','Установка доверия на клиентском ПК','Пробный расчёт'];
 const defaults=()=>({page:0,checked:{},host:'AMD',room:'A101',lesson:'L01',local:'SERVER',peers:''});
 let disk='D',off=false,state,canSave=true,toastTimer,bookItems=[],stepRows=[],fileRun=0;
 const key='clark.setup.1.5.0',priorKey='clark.setup.1.4.0',legacyKey='clark.setup.1.3.0.rev1';
@@ -1063,13 +1108,27 @@ function tableChanges(root,inst){return String.raw`& {
     Write-Host "Таблица обновлена. Резервная копия $bak"
   } else { throw 'Проверьте next.json. Таблица не заменена.' }
 }`}
+function guideValues(html){
+ return html.replaceAll('%%DRIVE%%',disk).replaceAll('%%HOST%%',esc(server()));
+}
+// Use the same steps in the wizard, the searchable manual and the printed copy.
+function trustInstructions(part){
+ const block=$('readme').content.querySelector(`[data-trust="${part}"]`).cloneNode(true);
+ for(const pre of block.querySelectorAll('pre')){
+   const value=pre.textContent;
+   pre.outerHTML=pre.classList.contains('address')
+     ? `<div class="trustAddress"><code>${esc(value)}</code><button class="mini" data-copytext="${esc(value)}" aria-label="Копировать адрес ${esc(value)}">${ico('copy')}Копировать</button></div>`
+     : ps(value);
+ }
+ return guideValues(block.innerHTML);
+}
 function createRows(){
  const d=disk+':',inst=d+'\\ClarkServerInstall',root=d+'\\CLARK-Server',solver=d+'\\clark.app',h=server(),tagMode=off?' -Offline':'';
  
  const launch=`& '${inst}\\Install-ClarkServer.ps1'${tagMode}`;
  const updateGui=`${root}\\Update-ClarkGui.ps1 -Drive ${disk}`;
  const links=s=>`<div class="toolsRow">${source('https://'+s+'/clark-editor/','Editor')}${source('https://'+s+'/clark-viewer/','Viewer')}${source('https://'+s+'/api/capabilities','Состояние API')}</div>
- ${hint('Если текст и кнопки слишком крупные или мелкие, настройте масштаб в меню браузера на вкладке приложения. <code>Ctrl+0</code> (ноль) возвращает масштаб по умолчанию.')}`;
+ ${hint('Если текст и кнопки слишком крупные или мелкие, настройте масштаб в меню браузера на вкладке приложения. <code>Ctrl+0</code> (ноль) возвращает масштаб по умолчанию.','noPrint')}`;
  const localPlace=[state.room,state.local,state.lesson].map(t=>esc(t.trim())).join(' / ');
  const hostNote=!validHost()?hint('В примерах CLARK01 замените именем, которое напечатал установщик. Его можно указать на этапе 3.','warn'):'';
  return [
@@ -1116,7 +1175,7 @@ function createRows(){
  <button class="link noPrint" data-maintenance>Как остановить и снова запустить сервер вручную</button>`],
  ['dns',0,'3. Настройте доступ из сети класса',`<p>Разрешите в брандмауэре входящий TCP 443 из сети класса. Каждый учебный ПК должен иметь свой видимый серверу адрес. Исключите общий NAT и прокси, скрывающие адреса.</p>
  ${cfgTool()}<p>С учебного ПК проверьте имя командой <code id="dnsCommand"></code>. При необходимости настройте локальный DNS. Имя должно указывать на IP сервера.</p>
- ${hint('Доступность порта HTTPS (443) с учебного ПК проверьте на этапе 7 «Учебные ПК», после установки и запуска сервера.')}`],
+ ${hint('Доступность порта HTTPS (443) с учебного ПК проверьте на этапе 7 после установки и запуска сервера.')}`],
  ['table',0,'4. Подготовьте таблицу рабочих мест',`<p>Заполните таблицу ниже или отредактируйте <code>${inst}\\workstations.example.json</code> и переименуйте в <code>workstations.json</code>. Оставьте сервер первой строкой и замените данные учебных ПК. Сохраните файл в UTF-8 в папке <code>${inst}</code>.</p>
  ${stationsTool()}
  <p>Если нужны расчёты только на сервере, при первой установке можно пропустить создание файла. При отсутствии <code>workstations.json</code> установщик создаст единственное место A101 / SERVER / L01.</p>
@@ -1160,7 +1219,7 @@ function createRows(){
  <p><b>После обновления приложений</b> перезагрузите открытые вкладки Editor и Viewer на сервере и на каждом учебном ПК. Убедитесь, что изменения сохранены, затем нажмите <code>Ctrl+F5</code> в каждой вкладке.</p>
  </details>`],
  ['browse',0,'Откройте приложения в Edge или Chrome',`<p>Проверьте отсутствие предупреждений HTTPS. Доверие на сервере установлено автоматически.</p>
- ${hint('Эти ссылки предназначены для запуска <b>только на самом сервере</b> (<code>localhost</code>). На учебном ПК используйте ссылки на <button class="link" data-page="6">этапе 7 «Учебные ПК»</button>.','warn')}
+ ${hint('Эти ссылки предназначены для запуска <b>только на самом сервере</b> (<code>localhost</code>). На учебном ПК используйте ссылки на <button class="link" data-page="6">этапе 7</button>.','warn')}
  ${links('localhost')}<p>Если в Editor указано место сервера, можно перейти к <button class="link" data-page="7">пробному расчёту</button>. Этапы 6 и 7 останутся доступны для подключения класса.</p>`]
  ]],
  ['На сервере','Проверьте рабочие места','После установки JobServer использует рабочую копию таблицы. Изменения в исходной папке установки автоматически не применяются.',pathBox(root+'\\web\\workstations.json'),[
@@ -1170,15 +1229,23 @@ function createRows(){
  ${ps('{\n  "name": "PC02",\n  "ip": "192.168.1.102"\n}',false,'Пример одного места')}<p>Подставьте адрес учебного ПК. Если указано DNS-имя, проверьте его на сервере командой <code>Resolve-DnsName</code>. Проверка структуры файла не проверяет работу DNS.</p><p>Только для подготовленной копии выполните от администратора проверку и замену с резервной копией.</p>${ps(tableChanges(root,inst))}<p>Обновите Editor. Службы перезапускать не нужно. Кэш DNS JobServer действует до 30 секунд.</p></details>`],
  ['lesson',2,'Проверьте правила доступа к результатам',`<p>Одинаковые аудитория, место и занятие дают общий список заданий. Перед сменой группы дайте учащимся получить результаты и измените <code>lesson</code> на новый код. ${guide('change-lesson','Смена занятия')}</p>`]
  ]],
- ['На учебном ПК','Подключите учебные ПК','Для работы нужны браузер и доступ к проектам. Для серверного расчёта Решатель достаточно установить на сервере.',
- hint('<b>Сначала настройте один учебный ПК.</b> На этапе 8 выполните с него пробный расчёт. После успешной проверки повторите действия этапа 7 для остальных учебных ПК.','warn')+hostNote,[
+ ['На учебном ПК',nav[6],'Для автоматического HTTPS в CLARK выберите один способ. Администратор настраивает весь ПК. Пользователь без прав администратора настраивает свой профиль Google Chrome или Microsoft Edge.',
+ hint(`Сверьте имя сервера <b>${h}</b> с адресом, который выдал установщик. Изменить имя можно на <button class="link" data-page="2">этапе 3</button>. При собственном сертификате организации следуйте ${guide('certificates','инструкции для этого режима')}.`)+hostNote,[
  ['net',1,'Проверьте соединение с сервером',`${ps(`Test-NetConnection -ComputerName ${h} -Port 443`)}<p>Сверьте <code>RemoteAddress</code> с адресом сервера. Ожидается <code>TcpTestSucceeded = True</code>. При ошибке проверьте имя и брандмауэр.</p>`],
- ['trustcopy',0,'Перенесите два файла доверия',`<p>С сервера из <code>${inst}</code> перенесите в одну защищённую папку на этом учебном ПК только <code>CLARK-RootCA.cer</code> и <code>Install-ClarkTrust.ps1</code>. Установщик скопировал их туда из <code>${root}</code>. Закрытые ключи из <code>pki</code> остаются на сервере.</p>`],
- ['finger',2,'Получите отпечаток на самом сервере',`<p>Сверьтесь с консолью сервера лично или получите отпечаток по независимому доверенному каналу. Сохранённое значение можно вывести на сервере.</p>${ps(String.raw`Get-Content -LiteralPath '${root}\.clark-root.sha256'`)}`],
- ['trust',1,'Установите доверие на клиенте',`
- ${hint('Если на учебном ПК ещё нет доверия к корневому сертификату CLARK, при открытии Editor и Viewer браузер предупредит о небезопасном подключении. <b>Не обходите предупреждение.</b> Выполните <code>Install-ClarkTrust.ps1</code> по инструкции ниже.','warn')}
- <p>Откройте Windows PowerShell 5.1 x64 от администратора в папке с двумя файлами. Один раз для всех пользователей данного ПК выполните команду.</p>${ps('.\\Install-ClarkTrust.ps1')}<p>Введите все 64 символа полученного отпечатка без пробелов. При несовпадении остановитесь и проверьте источник. При смене корня повторите настройку. ${guide('trust','Правила доверия')}</p>`],
- ['student',2,'Войдите под обычной учётной записью',`<p>Откройте <code>https://${h}/clark-editor/</code> и <code>https://${h}/clark-viewer/</code>. Используйте сетевое имя сервера. На клиенте localhost указывает на сам клиент.</p>${links(h)}${ps('Invoke-RestMethod https://'+h+'/api/capabilities')}<p>Сверьте станцию и занятие. Для зарегистрированного места <code>authorized</code> и <code>canSubmit</code> равны True. На ПК вне таблицы открываются оба интерфейса, а отправка в очередь недоступна.</p>`]
+ ['trustcopy',0,'Получите файлы для выбранного способа',trustInstructions('files')],
+ ['finger',2,'Сверьте SHA-256 корневого сертификата',trustInstructions('fingerprint')],
+ ['trust',0,'Установите доверие одним из двух способов',`
+ <details class="variants trustChoice"><summary>С правами администратора · все пользователи Windows</summary>${trustInstructions('admin')}</details>
+ <details class="variants trustChoice"><summary>Без прав администратора · Google Chrome или Microsoft Edge</summary>${trustInstructions('browser')}</details>
+ <p>Если сервер сменит корневой сертификат, повторите настройку с новым файлом и отпечатком. При продлении сертификата сайта под тем же корнем повторять её не нужно.</p>
+ <p class="noPrint">${guide('trust','Открыть обе инструкции в руководстве')}</p>`],
+ ['student',2,'Проверьте HTTPS под обычной учётной записью',`<p>Откройте Editor, Viewer и «Состояние API» в том же профиле браузера. Все три страницы должны открыться без предупреждений HTTPS. На клиенте используйте имя <code>${h}</code>. Адрес <code>localhost</code> ведёт на сам клиент.</p>
+ ${links(h)}
+ ${hint('<b>Не обходите предупреждение.</b> Если оно осталось, проверьте имя в адресе, дату и время на ПК, профиль браузера и отпечаток корня. '+guide('diagnostics','Диагностика'),'warn')}
+ <p>В ответе API сверьте <code>station</code> и занятие. Для зарегистрированного места <code>authorized</code> и <code>canSubmit</code> равны <code>true</code>. Если интерфейсы открылись без предупреждений, но расчёты недоступны, проверьте <button class="link" data-page="5">таблицу рабочих мест</button>.</p>
+ <details class="variants"><summary>Дополнительная проверка в PowerShell после установки для всех пользователей</summary>
+ <p>PowerShell использует доверие Windows. Если вы добавили корень только в браузер, достаточно проверки API выше. Команда в этом случае может вернуть ошибку сертификата.</p>${ps('Invoke-RestMethod https://'+h+'/api/capabilities')}</details>
+ <p>Выполните пробный расчёт на одном учебном ПК, затем повторите настройку для остальных.</p>`]
  ]],
  ['На сервере и в классе','Выполните пробный расчёт','Начните с небольшого проверенного задания. Убедитесь, что API возвращает canSubmit = True.','',[
  ['editor',0,'Подготовьте одно задание в Editor',`<p>На сервере откройте <a target="_blank" rel="noopener" href="https://localhost/clark-editor/">Editor через localhost</a>. На учебном ПК откройте <a target="_blank" rel="noopener" href="https://${h}/clark-editor/">Editor через ${h}</a>. Сверьте место и занятие.</p><p>Выберите диск с проектами, нажмите «Продолжить». На вкладке «Выбор задания» выберите локальный каталог и проект. Нажмите зелёную кнопку «Формирование списка заданий и запуск приложений». Перетащите сохранённое задание в список.</p>`],
@@ -1189,10 +1256,10 @@ function createRows(){
  <p>Каждое задание поступает в общую очередь отдельно. Импорт и разблокировка выполняются на этом ПК независимо от флажка.</p>`],
  ['job',2,'Проверьте номер и состояние расчёта',`<p>Откройте «Расчёты рабочего места» → «Столбцы». Включите номер задания, версию Решателя и код выхода. Нажмите «Обновить». Статусы могут смениться быстрее, чем обновится список.</p>
  ${hint('В очереди → Выполняется → Завершён. Для успешного расчёта код выхода равен 0.','success')}
- <details class="variants"><summary>Проверить последние пять заданий через API</summary><p>Выполните на том же рабочем месте и сравните <code>id</code> с номером в Editor.</p>${ps(`$site = 'https://localhost'\n$c = Invoke-RestMethod "$site/api/capabilities"\n$headers = @{ 'X-Clark-Context' = $c.station.context }\n$jobs = Invoke-RestMethod "$site/api/jobs?limit=5" -Headers $headers\n$jobs | Format-List id,name,calculationType,status,position,submittedAt,startedAt,finishedAt,exitCode,solverVersion`,false,'На сервере')}<p>На клиенте в первой строке укажите <code>https://${h}</code>. Сверьте <code>calculationType</code> с выбором в Editor. Значение <code>solver</code> означает запуск Решателя, <code>modelica</code> — запуск OM-клиента. Ожидаются <code>COMPLETED</code> и заполненные времена старта и завершения.</p></details>`],
+ <details class="variants"><summary>Проверить последние пять заданий через API</summary><p>Выполните на том же рабочем месте, если доверие установлено в Windows. При доверии только в браузере используйте список заданий Editor.</p>${ps(`$site = 'https://localhost'\n$c = Invoke-RestMethod "$site/api/capabilities"\n$headers = @{ 'X-Clark-Context' = $c.station.context }\n$jobs = Invoke-RestMethod "$site/api/jobs?limit=5" -Headers $headers\n$jobs | Format-List id,name,calculationType,status,position,submittedAt,startedAt,finishedAt,exitCode,solverVersion`,false,'На сервере')}<p>На клиенте в первой строке укажите <code>https://${h}</code>. Сверьте <code>id</code> и <code>calculationType</code> с заданием в Editor. Для Решателя ожидается <code>solver</code>, для OM-клиента — <code>modelica</code>. Проверьте статус <code>COMPLETED</code> и время начала и завершения.</p></details>`],
  ['result',0,'Получите результат и откройте его в Viewer',`<p>Выберите каталог и нажмите «Получить» в строке задания. Проверьте отметку «Получено». В проекте «Серверные расчёты» найдите сохранённую копию с номером запуска.</p><p>Проверьте <code>input3XX</code> и <code>output3XX\\_summary_out.txt</code>. Сопоставьте <code>RUN_ID</code> с номером в очереди. В сводке ожидаются <code>STATUS = COMPLETED</code> и код завершения 0. Для OM проверьте также <code>outputOM\\latest.json</code> и папку запуска с <code>results.json</code> и данными TSV. Загрузите копию в Viewer. С другого места убедитесь, что первое задание в списке отсутствует.</p>`],
  ['maintain',0,'Сохраните данные для обслуживания',`<p>Защитите <code>${root}\\pki</code> и <code>${root}\\.clark-root.sha256</code> общей резервной копией. Следите за свободным местом в <code>${root}\\jobs</code>. Не останавливайте Worker во время расчёта.</p><div class="toolsRow">${guide('server-update','Обновление')} · ${guide('gui-update','Обновление GUI')} · ${guide('diagnostics','Диагностика')}</div>
- ${hint('После успешного пробного расчёта с учебного ПК вернитесь к <button class="link" data-page="6">этапу 7 «Учебные ПК»</button> и повторите настройку для каждого оставшегося рабочего места.')}`]
+ ${hint('После успешного пробного расчёта с учебного ПК вернитесь к <button class="link" data-page="6">этапу 7</button> и повторите настройку для каждого оставшегося рабочего места.','noPrint')}`]
  ]]
  ];
 }
@@ -1340,7 +1407,7 @@ function toChapter(id){
 function showBook(id){
  if(!$('manual').open){
   $('filter').value='';
-  $('book').innerHTML=$('readme').innerHTML.replaceAll('%%DRIVE%%',disk).replaceAll('%%HOST%%',esc(server()));
+  $('book').innerHTML=guideValues($('readme').innerHTML);
   const chapters=[...$('book').querySelectorAll('h1,h2,h3,h4')];
   bookItems=chapters.map(h=>{
     let text=h.textContent,node=h.nextElementSibling;
@@ -1383,7 +1450,10 @@ document.addEventListener('change',e=>{
 document.addEventListener('input',e=>{
  const el=e.target;
  if(el.id==='formHost'||el.dataset.field){
-  if(el.id==='formHost'){state.host=el.value.trim();updateHost();delete state.checked.dns;delete state.checked.config;delete state.checked.net;delete state.checked.student}
+  if(el.id==='formHost'){
+    state.host=el.value.trim();updateHost();
+    for(const id of ['dns','config','net','trustcopy','finger','trust','student'])delete state.checked[id];
+  }
   else {state[el.dataset.field]=el.value;delete state.checked.table}
   updateStations();for(const x of $('pane').querySelectorAll('[data-mark]'))x.checked=!!state.checked[x.dataset.mark];
   persist();navStatus();
