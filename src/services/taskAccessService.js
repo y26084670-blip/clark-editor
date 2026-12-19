@@ -1,6 +1,6 @@
 import { inspectLocalSolver } from "./solverAvailability.js";
 import { getFileSystemAccessSupport } from "./fileSystemAccessSupport.js";
-import { isProjectCatalog, listProjectCatalogs } from "./projectDiskAccessService.js";
+import { isProjectCatalog, listProjectCatalogs, projectDiskPermission } from "./projectDiskAccessService.js";
 export { isProjectCatalog, listProjectCatalogs } from "./projectDiskAccessService.js";
 
 export const CATALOG_REQUEST_FILE = "clark.catalogs-request.json";
@@ -8,10 +8,14 @@ export const CATALOG_RESULT_FILE = "clark.catalogs-result.json";
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const validGuid = value => typeof value === "string" && GUID.test(value) && !/^0{8}-0{4}-0{4}-0{4}-0{12}$/.test(value);
 
-export async function pickProjectDisk(browser = window) {
+export async function pickProjectDisk(browser = window, saved = null) {
   const support = getFileSystemAccessSupport(browser);
   if (!support.supported) throw new Error(support.message);
-  const handle = await browser.showDirectoryPicker({ id: "clark-project-disk", mode: "readwrite" });
+  // Запрашиваем доступ только по нажатию. При действующем разрешении запроса в браузере не будет.
+  if (saved && await projectDiskPermission(saved, { request: true }) !== "granted") {
+    throw new DOMException("Нет доступа к выбранному диску.", "NotAllowedError");
+  }
+  const handle = saved ?? await browser.showDirectoryPicker({ id: "clark-project-disk", mode: "readwrite" });
   const [catalogs, localSolver] = await Promise.all([listProjectCatalogs(handle), inspectLocalSolver(handle)]);
   return { handle, catalogs, localSolver };
 }

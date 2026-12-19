@@ -4,6 +4,8 @@ import { sortTaskDirectories } from "./taskLastOpenedService.js";
 const DATABASE = "clark.project-disk.v1", STORE = "access", KEY = "disk";
 const CHANNEL = "clark.project-disk.v1";
 const QUEUE_KEY = "taskQueue";
+const RECENT_KEY = "editorRecentDisks";
+const MAX_RECENT_DISKS = 26; // По числу букв дисков Windows.
 
 export function isProjectCatalog(name) {
   return typeof name === "string" && /^clark\..+/i.test(name) && name.length <= 255
@@ -56,15 +58,43 @@ function accessStore(mode, operation, browser) {
   });
 }
 
+function isDirectory(handle) {
+  return handle?.kind === "directory" && typeof handle.entries === "function";
+}
+
 export async function readProjectDisk(browser = globalThis) {
   const record = await accessStore("readonly", store => store.get(KEY), browser);
-  if (record?.version !== 1 || record.handle?.kind !== "directory"
-    || typeof record.handle.entries !== "function") return null;
-  return record.handle;
+  return record?.version === 1 && isDirectory(record.handle) ? record.handle : null;
+}
+
+// Имена разных дисков могут совпадать. Сравнение дескрипторов не читает содержимое.
+async function mostRecentFirst(handle, previous) {
+  if (!handle) return previous;
+  const others = await Promise.all(previous.map(async item => {
+    try { return await handle.isSameEntry(item) ? null : item; }
+    catch { return item; }
+  }));
+  return [handle, ...others.filter(Boolean)].slice(0, MAX_RECENT_DISKS);
+}
+
+export async function readRecentProjectDisks(browser = globalThis) {
+  // Общий ключ disk также содержит выбор Viewer и прежних версий Editor.
+  const [last, record] = await Promise.all([
+    readProjectDisk(browser),
+    accessStore("readonly", store => store.get(RECENT_KEY), browser).catch(() => null),
+  ]);
+  const previous = record?.version === 1 && Array.isArray(record.handles)
+    ? record.handles.filter(isDirectory) : [];
+  return mostRecentFirst(last, previous);
 }
 
 export async function saveProjectDisk(handle, browser = globalThis) {
-  await accessStore("readwrite", store => store.put({ version: 1, handle }, KEY), browser);
+  const previous = await readRecentProjectDisks(browser).catch(() => null);
+  const handles = previous && await mostRecentFirst(handle, previous);
+  await accessStore("readwrite", store => {
+    if (handles) store.put({ version: 1, handles }, RECENT_KEY);
+    return store.put({ version: 1, handle }, KEY);
+  }, browser);
   let channel;
   try {
     channel = new browser.BroadcastChannel(CHANNEL);

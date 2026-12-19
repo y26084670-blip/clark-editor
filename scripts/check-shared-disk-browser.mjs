@@ -60,7 +60,7 @@ const reloadEditorAccess = async () => {
   await access.waitFor({ state: 'visible' });
 };
 const pickEditor = async () => {
-  await access.getByRole("button", { name: "Выбрать диск с проектами", exact: true }).click();
+  await access.getByRole("button", { name: /^(Выбрать диск с проектами|Другой диск…)$/ }).click();
   await editor.waitForFunction(() => !document.querySelector(".task-access-actions button:last-child").disabled);
 };
 try {

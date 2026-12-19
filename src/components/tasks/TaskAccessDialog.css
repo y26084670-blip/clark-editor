@@ -27,6 +27,20 @@
 .task-access-dialog p { margin: 0 0 12px; line-height: 1.4; }
 .task-access-dialog button { padding: 8px 12px; border-radius: 5px; cursor: pointer; }
 .task-access-dialog button:disabled { cursor: default; opacity: .55; }
+.task-access-recent { margin-bottom: 14px; }
+.task-access-disks { display: flex; flex-wrap: wrap; gap: 8px; max-height: 132px; overflow: auto; padding: 4px; margin: 4px -4px 0; }
+.task-access-disks button {
+  min-width: 76px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  background: #304558;
+  color: #e6edf3;
+  border: 1px solid #637589;
+  font-weight: 600;
+}
+.task-access-disks button:enabled:hover { background: #405d75; }
+.task-access-disks button:focus { outline: 2px solid #a8d7ff; outline-offset: 2px; }
+.task-access-hint { color: #c1d2e2; font-size: 14px; }
 .task-access-row { display: grid; grid-template-columns: 250px minmax(0, 1fr); align-items: center; gap: 16px; margin-bottom: 12px; }
 .task-access-row > button { width: 100%; box-sizing: border-box; }
 .task-access-row > p { margin: 0; overflow-wrap: anywhere; }

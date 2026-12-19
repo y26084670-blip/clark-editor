@@ -651,12 +651,12 @@ export function Tasks(props) {
   }
 
   // Проверка clark.app выполняется без изменений файлов и прежней привязки.
-  const handlePickDirectory = async () => {
+  const handlePickDirectory = async (saved = null) => {
     if (accessDisabled() || diskPicked()) return;
     const pickRevision = ++directoryPickRevision;
     setAccessBusy(true);
     try {
-      const selected = await pickProjectDisk(window);
+      const selected = await pickProjectDisk(window, saved);
       if (disposed || pickRevision !== directoryPickRevision) return;
       const previousName = rootHandle()?.name;
       bindingRevision += 1;
@@ -670,12 +670,16 @@ export function Tasks(props) {
       try { await saveProjectDisk(selected.handle); }
       catch {
         if (!disposed && pickRevision === directoryPickRevision) {
-          setBindingNotice("Диск открыт. Не удалось сохранить доступ для Viewer; в Viewer выберите диск отдельно.");
+          setBindingNotice("Диск открыт. Не удалось запомнить выбор. В Viewer выберите диск отдельно.");
         }
       }
     } catch (error) {
       if (disposed || pickRevision !== directoryPickRevision || isFilePickerCancellation(error)) return;
-      setBindingNotice(getFilePickerErrorMessage(error, "выбрать диск с проектами"));
+      if (saved) {
+        setBindingNotice(error?.name === "NotAllowedError"
+          ? "Доступ к диску не разрешён. Подтвердите доступ при повторном выборе или нажмите «Другой диск…»."
+          : "Не удалось открыть сохранённый диск. Проверьте подключение или нажмите «Другой диск…».");
+      } else setBindingNotice(getFilePickerErrorMessage(error, "выбрать диск с проектами"));
     } finally {
       if (!disposed && pickRevision === directoryPickRevision) setAccessBusy(false);
     }

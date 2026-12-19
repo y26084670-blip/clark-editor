@@ -31,8 +31,9 @@ const enter = async name => {
   check(`Enter targets «${name}»`, await focused(name));
   await page.keyboard.press('Enter');
 };
-const pick = async () => {
-  await enter('Выбрать диск с проектами');
+const pick = async (label = 'Выбрать диск с проектами') => {
+  if (label === 'Другой диск…') await button(label).click();
+  else await enter(label);
   await page.waitForFunction(() => !document.querySelector('.task-access-actions button:last-child').disabled);
 };
 const reloadAccess = async () => {
@@ -49,9 +50,9 @@ try {
   await help.getByRole('button', { name: 'Закрыть', exact: true }).click();
   await access.waitFor({ state: 'visible' });
   check('only one modal and focus inside access panel', await page.locator('dialog[open]').count() === 1 && await access.evaluate(el => el.contains(document.activeElement)));
-  check('startup dialog has only local access controls and catalog count starts at zero',
-    await access.locator('select, :scope > p:not([role="status"])').count() === 0
-    && await access.locator('.task-access-location').textContent() === 'Выбрано каталогов: 0'
+  check('first use explains the Windows picker without inventing disk entries',
+    await access.locator('.task-access-recent').count() === 0
+    && (await access.locator('.task-access-hint').innerText()).includes('Выбор папки')
     && await button('Продолжить').isDisabled());
   for (const mode of ['cancel', 'denied']) {
     await page.evaluate(value => accessFixture.mode(value), mode); await pick();
@@ -64,7 +65,7 @@ try {
   check('service directories, clark.app and files excluded', JSON.stringify(await page.locator('#projectCatalog option:not([value=""]):not([value^="cloud:"])').allTextContents()) === JSON.stringify(['clark.projects', 'CLARK.Tests']));
   check('picker requests entire selected disk read-write', await page.evaluate(() => accessFixture.calls.every(call => call.mode === 'readwrite')));
   check('completed selection disables picker and displays catalog count', await button('Выбрать диск с проектами').isDisabled()
-    && await access.locator('.task-access-location').textContent() === 'Выбрано каталогов: 2');
+    && (await access.locator('.task-access-location').innerText()).includes('Выбрано каталогов: 2'));
   check('local solver instructions distinguish this PC', await access.evaluate(el => {
     const text = [...el.querySelectorAll('strong,b')].map(node => node.textContent);
     return text.includes('локальных') && text.some(words => words.includes('на данном'));
@@ -85,9 +86,35 @@ try {
   await enter('Продолжить');
   await access.waitFor({ state: 'hidden' });
   check('Enter returns to the catalog list', await page.locator('#projectCatalog').evaluate(el => el === document.activeElement));
+  // Оставляем только диск, сохранённый по общему с Viewer формату до появления списка.
+  await page.evaluate(() => new Promise((resolve, reject) => {
+    const request = indexedDB.open('clark.project-disk.v1');
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const tx = db.transaction('access', 'readwrite');
+      tx.objectStore('access').delete('editorRecentDisks');
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onabort = () => reject(tx.error);
+    };
+  }));
   await reloadAccess();
-  check('F5 enables disk selection again', await button('Выбрать диск с проектами').isEnabled());
-  await pick();
+  await button('Диск Д').waitFor();
+  check('F5 restores a disk saved by an earlier release without opening the picker',
+    await button('Другой диск…').isEnabled() && await page.evaluate(() => accessFixture.calls.length === 0));
+  await page.evaluate(() => {
+    const request = FileSystemHandle.prototype.requestPermission;
+    FileSystemHandle.prototype.requestPermission = function () {
+      FileSystemHandle.prototype.requestPermission = request;
+      return Promise.resolve('denied');
+    };
+  });
+  await pick('Диск Д');
+  check('refused access allows retry or a new selection',
+    (await access.innerText()).includes('Доступ к диску не разрешён')
+    && await button('Другой диск…').isEnabled() && await button('Продолжить').isDisabled());
+  await pick('Диск Д');
+  check('reopening a saved disk does not show the Windows picker', await page.evaluate(() => accessFixture.calls.length === 0));
   check('new disk selection after F5 resets confirmation', await button('Связать с Решателем на этом ПК').evaluate(el => !el.classList.contains('task-access-bind--bound')));
   await enter('Связать с Решателем на этом ПК');
   await page.waitForFunction(old => accessFixture.read('clark.catalogs-request.json').then(r => r.requestId !== old).catch(() => false), request.requestId);
@@ -100,13 +127,13 @@ try {
   await page.evaluate(() => accessFixture.ack()); await bound();
   await enter('Продолжить');
   await access.waitFor({ state: 'hidden' });
-  await reloadAccess(); await page.evaluate(() => accessFixture.mode('withoutSolver')); await pick();
+  await reloadAccess(); await page.evaluate(() => accessFixture.mode('withoutSolver')); await pick('Другой диск…');
   check('projects without an installed solver remain accessible without binding',
     await button('Связать с Решателем на этом ПК').isDisabled() && await focused('Продолжить')
     && (await access.innerText()).includes('Решатель на данном ПК не установлен'));
   await enter('Продолжить');
   check('no server and no local installation disable the task queue', await page.locator('.task-launch-open-button').isDisabled());
-  await reloadAccess(); await page.evaluate(() => accessFixture.mode('empty')); await pick();
+  await reloadAccess(); await page.evaluate(() => accessFixture.mode('empty')); await pick('Другой диск…');
   check('empty disk clears local catalog and project lists',
     await page.locator('#projectCatalog option:not([value=""]):not([value^="cloud:"])').count() === 0
     && await page.locator('#listProject option').count() === 1);
@@ -118,8 +145,20 @@ try {
     ['Продолжить', '☁', 'Загрузить на локальный диск', 'Применить', 'clark.projects'].every(label => emptyHint.includes(label)));
   await enter('Продолжить');
   await access.waitFor({ state: 'hidden' });
-  await reloadAccess(); await pick();
+  await reloadAccess();
+  await button('Пустой диск').waitFor();
+  const recent = access.locator('.task-access-recent button');
+  check('saved disks are unique and most recent first',
+    (await recent.allTextContents()).join('|') === 'Пустой диск|Только проекты|Диск Д');
+  await page.evaluate(() => accessFixture.mode('cancel'));
+  await pick('Другой диск…');
+  check('cancelling another disk retains the list', await recent.count() === 3 && await button('Продолжить').isDisabled());
   await mkdir('/tmp/clark-disk-browser', { recursive: true });
+  await page.screenshot({ path: '/tmp/clark-disk-browser/recent.png' });
+  await button('Диск Д').click();
+  await button('Связать с Решателем на этом ПК').waitFor();
+  await page.waitForFunction(() => !document.querySelector('.task-access-bind').disabled);
+  check('a previous disk is restored without a second picker call', await page.evaluate(() => accessFixture.calls.length === 1));
   for (const width of [1100, 1440]) {
     await page.setViewportSize({ width, height: width === 1100 ? 600 : 900 });
     check(`dialog fits ${width}px`, await access.evaluate(el => { const r = el.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; }));
@@ -205,6 +244,16 @@ try {
   await page.reload(); await page.waitForFunction(() => window.accessFixture?.ready);
   await access.waitFor({ state: 'visible' });
   check('F5 opens access panel again', !await help.isVisible() && await page.evaluate(() => accessFixture.calls.length === 0));
+  await button('Диск Д').waitFor();
+  check('reopening moves a disk to the front without duplicating it',
+    (await recent.allTextContents()).join('|') === 'Диск Д|Пустой диск|Только проекты');
+  await page.addInitScript(() => Object.defineProperty(window, 'indexedDB', {
+    get() { throw new DOMException('Storage disabled', 'SecurityError'); },
+  }));
+  await reloadAccess();
+  await pick();
+  check('unavailable storage still allows choosing a disk and continuing',
+    await button('Продолжить').isEnabled() && (await access.innerText()).includes('Не удалось запомнить выбор'));
   check('no browser exceptions', errors.length === 0);
   console.log(`${checks} browser checks passed`);
 } finally { await browser.close(); await server.close(); await rm(profile, { recursive: true, force: true }); }

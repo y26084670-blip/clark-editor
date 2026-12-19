@@ -34,6 +34,31 @@ test("disk selection still lists projects when the solver is absent or inaccessi
     assert.deepEqual(selection.catalogs.map(catalog => catalog.name), ["clark.projects"]);
   }
 });
+test("reopening a saved disk requests access on click and rescans it without a picker", async () => {
+  const browser = { isSecureContext: true, showDirectoryPicker: () => assert.fail("Unexpected picker") };
+  let allowed = false, scanned = 0;
+  const saved = {
+    name: "D:", kind: "directory",
+    async requestPermission(options) {
+      assert.deepEqual(options, { mode: "readwrite" });
+      return allowed ? "granted" : "denied";
+    },
+    async *entries() {
+      if (++scanned > 1) yield ["clark.projects", { kind: "directory" }];
+    },
+    async getDirectoryHandle() { throw new DOMException("missing", "NotFoundError"); },
+  };
+  await assert.rejects(pickProjectDisk(browser, saved), { name: "NotAllowedError" });
+  assert.equal(scanned, 0);
+  allowed = true;
+  const first = await pickProjectDisk(browser, saved);
+  assert.equal(first.handle, saved);
+  assert.deepEqual(first.catalogs, []);
+  assert.equal(first.localSolver.state, "missing");
+  assert.deepEqual((await pickProjectDisk(browser, saved)).catalogs.map(c => c.name), ["clark.projects"]);
+  saved.entries = async function* () { throw new DOMException("unplugged", "NotFoundError"); };
+  await assert.rejects(pickProjectDisk(browser, saved), { name: "NotFoundError" });
+});
 test("one request requires the selected disk's app and never rewrites child markers", async () => {
   const root = disk();
   const request = await prepareCatalogBinding(root, catalogs);

@@ -1,4 +1,5 @@
-import { createEffect, Show } from "solid-js";
+import { createEffect, createResource, For, Show } from "solid-js";
+import { readRecentProjectDisks } from "../../services/projectDiskAccessService.js";
 import { localLaunchRestriction } from "../../services/solverAvailability.js";
 import "./TaskAccessDialog.css";
 
@@ -12,6 +13,8 @@ function serverNotice(server) {
 
 export function TaskAccessDialog(props) {
   let dialog, picker, bind, proceed;
+  const [recent] = createResource(() => readRecentProjectDisks().catch(() => []), { initialValue: [] });
+  const showRecent = () => !props.picked && recent().length > 0;
   const localReady = () => props.localSolver?.state === "ready";
   const restriction = () => localLaunchRestriction(props.serverCapabilities);
   createEffect(() => {
@@ -21,8 +24,10 @@ export function TaskAccessDialog(props) {
     }
     if (!dialog.open) dialog.showModal();
     if (props.busy) return;
-    if (!props.picked) picker.focus();
-    else if (!props.count || props.bound || !localReady() || restriction()) proceed.focus();
+    if (!props.picked) {
+      const first = showRecent() && dialog.querySelector(".task-access-recent button");
+      (first || picker).focus();
+    } else if (!props.count || props.bound || !localReady() || restriction()) proceed.focus();
     else bind.focus();
   });
   return <dialog ref={dialog} class="task-access-dialog" aria-labelledby="task-access-title"
@@ -36,9 +41,30 @@ export function TaskAccessDialog(props) {
         </span>
       </Show>
     </h2>
+    <Show when={showRecent()}>
+      <div class="task-access-recent" role="group" aria-labelledby="recent-disks-title">
+        <div id="recent-disks-title">Ранее выбранные диски</div>
+        <div class="task-access-disks">
+          <For each={recent()}>{(disk, index) =>
+            <button type="button" disabled={props.busy} onClick={() => props.onPick(disk)}>
+              {disk.name || `Диск ${index() + 1}`}
+            </button>
+          }</For>
+        </div>
+      </div>
+    </Show>
     <div class="task-access-row">
-      <button ref={picker} type="button" onClick={props.onPick} disabled={props.busy || props.picked}>Выбрать диск с проектами</button>
-      <p class="task-access-location">Выбрано каталогов: {props.count}</p>
+      <button ref={picker} type="button" onClick={() => props.onPick()} disabled={props.busy || props.picked}>
+        {showRecent() ? "Другой диск…" : "Выбрать диск с проектами"}
+      </button>
+      <Show when={props.picked} fallback={
+        <p class="task-access-hint">В окне Windows выберите корень диска (например, <b>D:\</b>) и нажмите «Выбор папки».</p>
+      }>
+        <div class="task-access-location">
+          <Show when={props.disk?.name}><b>{props.disk.name}</b> · </Show>
+          Выбрано каталогов: {props.count}
+        </div>
+      </Show>
     </div>
     <Show when={props.disk && !props.count}>
       <p>В корне диска пока нет каталогов clark.* с проектами. Для загрузки примера Решатель не нужен.
