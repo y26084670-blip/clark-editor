@@ -43,6 +43,7 @@ const [binding, setBinding] = createSignal(initial);
 const [bindingBusy, setBindingBusy] = createSignal(false);
 const [blocked, setBlocked] = createSignal("");
 const [localSolver, setLocalSolver] = createSignal({ state: "ready", version: "2.01.06" });
+const [selectedDisk, setSelectedDisk] = createSignal(disk);
 const [serverCapabilities, setServerCapabilities] = createSignal({ deployment: "internet" });
 const sent = [];
 async function submit(entries, calculationType) {
@@ -74,8 +75,12 @@ window.controls = {
       solverInstalled: true, solverAvailable: true, serverCalculationEnabled: true, omAvailable,
       queueAvailable: available, canSubmit: available });
   },
-  serverOnly() {
-    setLocalSolver({ state: "missing" });
+  async changeDisk() {
+    const storage = await navigator.storage.getDirectory();
+    setSelectedDisk(await storage.getDirectoryHandle("another-disk", { create: true }));
+  },
+  client(state) {
+    setLocalSolver(state ? { state } : null);
     setServerCapabilities({ deployment: "lan", solverInstalled: true, solverVersion: "2.01.06",
       solverAvailable: true, queueAvailable: true, serverCalculationEnabled: true, canSubmit: true, omAvailable: true });
   },
@@ -99,7 +104,7 @@ window.controls = {
       tau: 0.3, eps: 0.005, updatedAt: new Date().toISOString(), ...changes });
   },
 };
-render(() => <TaskLaunchWindow open rootHandle={source()} diskHandle={disk}
+render(() => <TaskLaunchWindow open rootHandle={source()} diskHandle={selectedDisk()}
   catalogs={[{ name: root.name, handle: root }, { name: other.name, handle: other }]}
   localSolver={localSolver()} serverCapabilities={serverCapabilities()} onServerSubmit={submit}
   binding={binding()} bindingBusy={bindingBusy()} blockedMessage={blocked()}

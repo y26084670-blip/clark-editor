@@ -272,17 +272,36 @@ try {
   await page.reload(); await ready();
   await page.evaluate(async () => {
     await controls.workspace({ bindingState: "pending" });
-    controls.serverOnly();
     await controls.queue(["Project/One"]);
   });
-  await reason("отметьте"); await idle();
-  check("an unbound PC with no local installation starts unchecked and explains the checkbox",
-    !await onServer.isChecked() && await onServer.isEnabled() && await start.isDisabled());
+  await idle();
+  for (const state of ["ready", null, "error", "incomplete"]) {
+    await page.evaluate(value => controls.client(value), state);
+    check(`local state ${state} without binding does not select server calculation`,
+      !await onServer.isChecked() && await onServer.isEnabled() && await start.isDisabled());
+  }
+  await page.evaluate(() => controls.client("missing"));
+  check("a LAN client without a solver defaults to the queue and can uncheck it",
+    await onServer.isChecked() && await onServer.isEnabled() && await start.isEnabled());
+  const attemptsBeforeSubmit = await page.evaluate(() => controls.attempts());
+  await onServer.uncheck(); await reason("отметьте");
+  check("unchecking cannot launch a missing local solver",
+    !await onServer.isChecked() && await solver.isDisabled() && await om.isDisabled() && await mpi.isDisabled());
+  await page.evaluate(() => controls.hostRole(false, false));
+  await page.evaluate(async () => {
+    controls.client("missing");
+    await controls.queue(["Project/One"]);
+  });
+  await idle(); await reason("отметьте");
+  check("a capability refresh and list reload preserve manual deselection",
+    !await onServer.isChecked() && await onServer.isEnabled() && await page.evaluate(() => controls.sent.length === 0));
+  await page.evaluate(() => controls.changeDisk());
+  check("selecting a different disk resets the manual choice", await onServer.isChecked());
+  await onServer.uncheck(); await reason("отметьте");
   await onServer.check(); await ready();
   check("server mode runs without native binding and local MPI", await mpi.isDisabled()
     && await solver.isEnabled() && await om.isEnabled()
     && await mode("импорт").isDisabled());
-  const attemptsBeforeSubmit = await page.evaluate(() => controls.attempts());
   await checkSubmission("an unbound PC submits to the solver", "solver", ["Project/One"]);
   await om.check(); await ready();
   await checkSubmission("an unbound PC submits to the OM client", "modelica", ["Project/One"]);

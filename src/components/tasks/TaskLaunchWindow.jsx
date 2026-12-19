@@ -65,8 +65,12 @@ export function TaskLaunchWindow(props) {
   const restriction = mode => localLaunchRestriction(props.serverCapabilities, mode);
   const host = () => props.serverCapabilities?.isServerHost === true;
   const [launchMode, setLaunchMode] = createSignal("solver");
-  const [serverRequested, setServerRequested] = createSignal(false);
-  const serverChecked = () => host() || serverRequested();
+  // Only a confirmed missing installation suggests the queue. A user's choice
+  // survives list reloads and capability updates for the current disk.
+  const [serverRequested, setServerRequested] = createSignal(null);
+  const serverDefault = () => props.serverCapabilities?.deployment === "lan" && props.localSolver?.state === "missing";
+  const serverChecked = () => host() || (serverRequested() ?? serverDefault());
+  createEffect(on(() => props.diskHandle, () => setServerRequested(null), { defer: true }));
   const serverMode = () => serverChecked() && isCalculation(launchMode());
   const nativeMode = () => !serverMode() && localReady() && !restriction(launchMode());
   function controlAvailable(mode) {

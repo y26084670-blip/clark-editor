@@ -337,22 +337,22 @@ try {
   await page.locator('#listTask .task-status-label').first().dragTo(list.locator('.task-launch-list'));
   await list.locator('.task-launch-row').waitFor();
   await list.locator('.task-launch-notice').filter({ hasText: 'Служба серверных расчётов недоступна' }).waitFor();
-  check('a LAN client can edit its list while the API is offline', await execute.isDisabled()
-    && await onServer.isDisabled() && !await onServer.isChecked() && uploads.length === 0);
+  check('a client without a solver defaults to the queue even while the API is offline',
+    await onServer.isChecked() && await onServer.isEnabled() && await execute.isDisabled() && uploads.length === 0);
   const refreshServer = () => page.evaluate(() => window.dispatchEvent(new Event('focus')));
   client = { deployment: 'lan', accessMode: 'workstation', isServerHost: false, authorized: false,
     solverInstalled: true, solverAvailable: true, queueAvailable: true, serverCalculationEnabled: true, canSubmit: true };
   await refreshServer();
   await list.locator('.task-launch-notice').filter({ hasText: 'Рабочее место не определено' }).waitFor();
-  check('an unidentified client cannot submit', await execute.isDisabled() && await onServer.isDisabled());
+  check('an unidentified client cannot submit despite the default checkmark',
+    await execute.isDisabled() && await onServer.isChecked() && uploads.length === 0);
   client = { ...client, authorized: true, station };
   await refreshServer();
   await list.locator('.floating-window-title').filter({ hasText: 'PC02' }).waitFor();
   // Focus also reloads the list from disk. Wait until it can be used again.
-  await list.locator('.task-launch-notice').filter({ hasText: 'отметьте' }).waitFor();
-  check('first identification keeps the prepared list without auto-submission',
-    await onServer.isEnabled() && !await onServer.isChecked() && await execute.isDisabled() && uploads.length === 0);
-  await onServer.check();
+  await list.locator('.task-launch-start:enabled').waitFor();
+  check('first identification enables explicit submission without sending anything',
+    await onServer.isEnabled() && await onServer.isChecked() && uploads.length === 0);
   await execute.click();
   await list.getByText(/Сервер принял заданий — 1/).waitFor();
   check('an unbound client posts one solver task with its own station context', uploads.length === 1
@@ -369,9 +369,19 @@ try {
   await button('Продолжить').click();
   await openList.click();
   await list.locator('.task-launch-row').filter({ hasText: 'Задание ПК' }).waitFor();
+  await list.locator('.task-launch-start:enabled').waitFor();
+  check('a ready workstation reopens its saved list with the server selected',
+    await onServer.isChecked() && await list.getByRole('radio', { name: 'импорт' }).isDisabled() && uploads.length === 1);
+  await onServer.uncheck();
+  await list.locator('.task-launch-notice').filter({ hasText: 'отметьте' }).waitFor();
+  await list.getByRole('button', { name: 'Закрыть окно', exact: true }).click();
+  await openList.click();
+  await list.locator('.task-launch-notice').filter({ hasText: 'отметьте' }).waitFor();
+  check('reopening the list on the same disk keeps manual deselection',
+    !await onServer.isChecked() && await execute.isDisabled() && uploads.length === 1);
   await onServer.check();
-  check('a ready workstation reopens its saved list without binding the disk',
-    await execute.isEnabled() && await list.getByRole('radio', { name: 'импорт' }).isDisabled() && uploads.length === 1);
+  check('reselecting the queue enables Execute without automatically posting another task',
+    await execute.isEnabled() && uploads.length === 1);
   await page.unroute('**/api/jobs');
   await page.unroute('**/api/capabilities');
   await page.unroute('**/clark-deployment.json');
