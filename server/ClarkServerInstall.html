@@ -390,6 +390,15 @@ Invoke-RestMethod https://localhost/api/capabilities</code></pre>
 <p>В режиме рабочих мест на сервере ожидается <code>isServerHost = True</code>. Editor учебной сети отправляет расчёты с сервера в общую очередь без приоритета. Прямой запуск Решателя и ОМ-клиента здесь отключён, в том числе при недоступности очереди. См. <a href="#workstations">таблицу рабочих мест</a> и <a href="#diagnostics">диагностику</a>.</p>
 <h3 id="classroom">4.2. На сервере разрешить расчёты с учебных ПК</h3>
 <p>При автоматическом создании таблицы доступ к расчётам получает только сам сервер. Посмотрите <strong>действующую таблицу</strong> в рабочем каталоге сервера.</p>
+<h4 id="edit-table">Открыть, перечитать и исправить таблицу в мастере</h4>
+<ol>
+<li>В Chrome или Edge на сервере выберите этап 6 «Рабочие места» → «Открыть рабочую таблицу». Выберите <code>%%DRIVE%%:\CLARK-Server\web\workstations.json</code>. Проверьте путь в диалоге выбора. Файл из папки установки с тем же именем может содержать другие места.</li>
+<li>Если браузеру недоступна папка <code>web</code>, используйте команду для личной копии на этапе 6. Права на папку менять не требуется. «Перечитать» читает выбранный файл. При обычном диалоге выберите его повторно. Для временной копии снова скопируйте файл из <code>web</code> и откройте новую копию.</li>
+<li>Сверьте исходные данные в разделе «Файл на момент чтения». В поле «Учебные ПК» нужной аудитории добавьте строку с кодом и сетевым именем или IP. Код локального места, другие аудитории и описания сохраняются. Меняйте занятие только при необходимости. Открытая таблица и черновик остаются в текущей вкладке.</li>
+<li>Проверьте содержимое копии, нажмите «Скачать next.json» и поместите файл в <code>%%DRIVE%%:\ClarkServerInstall</code> с точным именем <code>next.json</code>. Выполните в PowerShell от администратора команду под кнопкой. Она проверит структуру через JobServer и сверит обе суммы SHA-256 перед заменой с резервным копированием. При несовпадении сумм перечитайте рабочую таблицу и сверьте свои правки.</li>
+<li>Дождитесь сообщения «Таблица обновлена», перечитайте рабочий файл и <a href="#execute-client">проверьте место на клиенте</a>. Удалите временные копии из личной папки. При проблемах с доступом <a href="#execute-station">сравните версии таблицы</a>.</li>
+</ol>
+<h4 id="manual-table">Ручная правка таблицы</h4>
 <pre class="powershell"><code>Get-Content -LiteralPath %%DRIVE%%:\CLARK-Server\web\workstations.json -Encoding UTF8</code></pre>
 <p>Если учебные ПК уже перечислены, переходите к <a href="#client-check">проверке соединения</a>. Для добавления места скопируйте действующую таблицу в <code>%%DRIVE%%:\ClarkServerInstall\next.json</code>. В копии добавьте запись в массив <code>stations</code> нужной аудитории, сохранив остальные места. Например, для локального места и одного учебного ПК массив выглядит так.</p>
 <pre class="json"><code>[
@@ -492,7 +501,7 @@ Test-NetConnection -ComputerName %%HOST%% -Port 5180</code></pre>
 </table></div>
 <p>Если вы установили доверие в профиле браузера, проверяйте API в том же профиле. PowerShell использует доверие Windows и может по-прежнему сообщать об ошибке сертификата. После установки для всех пользователей можно дополнительно выполнить команду.</p>
 <pre class="powershell"><code>Invoke-RestMethod https://%%HOST%%/api/capabilities</code></pre>
-<p>Сверьте <code>station</code> с записью именно этого ПК. В примере ожидается <code>PC02</code>. Значения <code>authorized</code> и <code>canSubmit</code> должны быть <code>True</code>. На ПК вне таблицы оба интерфейса открываются, но оба признака равны <code>False</code>. Если место не распознано, проверьте <a href="#diagnostics">адреса и DNS</a>.</p>
+<p>Сверьте <code>station</code> с записью именно этого ПК. В примере ожидается <code>PC02</code>. Значения <code>authorized</code> и <code>canSubmit</code> должны быть <code>True</code>. На ПК вне таблицы оба интерфейса открываются, но оба признака равны <code>False</code>. Если место не распознано, <a href="#execute-station">сравните таблицы и проверьте адрес ПК</a>.</p>
 <h3 id="test-calculation">4.4. Выполнить пробный расчёт и получить результат</h3>
 <p>Выполните проверку на сервере, затем на одном из зарегистрированных учебных ПК. На учебном ПК достаточно доступа к папке с проектами. Устанавливать Решатель и связывать диск с Решателем не требуется.</p>
 <ol type="1">
@@ -502,6 +511,76 @@ Test-NetConnection -ComputerName %%HOST%% -Port 5180</code></pre>
 <li>В режиме <code>workstation</code> откройте список на другом месте и убедитесь, что задания первого места в нём отсутствуют.</li>
 </ol>
 <p><a target="_blank" rel="noopener noreferrer" href="https://y26084670-blip.github.io/clark-editor/user-guide/user.html#server-jobs">Инструкция учащемуся</a> объясняет, как повторно получить результаты и запустить расчёт на своём ПК.</p>
+<h3 id="execute-diagnostics">4.5. Почему недоступна кнопка «Выполнить»</h3>
+<h4 id="execute-client">1. На учебном ПК проверьте список заданий и разрешение на отправку</h4>
+<div data-execute="client">
+<ol>
+<li>В Google Chrome или Microsoft Edge откройте <a target="_blank" rel="noopener noreferrer" href="https://%%HOST%%/clark-editor/">Editor на сервере класса</a>. Для проверки выберите «запуск решателя», отметьте «расчёт на сервере» и включите в список хотя бы одно обычное задание. Сохраните изменения, проверьте доступ к каталогам и дождитесь завершения текущей операции. Решатель на клиенте не требуется.</li>
+<li>Прочитайте сообщение в окне списка. Наведите указатель на «Выполнить». Если подсказка не появилась, оставьте окно открытым, нажмите F12 → «Элементы» → Ctrl+F и найдите <code>.task-launch-start</code>. Атрибут <code>title</code> содержит причину блокировки. В консоли тот же текст возвращает <code>document.querySelector('.task-launch-start')?.title</code>.</li>
+<li>В том же профиле браузера откройте <a target="_blank" rel="noopener noreferrer" href="https://%%HOST%%/api/capabilities">https://%%HOST%%/api/capabilities</a>. Ожидается JSON без предупреждения HTTPS. При ошибке проверьте <a href="#firewall-client">порт 443</a> и <a href="#trust">доверие</a>. Если видите HTML или ошибку 502, проверьте адрес сайта и <a href="#execute-server">службу API</a>.</li>
+</ol>
+<table class="simple">
+<tr><th>Что вернул API</th><th>Как проверить результат</th></tr>
+<tr><td><code>deployment</code> и <code>accessMode</code></td><td>Для класса ожидаются <code>lan</code> и <code>workstation</code>. При <code>domain</code> проверьте <a href="#diagnostics">доступ по доменной учётной записи</a>.</td></tr>
+<tr><td><code>station</code> и <code>authorized</code></td><td>У учебного ПК <code>isServerHost = false</code>, в <code>station</code> свои аудитория, место и занятие, <code>authorized = true</code>. Если <code>station = null</code> и <code>authorized = false</code>, сразу <a href="#execute-station">сверьте рабочую таблицу</a>.</td></tr>
+<tr><td><code>canSubmit</code></td><td>Ожидается <code>true</code>. Если место распознано, а здесь <code>false</code>, <a href="#execute-server">проверьте приём заданий, Решатель и очередь</a>. Значение <code>readyCount = 0</code> запуску не мешает.</td></tr>
+<tr><td><code>omAvailable</code></td><td>Для обычного расчёта допустимо <code>false</code>. Для запуска OM нужны <code>true</code> и нужная модель в <code>omModels</code>.</td></tr>
+</table>
+<p>Если <code>canSubmit = true</code>, вернитесь к сообщению Editor. После смены места или занятия закройте и заново откройте список. Для готовой кнопки подсказка будет «Передать задания в очередь сервера».</p>
+</div>
+<h4 id="execute-station">2. На сервере выясните, почему рабочее место не определено</h4>
+<div data-execute="station">
+<p>В PowerShell от администратора сравните две копии <code>workstations.json</code>. Первая действует сейчас. Вторая могла остаться в папке установки. Если вы сохранили исходный файл в другом месте, измените путь <code>$source</code>.</p>
+<pre class="powershell"><code>$live = '%%DRIVE%%:\CLARK-Server\web\workstations.json'
+$source = '%%DRIVE%%:\ClarkServerInstall\workstations.json'
+foreach ($path in $live, $source) {
+    Write-Output $path
+    if (Test-Path -LiteralPath $path -PathType Leaf) {
+        Get-Content -LiteralPath $path -Raw -Encoding UTF8
+    } else { Write-Output 'Файл не найден' }
+}
+&amp; '%%DRIVE%%:\CLARK-Server\web\JobServer.exe' --check-workstations $live</code></pre>
+<p><strong>Ожидаемый результат.</strong> Структура рабочей таблицы проверена. В <code>web</code> есть отдельная запись клиента с правильными <code>room</code>, <code>lesson</code>, <code>name</code> и одним из полей <code>dns</code> или <code>ip</code>. Отсутствие исходной копии после установки допустимо. Проверка структуры не проверяет DNS.</p>
+<p>Если в <code>web</code> есть только <code>"local": true</code>, отправлять задания может только сервер. Даже если клиент присутствует в исходном файле, обычная переустановка сохранит действующую таблицу. <a href="#edit-table">На этапе 6 откройте рабочий файл</a> и добавьте недостающую строку, например <code>PC02 lab-pc2</code>. Сохраните другие места, аудитории, занятие и прежнее имя сервера, например <code>PC01</code>, чтобы сохранился доступ к истории.</p>
+<p>Скачайте <code>next.json</code> и примените его командой под кнопкой. Для <a href="#manual-table">ручной правки</a> используйте <a href="#apply-table">проверку и замену с резервированием</a>. При следующем запросе сервер перечитает файл без перезапуска служб. Обновите API на клиенте. Если место всё ещё не определено, <a href="#execute-address">сравните адреса подключения</a>.</p>
+</div>
+<h4 id="execute-address">3. Сравните адрес подключения клиента и результат DNS на сервере</h4>
+<div data-execute="address">
+<p><strong>На учебном ПК</strong> выполните в PowerShell проверку TCP.</p>
+<pre class="powershell"><code>Test-NetConnection -ComputerName %%HOST%% -Port 443 |
+    Format-List RemoteAddress,SourceAddress,TcpTestSucceeded</code></pre>
+<p>Ожидается <code>TcpTestSucceeded = True</code>. <code>RemoteAddress</code> — адрес сервера, <code>SourceAddress</code> — адрес клиента для этой проверки. Браузер может использовать другое соединение. В Chrome или Edge нажмите F12 → «Сеть», обновите страницу API и откройте запрос <code>capabilities</code> → «Заголовки» → «Удалённый адрес». Здесь показан адрес <strong>сервера</strong> для запроса браузера.</p>
+<p><strong>На сервере</strong> введите значение поля <code>dns</code> клиента из рабочей таблицы. Поле <code>name</code> задаёт код места. Если задано поле <code>ip</code>, сравните с ним адрес клиента и пропустите запрос имени.</p>
+<pre class="powershell"><code>$clientName = Read-Host 'Сетевое имя учебного ПК из поля dns'
+[System.Net.Dns]::GetHostAddresses($clientName) |
+    Select-Object -ExpandProperty IPAddressToString</code></pre>
+<p>JobServer сопоставляет адрес клиента, который видит Caddy, с адресами из таблицы. При прямом подключении среди результатов должен быть адрес клиента для этого соединения. Если адрес закреплён за несколькими местами, доступ с него закрыт. Проверьте также второй адаптер, VPN, прокси и общий адрес после NAT. Для имени JobServer ждёт до 1,5 секунды. При ошибке исправьте DNS, укажите полное имя или замените <code>dns</code> на <code>ip</code> с закреплённым адресом клиента.</p>
+<p><strong>Если видите <code>fe80::…%7</code>.</strong> Индекс интерфейса после <code>%</code> на двух ПК может различаться. JobServer исключает из результатов DNS адреса IPv6 с ненулевым индексом. Не переносите такой адрес в <code>ip</code>. Для отдельной проверки IPv4 на клиенте с доверием Windows и установленным <code>curl.exe</code> выполните команду.</p>
+<pre class="powershell"><code>curl.exe -4 -sS -w '\nClient=%{local_ip} Server=%{remote_ip}\n' https://%%HOST%%/api/capabilities</code></pre>
+<p>При прямом соединении <code>Client</code> должен совпадать с IPv4 учебного ПК в таблице или в ответе DNS, <code>Server</code> — с IPv4 сервера. Ожидаются своё место и <code>authorized = true</code>. При доверии только в браузере используйте проверку в «Сети» без отключения проверки сертификата.</p>
+<p>Если по IPv4 место распознаётся, а браузер подключается по <code>fe80::…</code> и получает <code>station = null</code>, проверьте, как на клиенте разрешается имя <code>%%HOST%%</code>. Настройте для этого имени в локальной сети доступный IPv4 сервера и повторите проверку адреса в браузере. В URL сохраните имя из сертификата. Изменение <code>ip</code> клиента в таблице не переключает браузер на IPv4. После исправления DNS учтите кэш Windows и до 30 секунд кэша JobServer.</p>
+</div>
+<h4 id="execute-server">4. На сервере проверьте службы, Решатель и очередь</h4>
+<div data-execute="server">
+<p>Для стандартной установки с автоматическим HTTPS выполните в PowerShell от администратора следующие команды. При собственном сертификате используйте имя сайта вместо <code>localhost</code>.</p>
+<pre class="powershell"><code>Get-Service -Name ClarkCaddy,ClarkJobApi,ClarkJobWorker
+$api = Invoke-RestMethod https://localhost/api/capabilities
+$api | Format-List deployment,accessMode,isServerHost,authorized,canSubmit,solverInstalled,solverVersion,solverAvailable,serverCalculationEnabled,queueAvailable
+$api.station | Format-List room,name,lesson</code></pre>
+<p>Все три службы должны иметь состояние <code>Running</code>. В режиме рабочего места ожидаются <code>isServerHost = true</code> и место сервера из рабочей таблицы. Успех на <code>localhost</code> подтверждает доступ только с сервера. Повторите проверку в браузере учебного ПК.</p>
+<table class="simple">
+<tr><th>Ожидается <code>true</code></th><th>Что проверить при другом результате</th></tr>
+<tr><td><code>serverCalculationEnabled</code></td><td>Сверьте настройки API и Worker командой ниже.</td></tr>
+<tr><td><code>solverInstalled</code> и <code>solverAvailable</code></td><td>Проверьте установку <code>%%DRIVE%%:\clark.app</code> на сервере, версию, комплект MPI и доступ службы к файлам.</td></tr>
+<tr><td><code>queueAvailable</code></td><td>Проверьте <code>ClarkJobWorker</code>, права на папку <code>jobs</code> и свободное место. После запуска службы повторите запрос.</td></tr>
+</table>
+<pre class="powershell"><code>foreach ($part in 'web','worker') {
+    $file = "%%DRIVE%%:\CLARK-Server\$part\appsettings.json"
+    $cfg = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
+    $cfg.JobServer | Select-Object @{Name='Component';Expression={$part}},Deployment,ServerCalculationEnabled
+}</code></pre>
+<p>В обеих строках ожидаются <code>Deployment = lan</code> и <code>ServerCalculationEnabled = True</code>. После устранения причины проверьте на клиенте <code>authorized = true</code> и <code>canSubmit = true</code>. Откройте список заново и <a href="#test-calculation">выполните одно пробное задание</a>. Ожидается сообщение «Сервер принял заданий — 1».</p>
+</div>
 <h2 id="server-update">Обновить или восстановить сервер</h2>
 <p>Для автоматической настройки <a href="#firewall">брандмауэра Windows</a> и выдачи сертификата по ссылке при автоматическом HTTPS обновите серверную поставку целиком. Обновление только Editor и Viewer сохраняет прежнюю конфигурацию Caddy и правила брандмауэра.</p>
 <p>Повторите <a href="#firewall-retry">запуск установщика</a> на том же диске. Для перехода с прежней установки Caddy скачайте <a href="#download-server">новый установщик</a> в <code>%%DRIVE%%:\ClarkServerInstall</code>. Существующие каталоги и службы оставьте на месте. Если каталог или имена служб заняты другой установкой, сценарий остановится.</p>
@@ -795,6 +874,7 @@ Invoke-RestMethod -Uri &quot;$site/api/capabilities&quot; -UseDefaultCredentials
 <p>Оба ответа должны содержать <code>deployment = lan</code>. Готовность принять новое задание показывает <code>canSubmit = true</code>. Проверьте <code>solverVersion</code> и, если отправка недоступна, отдельные признаки из раздела диагностики ниже.</p>
 <p>Для <a href="#test-calculation">первого расчёта</a> используйте корневой адрес Editor <code>https://clark.school.local/</code> и окно «Мои серверные расчёты».</p>
 <h2 id="diagnostics">Диагностика</h2>
+<p>Если отмечен «расчёт на сервере», но недоступна кнопка «Выполнить», <a href="#execute-diagnostics">пройдите проверку на клиенте и на сервере</a>. При сообщении «Рабочее место не определено» начните со <a href="#execute-station">сравнения двух таблиц</a>.</p>
 <div class="scrolltable"><table>
 <thead>
 <tr class="header">
@@ -849,7 +929,7 @@ Invoke-RestMethod -Uri &quot;$site/api/capabilities&quot; -UseDefaultCredentials
 </tr>
 <tr class="odd">
 <td><code>workstation</code>, <code>authorized = false</code></td>
-<td>Проверьте рабочую копию <code>web\workstations.json</code>, её синтаксис и права чтения. Проверьте адрес ПК с сервера, разрешение DNS, общие адреса и дубли. При отсутствии или ошибке таблицы очередь недоступна.</td>
+<td><a href="#execute-station">Сравните рабочую и исходную таблицы</a>, проверьте права чтения и <a href="#execute-address">сопоставьте адрес клиента с DNS, включая IPv4 и IPv6</a>.</td>
 </tr>
 <tr class="even">
 <td>Запрос вернул HTTP 409 после смены занятия</td>
@@ -977,25 +1057,29 @@ function file(name,subtitle,needed){return `<div class="file"><div class="filena
 const isDns=s=>s.length>0&&s.length<=253&&!/^[\d.]+$/.test(s)&&s.split('.').every(t=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(t));
 const validHost=()=>isDns(state.host)&&!['localhost','auto'].includes(state.host.toLowerCase());
 const server=()=>validHost()?state.host:'CLARK01';
-function stationData(){
- const room=state.room.trim(),lesson=state.lesson.trim(),local=state.local.trim();
- const code=s=>/^[a-z0-9][a-z0-9_-]{0,31}$/i.test(s);
- if(![room,lesson,local].every(code))throw Error('Для кодов используйте 1–32 латинские буквы и цифры. Со второго символа допустимы также дефис и подчёркивание.');
- const names=new Set([local.toLowerCase()]),addr=new Set(),stations=[{name:local,local:true}];
- state.peers.split(/\r?\n/).forEach((line,i)=>{
+const seatCode=s=>typeof s==='string'&&/^[a-z0-9][a-z0-9_-]{0,31}$/i.test(s);
+function parsePeers(text,local,addr){
+ const names=new Set(),stations=[];
+ text.split(/\r?\n/).forEach((line,i)=>{
    if(!line.trim())return;
    const cols=line.trim().split(/\s+/),[name,host]=cols,err=msg=>{throw Error('Строка '+(i+1)+'. '+msg)};
-   if(cols.length!==2||!code(name))err('Введите код места и через пробел его IP или DNS.');
+   if(cols.length!==2||!seatCode(name))err('Введите код места и через пробел его IP или DNS.');
    if(name.toLowerCase()===local.toLowerCase())err('Это имя занято местом сервера. Выберите другое имя учебного ПК.');
    if(names.has(name.toLowerCase()))err('Имя места уже занято.');
    const v4=host.split('.').length===4&&host.split('.').every(n=>/^(0|[1-9]\d{0,2})$/.test(n)&&+n<256);
-   let v6=false,addrKey=host.toLowerCase();
+   let v6=false,addrKey=host.toLowerCase().replace(/\.$/,'');
    if(/^[0-9a-f:.]+$/i.test(host)&&host.includes(':'))try{addrKey=new URL('https://['+host+']/').hostname;v6=true}catch{}
-   if(!isDns(host)&&!v4&&!v6)err('Проверьте IP или DNS-имя учебного ПК.');
+   if(!isDns(addrKey)&&!v4&&!v6)err('Проверьте IP или DNS-имя учебного ПК.');
    if(['localhost','[::1]','[::]','0.0.0.0',state.host.toLowerCase()].includes(addrKey)||v4&&host.startsWith('127.'))err('Для удалённого места укажите адрес учебного ПК.');
    if(addr.has(addrKey))err('Этот адрес уже указан.');
    names.add(name.toLowerCase());addr.add(addrKey);stations.push({name,[v4||v6?'ip':'dns']:host});
  });
+ return stations;
+}
+function stationData(){
+ const room=state.room.trim(),lesson=state.lesson.trim(),local=state.local.trim();
+ if(![room,lesson,local].every(seatCode))throw Error('Для кодов используйте 1–32 латинские буквы и цифры. Со второго символа допустимы также дефис и подчёркивание.');
+ const stations=[{name:local,local:true},...parsePeers(state.peers,local,new Set())];
  if(stations.length>1024)throw Error('Допустимо до 1024 мест с учётом локального.');
  return {schemaVersion:1,rooms:[{room,lesson,stations}]};
 }
@@ -1223,17 +1307,216 @@ function startServer(){return String.raw`& {
   Start-Service -Name ClarkCaddy
   Get-Service -Name ClarkJobWorker, ClarkJobApi, ClarkCaddy
 }`}
-function tableChanges(root,inst){return String.raw`& {
+function tableChanges(root,inst,original='',prepared=''){
+ if((original||prepared)&&![original,prepared].every(v=>/^[A-F0-9]{64}$/.test(v)))throw Error('Не удалось проверить версии таблиц.');
+ const guard=original?String.raw`
+    if ((Get-FileHash -LiteralPath $live -Algorithm SHA256).Hash -ne '${original}') {
+      throw 'Рабочая таблица изменилась или выбран другой файл. Перечитайте таблицу на этапе 6.'
+    }
+    if ((Get-FileHash -LiteralPath $next -Algorithm SHA256).Hash -ne '${prepared}') {
+      throw 'В папке установки другая копия next.json. Проверьте скачанный файл.'
+    }`:'';
+ return String.raw`& {
   $ErrorActionPreference = 'Stop'
   $live = '${root}\web\workstations.json'
   $next = '${inst}\next.json'
   $bak = "${inst}\workstations-$([guid]::NewGuid()).bak"
   & '${root}\web\JobServer.exe' --check-workstations $next
-  if ($LASTEXITCODE -eq 0) {
+  if ($LASTEXITCODE -eq 0) {${guard}
     [IO.File]::Replace($next, $live, $bak)
     Write-Host "Таблица обновлена. Резервная копия $bak"
   } else { throw 'Проверьте next.json. Таблица не заменена.' }
 }`}
+// File handles, contents and edits stay in this tab, outside the saved setup preferences.
+let working=null,tableRun=0;
+const fileLimit=1024*1024;
+async function tableDigest(data){
+ if(!globalThis.crypto?.subtle)throw Error('Откройте мастер по HTTPS или из проверенного HTML-файла.');
+ const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',data));
+ return Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('').toUpperCase();
+}
+function readTableData(text){
+ const invalid=()=>{throw Error('Проверьте структуру workstations.json командой JobServer из руководства. Исходный файл не изменён.')};
+ const fields=(obj,keys)=>{
+   if(!obj||typeof obj!=='object'||Array.isArray(obj)||Object.keys(obj).some(k=>!keys.includes(k)))invalid();
+ };
+ let source,count=0;
+ try{
+   source=JSON.parse(text,(_,v)=>{
+     if(v&&typeof v==='object'&&!Array.isArray(v))count+=Object.keys(v).length;
+     return v;
+   });
+ }catch{throw Error('Не удалось прочитать JSON. Проверьте синтаксис файла.')}
+ // JSON.parse overwrites duplicate keys. Avoid exporting a silently truncated table.
+ if((text.match(/"(?:[^"\\]|\\.)*"\s*:?/g)||[]).filter(s=>s.endsWith(':')).length!==count)invalid();
+ fields(source,['schemaVersion','rooms']);
+ if(source.schemaVersion!==1||!Array.isArray(source.rooms)||!source.rooms.length)invalid();
+ const codes=new Set();
+ let local=false,total=0;
+ const drafts=source.rooms.map(r=>{
+    fields(r,['room','lesson','group','details','stations']);
+    if(!seatCode(r.room)||codes.has(r.room.toLowerCase())||('lesson' in r&&!seatCode(r.lesson))||
+       ['group','details'].some(k=>k in r&&typeof r[k]!=='string')||!Array.isArray(r.stations)||!r.stations.length)invalid();
+    codes.add(r.room.toLowerCase());
+    const peers=[];
+    for(const s of r.stations){
+      fields(s,['name','local','ip','dns']);
+      if(++total>1024||!seatCode(s.name)||Object.keys(s).length!==2)invalid();
+      if('local' in s){
+        if(s.local!==true||local)invalid();
+        local=true;
+      }else{
+        const address=s.dns??s.ip;
+        if(typeof address!=='string'||!address||/\s/.test(address)||
+           ('dns' in s)!==isDns(address.replace(/\.$/,'')))invalid();
+        peers.push(s.name+' '+address);
+      }
+    }
+    return {lesson:r.lesson??'main',peers:peers.join('\n')};
+ });
+ return {source,drafts};
+}
+function prepareTable({source,drafts}){
+ const addr=new Set();
+ let count=0;
+ const rooms=source.rooms.map((r,i)=>{
+   const lesson=drafts[i].lesson.trim(),pos=r.stations.findIndex(s=>s.local);
+   if(!seatCode(lesson))throw Error('Проверьте код занятия в аудитории '+r.room+'.');
+   let stations;
+   try{stations=parsePeers(drafts[i].peers,r.stations[pos]?.name||'',addr)}
+   catch(e){throw Error('Аудитория '+r.room+'. '+e.message)}
+   if(pos>=0)stations.splice(pos,0,r.stations[pos]);
+   if(!stations.length)throw Error('В аудитории '+r.room+' должно остаться хотя бы одно место.');
+   count+=stations.length;
+   const room={...r,stations};
+   if(lesson!==(r.lesson??'main'))room.lesson=lesson;
+   return room;
+ });
+ if(count>1024)throw Error('Допустимо до 1024 мест во всей таблице.');
+ const data=asJSON({...source,rooms});
+ if(new Blob([data]).size>fileLimit)throw Error('Размер next.json превышает 1 МиБ.');
+ return {data,count};
+}
+function tablePanel(){
+ return `<div class="trustPanel noPrint" id="tablePanel">
+ <p>Откройте на сервере <b>workstations.json из папки web</b> по пути выше. Браузер показывает только имя файла. Проверьте папку в окне выбора.</p>
+ <div class="toolsRow">
+ <button class="primary" id="openTable">${ico('folder')}Открыть рабочую таблицу</button>
+ <button id="reloadTable">${ico('reset')}Перечитать</button>
+ <button class="mini" id="closeTable">Закрыть файл</button>
+ <input id="tableFile" type="file" accept=".json" hidden></div>
+ <p class="small">Таблица остаётся в этой вкладке. Мастер читает её по запросу и сохраняет правки в отдельный next.json. Если папка web закрыта для браузера, воспользуйтесь командой для личной копии ниже.</p>
+ <div id="tableStatus" role="status"></div><div id="tableEditor"></div>
+ </div>`;
+}
+function resetTableChecks(){
+ const ids=['live','change','lesson','student','editor','send','job','result'];
+ if(!ids.some(id=>state.checked[id]))return;
+ for(const id of ids){
+   delete state.checked[id];
+   const box=document.querySelector('#pane [data-mark="'+id+'"]');
+   if(box)box.checked=false;
+ }
+ $('review').hidden=true;
+ persist();navStatus();
+}
+function showTable(){
+ if(!$('tablePanel'))return;
+ $('reloadTable').disabled=$('closeTable').disabled=!working;
+ $('tableStatus').replaceChildren();
+ const area=$('tableEditor');
+ if(!working){area.replaceChildren();return}
+ const {source,drafts}=working;
+ area.innerHTML=`<p><b>workstations.json</b> · прочитан ${esc(working.time)} · аудиторий ${source.rooms.length} · мест ${source.rooms.reduce((n,r)=>n+r.stations.length,0)}</p>
+ <details class="variants"><summary>Файл на момент чтения</summary><pre>${esc(asJSON(source))}</pre></details>
+ <p><b>Правка копии</b></p>
+ <p>Для добавления ПК укажите код и адрес на новой строке, например <code>PC02 lab-pc2</code>. Для исправления адреса измените только второй столбец. Удаление строки убирает место из копии. При смене занятия или кода места изменится доступ к истории.</p>
+ ${source.rooms.map((r,i)=>{
+    const local=r.stations.find(s=>s.local);
+    return `<div class="serverSeat">
+      <div class="seatHelp"><b>Аудитория ${esc(r.room)}</b>${local?' · сервер '+esc(local.name):''}</div>
+      <label>Занятие<input data-lesson="${i}" value="${esc(drafts[i].lesson)}" maxlength="32" autocomplete="off"></label>
+    </div>
+    <label for="draft${i}" class="field">Учебные ПК · ${esc(r.room)}</label>
+    <textarea data-peers="${i}" id="draft${i}" rows="${Math.min(10,r.stations.length+1)}" spellcheck="false" autocomplete="off" placeholder="Код места и DNS-имя или IP">${esc(drafts[i].peers)}</textarea>`;
+ }).join('')}
+ <div id="draftStatus" role="status"></div>
+ <details class="variants"><summary>Проверить содержимое next.json</summary><pre id="draftPreview"></pre></details>
+ <div class="toolsRow"><button class="primary" id="saveTable">${ico('down')}Скачать next.json</button></div>
+ <div id="applyCopy"></div>`;
+ updateDraft();
+}
+function updateDraft(){
+ $('saveTable').disabled=true;
+ $('draftPreview').textContent='';
+ $('applyCopy').replaceChildren();
+ try{
+   const {data,count}=prepareTable(working);
+   $('draftPreview').textContent=data;
+   $('saveTable').disabled=false;
+   $('draftStatus').innerHTML=hint('Мест в копии — '+count+'. Окончательную проверку выполнит JobServer.','success');
+   if(working.exported){
+     const root=disk+':\\CLARK-Server',inst=disk+':\\ClarkServerInstall';
+     $('applyCopy').innerHTML=`<p><b>Рабочий файл пока не изменён.</b> Поместите скачанный файл с точным именем <code>next.json</code> в <code>${inst}</code>. Выполните в PowerShell от администратора эту команду для выбранной пары файлов.</p>
+     ${ps(tableChanges(root,inst,working.hash,working.exported))}
+     <p>Ожидается «Таблица обновлена» и путь к резервной копии. Нажмите «Перечитать» и проверьте API клиента. Если файл изменился, перечитайте его и повторите правки по актуальным данным.</p>`;
+   }
+ }catch(e){$('draftStatus').innerHTML=hint(esc(e.message),'error')}
+}
+function confirmDiscard(){
+ return !working?.dirty||confirm('Отменить несохранённые правки копии рабочих мест?');
+}
+function tableFailure(error){
+ if(error.name==='AbortError')return;
+ const msg=error instanceof DOMException?'Нет доступа к файлу. Откройте его заново или выберите актуальную копию из личной папки.':error.message;
+ $('tableStatus').innerHTML=hint(esc(msg)+(working?' В форме остались предыдущие данные.':''),'error');
+}
+async function openTable(reload=false,file=null){
+ const run=++tableRun;
+ const current=()=>run===tableRun&&$('tablePanel');
+ try{
+   let handle=reload?working?.handle:null;
+   if(!file&&!handle){
+     if(!window.showOpenFilePicker){$('tableFile').click();return}
+     [handle]=await window.showOpenFilePicker({id:'clark-stations',types:[{description:'Таблица рабочих мест',accept:{'application/json':['.json']}}]});
+   }
+   file??=await handle.getFile();
+   if(file.name.toLowerCase()!=='workstations.json')throw Error('Выберите файл workstations.json из папки web.');
+   if(!file.size||file.size>fileLimit)throw Error('Нужен непустой файл размером до 1 МиБ.');
+   const data=await file.arrayBuffer(),hash=await tableDigest(data);
+   const table=readTableData(new TextDecoder('utf-8',{fatal:true}).decode(data));
+   if(!current())return;
+   if(working?.hash===hash){
+     working.handle=handle;
+     working.time=new Date().toLocaleString('ru-RU');
+     showTable();
+     $('tableStatus').innerHTML=hint('Содержимое файла не изменилось. Правки копии сохранены в форме.');
+     return;
+   }
+   if(!confirmDiscard())return;
+   working={...table,handle,hash,time:new Date().toLocaleString('ru-RU')};
+   resetTableChecks();
+   showTable();
+ }catch(e){if(current())tableFailure(e)}
+}
+async function saveTable(){
+ const run=++tableRun,table=working;
+ try{
+   const {data}=prepareTable(table);
+   const hash=await tableDigest(new TextEncoder().encode(data));
+   if(table.handle){
+     const file=await table.handle.getFile();
+     if(file.size>fileLimit||await tableDigest(await file.arrayBuffer())!==table.hash)
+       throw Error('Файл изменился после чтения. Сверьте изменения и нажмите «Перечитать».');
+   }
+   if(run!==tableRun||!$('tableEditor'))return;
+   download('next.json',data,'application/json;charset=utf-8');
+   table.exported=hash;
+   table.dirty=false;
+   $('tableStatus').replaceChildren();
+   updateDraft();
+ }catch(e){if(run===tableRun&&$('tableEditor'))tableFailure(e)}
+}
 // The link carries an independent pin. Never read a fingerprint from the HTTP server.
 const trustBase='https://y26084670-blip.github.io/clark-editor/ClarkServerInstall.html';
 function trustTarget(host,sha256){
@@ -1511,9 +1794,25 @@ function createRows(){
  ${links('localhost')}<p>Если в Editor указано место сервера, можно перейти к <button class="link" data-page="7">пробному расчёту</button>. Этапы 6 и 7 останутся доступны для подключения класса.</p>`]
  ]],
  ['На сервере','Проверьте рабочие места','После установки JobServer использует рабочую копию таблицы. Изменения в исходной папке установки автоматически не применяются.',pathBox(root+'\\web\\workstations.json'),[
- ['live',1,'Сверьте места, аудиторию и занятие',`${ps(String.raw`Get-Content -LiteralPath '${root}\web\workstations.json' -Encoding UTF8`)}<p>Если все ПК уже перечислены, переходите к проверке доступа. Для каждого места допускается только одно из полей <code>local</code>, <code>ip</code> или <code>dns</code>.</p>`],
- ['change',0,'При необходимости добавьте компьютеры',`<p>Скопируйте рабочую таблицу в <code>${inst}\\next.json</code>. В копии дополните массив <code>stations</code>. Сохраните остальные записи, включая другие аудитории.</p>
- <details class="variants"><summary>Пример записи и безопасная замена таблицы</summary>
+ ['live',0,'Откройте и проверьте действующую таблицу',`${tablePanel()}
+ <details class="variants"><summary>Проверить в PowerShell или открыть копию при отсутствии прав</summary>
+ ${ps(String.raw`Get-Content -LiteralPath '${root}\web\workstations.json' -Encoding UTF8`)}
+ <p>Если браузеру недоступна папка web, создайте личную копию в PowerShell от администратора под той же учётной записью. Команда выведет путь к новому файлу. Вставьте этот путь в окно выбора. Не расширяйте права на web.</p>
+ ${ps(String.raw`& {
+  $ErrorActionPreference = 'Stop'
+  $dir = Join-Path $env:LOCALAPPDATA ("CLARK-" + [guid]::NewGuid())
+  $copy = Join-Path $dir 'workstations.json'
+  New-Item -ItemType Directory -Path $dir | Out-Null
+  Copy-Item -LiteralPath '${root}\web\workstations.json' -Destination $copy
+  Write-Output $copy
+}`)}
+ <p>«Перечитать» обновляет данные из выбранного файла. Если открыта личная копия, повторите команду и откройте новый файл. После проверки удалите временные копии.</p>
+ <button class="link noPrint" id="pickTableAgain">Выбрать файл обычным диалогом</button></details>
+ <p>Если все ПК уже перечислены, переходите к проверке доступа. Для каждого места допускается только одно из полей <code>local</code>, <code>ip</code> или <code>dns</code>.</p>
+ <p>Если запись есть только в папке установки, ${guide('execute-station','сравните две копии таблицы')}. Сохраните имя локального места, чтобы не потерять доступ к прежним результатам.</p>`],
+ ['change',1,'Примените исправленную копию, если вносили изменения',`<p>После «Скачать next.json» используйте команду под кнопкой. Она сверит обе версии файла, проверит структуру и сохранит резервную копию. После замены нажмите «Перечитать» и сверьте новое место на учебном ПК через ${guide('execute-client','состояние API')}.</p>
+ <details class="variants"><summary>Ручной вариант без формы мастера</summary>
+ <p>Скопируйте рабочую таблицу в <code>${inst}\\next.json</code>. В копии дополните массив <code>stations</code>. Сохраните остальные записи, включая другие аудитории. Эта команда предназначена для ручной правки без сверки версий файлов.</p>
  ${ps('{\n  "name": "PC02",\n  "ip": "192.168.1.102"\n}',false,'Пример одного места')}<p>Подставьте адрес учебного ПК. Если указано DNS-имя, проверьте его на сервере командой <code>Resolve-DnsName</code>. Проверка структуры файла не проверяет работу DNS.</p><p>Только для подготовленной копии выполните от администратора проверку и замену с резервной копией.</p>${ps(tableChanges(root,inst))}<p>Обновите Editor. Службы перезапускать не нужно. Кэш DNS JobServer действует до 30 секунд.</p></details>`],
  ['lesson',2,'Проверьте правила доступа к результатам',`<p>Одинаковые аудитория, место и занятие дают общий список заданий. Перед сменой группы дайте учащимся получить результаты и измените <code>lesson</code> на новый код. ${guide('change-lesson','Смена занятия')}</p>`]
  ]],
@@ -1539,7 +1838,7 @@ function createRows(){
  ${links(h)}
  ${hint('<b>Не обходите предупреждение.</b> Если оно осталось, проверьте имя в адресе, дату и время на ПК, профиль браузера и отпечаток корня. '+guide('diagnostics','Диагностика'),'warn')}
  <p class="noPrint">Если страница не открывается, ${guide('firewall-client','проверьте соединение с сервером на TCP 443')}.</p>
- <p>В ответе API сверьте <code>station</code> и занятие. Для зарегистрированного места <code>authorized</code> и <code>canSubmit</code> равны <code>true</code>. Если интерфейсы открылись без предупреждений, но расчёты недоступны, проверьте <button class="link" data-page="5">таблицу рабочих мест</button>.</p>
+ <p>В ответе API сверьте <code>station</code> и занятие. Если <code>station = null</code>, ${guide('execute-station','сравните таблицы рабочих мест')} и ${guide('execute-address','проверьте адрес клиента')}. При <code>authorized = true</code> и <code>canSubmit = false</code> ${guide('execute-server','проверьте готовность сервера')}.</p>
  <details class="variants"><summary>Дополнительная проверка в PowerShell после установки для всех пользователей</summary>
  <p>PowerShell использует доверие Windows. Если вы добавили корень только в браузер, достаточно проверки API выше. Команда в этом случае может вернуть ошибку сертификата.</p>${ps('Invoke-RestMethod https://'+h+'/api/capabilities')}</details>
  <p>Выполните пробный расчёт на одном учебном ПК, затем повторите настройку для остальных.</p>`]
@@ -1550,7 +1849,13 @@ function createRows(){
  <ul><li><b>«запуск решателя»</b> — обычный расчёт без активного <code>om-client.json</code>.</li>
  <li><b>«запуск OM клиента»</b> — совместный расчёт REAL64 с активным <code>input3XX/om-client.json</code>. Модель должна быть в списке <code>omModels</code> на сервере.</li></ul>
  <p>Выберите один тип для всех отмеченных заданий. Если список смешанный, снимите отметки с неподходящих заданий. Нажмите «Выполнить». Для пробного запуска дождитесь сообщения «Сервер принял заданий — 1».</p>
- <p>Каждое задание поступает в общую очередь отдельно. Импорт и разблокировка выполняются на этом ПК независимо от флажка.</p>`],
+ <p>Каждое задание поступает в общую очередь отдельно. Импорт выполняется на этом ПК независимо от флажка.</p>
+ <p><strong>Если кнопка «Выполнить» недоступна</strong></p>
+ <details class="variants" id="executeClient"><summary>1. На учебном ПК проверьте список заданий и разрешение на отправку</summary>${instructionBlock('execute','client')}</details>
+ <details class="variants" id="executeStation"><summary>2. На сервере выясните, почему рабочее место не определено</summary>${instructionBlock('execute','station')}</details>
+ <details class="variants" id="executeAddress"><summary>3. Сравните адрес подключения клиента и результат DNS на сервере</summary>${instructionBlock('execute','address')}</details>
+ <details class="variants" id="executeServer"><summary>4. На сервере проверьте службы, Решатель и очередь</summary>${instructionBlock('execute','server')}</details>
+ <p class="noPrint">${guide('execute-diagnostics','Открыть все проверки в руководстве')}</p>`],
  ['job',2,'Проверьте номер и состояние расчёта',`<p>Откройте «Расчёты рабочего места» → «Столбцы». Включите номер задания, версию Решателя и код выхода. Нажмите «Обновить». Статусы могут смениться быстрее, чем обновится список.</p>
  ${hint('В очереди → Выполняется → Завершён. Для успешного расчёта код выхода равен 0.','success')}
  <details class="variants"><summary>Проверить последние пять заданий через API</summary><p>Выполните на том же рабочем месте, если доверие установлено в Windows. При доверии только в браузере используйте список заданий Editor.</p>${ps(`$site = 'https://localhost'\n$c = Invoke-RestMethod "$site/api/capabilities"\n$headers = @{ 'X-Clark-Context' = $c.station.context }\n$jobs = Invoke-RestMethod "$site/api/jobs?limit=5" -Headers $headers\n$jobs | Format-List id,name,calculationType,status,position,submittedAt,startedAt,finishedAt,exitCode,solverVersion`,false,'На сервере')}<p>На клиенте в первой строке укажите <code>https://${h}</code>. Сверьте <code>id</code> и <code>calculationType</code> с заданием в Editor. Для Решателя ожидается <code>solver</code>, для OM-клиента — <code>modelica</code>. Проверьте статус <code>COMPLETED</code> и время начала и завершения.</p></details>`],
@@ -1601,13 +1906,14 @@ function updateHost(){
 }
 function render(){
  clearTrustResult();
+ tableRun++;
  fileRun++;
  $('drive').value=disk;
  $('online').setAttribute('aria-pressed',String(!off));$('offline').setAttribute('aria-pressed',String(off));
  stepRows=createRows();
  const i=state.page;
  $('pane').innerHTML=pageHTML(i)+`<div class="bottom split"><div class="leftside"><button class="ghost ${i===0?'none':''}" ${i===0?'disabled':''} data-page="${i-1}">${ico('left')}Назад</button><span class="count" id="count"></span></div><button id="next" class="primary"></button></div><div id="review" hidden></div>`;
- updateHost();updateStations();navStatus();persist()
+ updateHost();updateStations();showTable();navStatus();persist()
 }
 function move(i){
  if(!Number.isInteger(i)||i<0||i>=nav.length)return;
@@ -1616,6 +1922,8 @@ function move(i){
 function switchProfile(v,flag){
  // Only the installation preferences are tied to the drive. The link applies to this tab.
  if(!letter(v)||disk===v&&off===flag)return;
+ if(!confirmDiscard()){$('drive').value=disk;return}
+ working=null;
  const stage=state.page;persist();disk=v;off=flag;restore();state.page=stage;render();window.scrollTo(0,0);
  toast(`Диск ${disk}: · ${off?'без интернета':'с интернетом'}. Отметки для этого варианта загружены.`)
 }
@@ -1743,11 +2051,22 @@ $('filter').oninput=guideIndex;
 $('print').onclick=()=>window.print();window.onbeforeprint=preparePrint;window.onafterprint=()=>$('printPages').replaceChildren();
 document.addEventListener('change',e=>{
  const el=e.target;
+ if(el.id==='tableFile'&&el.files.length){openTable(false,el.files[0]);el.value=''}
  if(el.dataset.mark){state.checked[el.dataset.mark]=el.checked;persist();navStatus();$('review').hidden=true}
  if(el.id==='bundlePick'){checkFiles([...el.files]);el.value=''}
 });
 document.addEventListener('input',e=>{
  const el=e.target;
+ if('peers'in el.dataset||'lesson'in el.dataset){
+   const key='peers'in el.dataset?'peers':'lesson';
+   working.drafts[Number(el.dataset[key])][key]=el.value;
+   working.dirty=true;
+   working.exported=null;
+   tableRun++;
+   resetTableChecks();
+   updateDraft();
+   return;
+ }
  if(el.id==='trustHost'||el.id==='trustPin'){
    clearTrustResult();
    resetClientChecks();
@@ -1782,6 +2101,11 @@ document.addEventListener('click',e=>{
  else if('page'in d)move(+d.page);
  else if('guide'in d)showBook(d.guide);
  else if('target'in d)toChapter(d.target);
+ else if(el.id==='openTable')openTable();
+ else if(el.id==='reloadTable')openTable(true);
+ else if(el.id==='pickTableAgain')$('tableFile').click();
+ else if(el.id==='saveTable')saveTable();
+ else if(el.id==='closeTable'&&confirmDiscard()){tableRun++;working=null;showTable()}
  else if(el.id==='fetchRoot')getTrustRoot();
  else if(el.id==='saveRoot')saveTrustRoot();
  else if(el.id==='copyPin'&&verifiedRoot)copyText(verifiedRoot.target.sha256);
@@ -1792,7 +2116,10 @@ document.addEventListener('click',e=>{
  }else if('pick'in d)$('bundlePick').click();
  else if('action'in d){try{getAsset(d.action)}catch(e){toast(e.message)}}
  else if(el.id==='next'){if(state.page===nav.length-1)review();else move(state.page+1)}
- else if('reset'in d&&window.confirm(`Сбросить отметки и параметры для ${disk}: (${off?'без интернета':'с интернетом'})? Файлы Windows останутся без изменений.`)){trustInfo=null;if(location.hash)history.replaceState(null,'',location.href.split('#')[0]);state=defaults();render();window.scrollTo(0,0)}
+ else if('reset'in d&&window.confirm(`Сбросить отметки и параметры для ${disk}: (${off?'без интернета':'с интернетом'})? Файлы Windows останутся без изменений.`)&&confirmDiscard()){working=null;trustInfo=null;if(location.hash)history.replaceState(null,'',location.href.split('#')[0]);state=defaults();render();window.scrollTo(0,0)}
+});
+window.addEventListener('beforeunload',event=>{
+ if(working?.dirty){event.preventDefault();event.returnValue=true}
 });
 window.addEventListener('hashchange',readTrustLocation);
 restore();readTrustLocation();

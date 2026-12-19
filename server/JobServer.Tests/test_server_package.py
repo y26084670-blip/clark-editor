@@ -158,6 +158,67 @@ class ServerPackage(unittest.TestCase):
         subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command", check],
                        input=json.dumps(commands).encode(), check=True, timeout=30)
 
+    def test_wizard_execute_diagnostics(self):
+        html = (bundle.SERVER / bundle.WIZARD).read_text(encoding="utf-8")
+        readme = (bundle.SERVER / "README.md").read_text(encoding="utf-8")
+        guide = html.split('<h3 id="execute-diagnostics">', 1)[1].split('<h2 id="server-update">', 1)[0]
+        blocks = dict(re.findall(r'<div data-execute="(\w+)">(.*?)</div>', guide, re.S))
+        send = html[html.index(" ['send',0,"):html.index(" ['job',2,")]
+        for key in ("client", "station", "address", "server"):
+            self.assertIn(f'id="execute-{key}"', guide)
+            self.assertIn(f"instructionBlock('execute','{key}')", send)
+            self.assertTrue(blocks[key].strip())
+        self.assertIn('href="#execute-diagnostics"', html.split('<h2 id="diagnostics">', 1)[1])
+        for condition in (".task-launch-start", "station = null", "authorized = false",
+                          "canSubmit = true", "omAvailable", "omModels", "readyCount = 0"):
+            self.assertIn(condition, blocks["client"])
+        self.assertIn('href="#apply-table"', blocks["station"])
+        self.assertIn(r'%%DRIVE%%:\CLARK-Server\web\workstations.json', blocks["station"])
+        self.assertIn(r'%%DRIVE%%:\ClarkServerInstall\workstations.json', blocks["station"])
+        self.assertIn("--check-workstations $live", blocks["station"])
+        for field in ("SourceAddress", "RemoteAddress", "TcpTestSucceeded = True", "fe80::",
+                      "GetHostAddresses", "curl.exe -4", "%{local_ip}", "%{remote_ip}"):
+            self.assertIn(field, blocks["address"])
+        for field in ("ClarkCaddy", "ClarkJobApi", "ClarkJobWorker", "Running", "solverAvailable",
+                      "solverInstalled", "queueAvailable", "ServerCalculationEnabled", "Deployment = lan"):
+            self.assertIn(field, blocks["server"])
+        # All diagnostic commands are read-only and identical in both distributed guides.
+        commands = re.findall(r'<pre class="powershell"><code>(.*?)</code></pre>', guide, re.S)
+        instructions = readme.split('<a id="execute-diagnostics"></a>')[1].split('<a id="server-update"></a>')[0]
+        self.assertEqual([unescape(c).replace("%%DRIVE%%", "D").replace("%%HOST%%", "CLARK01")
+                          for c in commands], re.findall(r'```powershell\n(.*?)\n```', instructions, re.S))
+        for command in commands:
+            self.assertNotRegex(command, r"(?i)Set-Content|File\]::Replace|Restart-Service|--insecure| -k\b")
+
+    @unittest.skipUnless(shutil.which("pwsh"), "Requires PowerShell")
+    def test_wizard_execute_commands(self):
+        html = (bundle.SERVER / bundle.WIZARD).read_text(encoding="utf-8")
+        guide = html.split('<h3 id="execute-diagnostics">', 1)[1].split('<h2 id="server-update">', 1)[0]
+        commands = [unescape(c).replace("%%DRIVE%%", "F").replace("%%HOST%%", "lab-01")
+                    for c in re.findall(r'<pre class="powershell"><code>(.*?)</code></pre>', guide, re.S)]
+        check = r"""
+            $ErrorActionPreference = 'Stop'
+            $commands = [Console]::In.ReadToEnd() | ConvertFrom-Json
+            foreach ($text in $commands) { [void][scriptblock]::Create($text) }
+            function Get-Content($LiteralPath, [switch]$Raw, $Encoding) {
+                if ($LiteralPath -notin 'F:\CLARK-Server\web\appsettings.json','F:\CLARK-Server\worker\appsettings.json') {
+                    throw "Unexpected path $LiteralPath"
+                }
+                '{"JobServer":{"Deployment":"lan","ServerCalculationEnabled":true},"Caddy":{"ProxySecret":"private"}}'
+            }
+            $code = $commands | Where-Object { $_ -match 'appsettings.json' }
+            $rows = & ([scriptblock]::Create($code))
+            if (($rows.Component -join ',') -ne 'web,worker') { throw 'Missing component' }
+            foreach ($row in $rows) {
+                if ($row.Deployment -ne 'lan' -or !$row.ServerCalculationEnabled -or
+                    ($row.PSObject.Properties.Name -join ',') -ne 'Component,Deployment,ServerCalculationEnabled') {
+                    throw 'Unexpected report'
+                }
+            }
+        """
+        subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command", check],
+                       input=json.dumps(commands).encode(), check=True, timeout=30)
+
     def test_wizard_explains_both_queue_actions(self):
         html = (bundle.SERVER / bundle.WIZARD).read_text(encoding="utf-8")
         steps = html[html.index(" ['send',0,"):html.index(" ['maintain',0,")]
@@ -181,6 +242,10 @@ class ServerPackage(unittest.TestCase):
             const stations = () => stationData().rooms[0].stations;
             const serverPC = {name:'SERVER', local:true};
             assert.deepEqual(stations(), [serverPC]);
+            state.local = 'PC01';
+            state.peers = 'PC1 labpc7';
+            assert.deepEqual(stations(), [{name:'PC01', local:true}, {name:'PC1', dns:'labpc7'}]);
+            state.local = 'SERVER';
             state.peers = 'PC01 pc01.class.example\\nPC02 192.168.1.12';
             assert.deepEqual(stations(), [serverPC, {name:'PC01', dns:'pc01.class.example'},
                 {name:'PC02', ip:'192.168.1.12'}]);
@@ -197,6 +262,76 @@ class ServerPackage(unittest.TestCase):
             assert.throws(stations);
         """
         subprocess.run(["node"], input=js.encode(), check=True, timeout=10)
+
+    @unittest.skipUnless(shutil.which("node"), "Requires Node.js")
+    def test_wizard_edits_a_separate_working_table(self):
+        html = (bundle.SERVER / bundle.WIZARD).read_text(encoding="utf-8")
+        for field in ('id="openTable"', 'id="reloadTable"', 'id="saveTable"', 'id="tableFile"',
+                      'handle.getFile()', 'showOpenFilePicker', "download('next.json'", 'id="edit-table"'):
+            self.assertIn(field, html)
+        functions = html[html.index("const isDns="):html.index("function cfgTool(")]
+        functions += html[html.index("function tableChanges("):html.index("function tablePanel(")]
+        js = functions + r"""
+            const assert = require('node:assert/strict');
+            const state = {host:'LAB-SERVER'};
+            const local = {name:'PC01',local:true};
+            const other = {room:'B2',group:'Группа',details:'Описание "ПК": 02',
+                stations:[{name:'PC1',ip:'192.0.2.15'}]};
+            const sample = {schemaVersion:1,rooms:[{room:'A101',lesson:'L01',stations:[local]},other]};
+            const raw = JSON.stringify(sample);
+            const opened = readTableData(raw);
+            assert.deepEqual(JSON.parse(prepareTable(opened).data),sample);
+            opened.drafts[0].peers = 'PC1 labpc7';
+            const result = JSON.parse(prepareTable(opened).data);
+            assert.deepEqual(result.rooms[0].stations,[local,{name:'PC1',dns:'labpc7'}]);
+            assert.deepEqual(result.rooms[1],other);
+            assert.deepEqual(opened.source,sample);
+            opened.drafts[0].lesson = 'L02';
+            assert.equal(JSON.parse(prepareTable(opened).data).rooms[0].lesson,'L02');
+            for(const line of ['PC01 labpc7','PC1 192.0.2.15','PC1 labpc7\nPC2 LABPC7','PC1 fe80::1%5']){
+                opened.drafts[0].peers=line;
+                assert.throws(()=>prepareTable(opened));
+            }
+            for(const bad of ['{}',raw.replace('"room":','"room":"OTHER","room":'),
+                raw.replace('"ip":','"dns":'),raw.replace('"B2"','"a101"'),raw.replace('"local":true','"local":false')]){
+                assert.throws(()=>readTableData(bad));
+            }
+            const script = tableChanges('root','setup','A'.repeat(64),'B'.repeat(64));
+            for(const guard of ['--check-workstations $next','Get-FileHash -LiteralPath $live',
+                                'Get-FileHash -LiteralPath $next','A'.repeat(64),'B'.repeat(64)]){
+                assert.ok(script.includes(guard) && script.indexOf(guard)<script.indexOf('[IO.File]::Replace'));
+            }
+            assert.throws(()=>tableChanges('root','setup','wrong',''));
+        """
+        subprocess.run(["node"], input=js.encode(), check=True, timeout=10)
+
+    @unittest.skipUnless(shutil.which("node") and shutil.which("pwsh"), "Requires Node.js and PowerShell")
+    def test_wizard_table_replacement_checks_both_files(self):
+        html = (bundle.SERVER / bundle.WIZARD).read_text(encoding="utf-8")
+        code = html[html.index("function tableChanges("):html.index("// File handles,")]
+        before, after = b"existing", b"prepared"
+        hashes = [hashlib.sha256(data).hexdigest().upper() for data in (before, after)]
+        js = code + f"process.stdout.write(tableChanges('root','setup','{hashes[0]}','{hashes[1]}'))"
+        script = subprocess.check_output(["node"], input=js.encode(), timeout=10).decode()
+        # Substitute the JobServer preflight and use only temporary local fixture paths.
+        script = script.replace(r"& 'root\web\JobServer.exe' --check-workstations $next", "$LASTEXITCODE = $code")
+        script = script.replace(r"root\web", str(self.root)).replace("setup", str(self.root))
+        if sys.platform != 'win32':
+            script = script.replace("\\", "/")
+        live, next_file = self.root / "workstations.json", self.root / "next.json"
+        for old, new, code in [(b"stale", after, 0), (before, b"wrong", 0), (before, after, 2), (before, after, 0)]:
+            live.write_bytes(old)
+            next_file.write_bytes(new)
+            result = subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command",
+                                     f"$code = {code}\n" + script], capture_output=True, timeout=20)
+            if old != before or new != after or code:
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(live.read_bytes(), old)
+                self.assertEqual(next_file.read_bytes(), new)
+            else:
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(live.read_bytes(), after)
+                self.assertEqual([p.read_bytes() for p in self.root.glob("workstations-*.bak")], [before])
 
     @unittest.skipUnless(shutil.which("node"), "Requires Node.js")
     def test_wizard_trust_link_and_download(self):
