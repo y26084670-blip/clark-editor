@@ -1067,6 +1067,7 @@ function createRows(){
  const d=disk+':',inst=d+'\\ClarkServerInstall',root=d+'\\CLARK-Server',solver=d+'\\clark.app',h=server(),tagMode=off?' -Offline':'';
  
  const launch=`& '${inst}\\Install-ClarkServer.ps1'${tagMode}`;
+ const updateGui=`${root}\\Update-ClarkGui.ps1 -Drive ${disk}`;
  const links=s=>`<div class="toolsRow">${source('https://'+s+'/clark-editor/','Editor')}${source('https://'+s+'/clark-viewer/','Viewer')}${source('https://'+s+'/api/capabilities','Состояние API')}</div>
  ${hint('Если текст и кнопки слишком крупные или мелкие, настройте масштаб в меню браузера на вкладке приложения. <code>Ctrl+0</code> (ноль) возвращает масштаб по умолчанию.')}`;
  const localPlace=[state.room,state.local,state.lesson].map(t=>esc(t.trim())).join(' / ');
@@ -1144,7 +1145,20 @@ function createRows(){
  </details>`],
  ['api',2,'Проверьте готовность к расчёту',`${ps('Invoke-RestMethod https://localhost/api/capabilities')}
  <table class="simple"><tr><th>Поле</th><th>Ожидаемое значение</th></tr><tr><td>deployment / accessMode</td><td>lan / workstation</td></tr><tr><td>isServerHost</td><td>True на сервере, False на учебном ПК</td></tr><tr><td>station</td><td>${localPlace}</td></tr><tr><td>solverInstalled, solverAvailable</td><td>True, проверьте solverVersion</td></tr><tr><td>queueAvailable, serverCalculationEnabled</td><td>True</td></tr><tr><td>authorized, canSubmit</td><td>True на сервере при работающих очереди и Решателе</td></tr><tr><td>omAvailable, omModels</td><td>Для OM нужны True и имя нужной модели в списке. Без OM доступен обычный расчёт.</td></tr><tr><td>readyCount</td><td>Число неполученных результатов. При первом запуске 0.</td></tr></table>
- <p>Сверьте место с действующей таблицей. При обновлении существующее имя места сервера сохраняется. Если в старой таблице нет <code>"local": true</code>, сервер получит отдельное место в первой аудитории. ${guide('diagnostics','Разобрать другие отклонения')}</p>`],
+ <p>Сверьте место с действующей таблицей. При обновлении существующее имя места сервера сохраняется. Если в старой таблице нет <code>"local": true</code>, сервер получит отдельное место в первой аудитории. ${guide('diagnostics','Разобрать другие отклонения')}</p>
+ <details class="variants"><summary>Обновление компонентов сервера</summary>
+ <p><b>После переустановки Решателя в прежнюю папку <code>${solver}</code></b> обновлять Editor и Viewer или перезапускать службы не требуется. Проверьте версию Решателя и готовность очереди в PowerShell на сервере.</p>
+ ${ps(`Invoke-RestMethod https://localhost/api/capabilities |
+  Select-Object solverVersion, solverAvailable, queueAvailable`)}
+ <p>Сверьте <code>solverVersion</code> с версией установленного Решателя. Для <code>solverAvailable</code> и <code>queueAvailable</code> ожидается <code>True</code>.</p>
+ <p><b>В открытом Editor на сервере и учебных ПК</b> сведения о Решателе обновляются при возврате в окно и примерно каждые 15 секунд в активной вкладке. Перезагружать страницу не нужно. В окне «Доступ к проектам» версия указана в строке «Решатель на сервере установлен».</p>
+ ${off?`<p><b>Обновление Editor и Viewer без интернета.</b> Для <code>Update-ClarkGui.ps1</code> нужен доступ к GitHub. Чтобы обновить весь сервер вместе с приложениями, перенесите свежую поставку по инструкции на <button class="link" data-page="1">этапе 2</button> и повторите установку на том же диске на <button class="link" data-page="3">этапе 4</button>. ${guide('server-update','Обновление сервера')}</p>`:
+ `<p><b>Проверка обновлений Editor и Viewer.</b> На сервере с доступом к интернету откройте Windows PowerShell 5.1 x64 от имени администратора. Первая команда только сравнивает установленную и доступную версии каждого приложения.</p>
+ ${ps(updateGui)}
+ <p><b>Установка обновлений Editor и Viewer.</b> Если доступна новая версия, попросите пользователей сохранить изменения. Затем выполните на сервере следующую команду. Она обновляет только Editor и Viewer. ${guide('gui-update','Подробнее об обновлении приложений')}</p>
+ ${ps(updateGui+' -Apply')}`}
+ <p><b>После обновления приложений</b> перезагрузите открытые вкладки Editor и Viewer на сервере и на каждом учебном ПК. Убедитесь, что изменения сохранены, затем нажмите <code>Ctrl+F5</code> в каждой вкладке.</p>
+ </details>`],
  ['browse',0,'Откройте приложения в Edge или Chrome',`<p>Проверьте отсутствие предупреждений HTTPS. Доверие на сервере установлено автоматически.</p>
  ${hint('Эти ссылки предназначены для запуска <b>только на самом сервере</b> (<code>localhost</code>). На учебном ПК используйте ссылки на <button class="link" data-page="6">этапе 7 «Учебные ПК»</button>.','warn')}
  ${links('localhost')}<p>Если в Editor указано место сервера, можно перейти к <button class="link" data-page="7">пробному расчёту</button>. Этапы 6 и 7 останутся доступны для подключения класса.</p>`]
