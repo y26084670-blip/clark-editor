@@ -33,7 +33,7 @@ class ServerPackage(unittest.TestCase):
         for name in bundle.JOB_TEMPLATES:
             shutil.copyfile(bundle.SERVER / "deployment" / name, self.job / name)
         shutil.copyfile(bundle.SERVER / "JobServer/appsettings.json", self.job / "appsettings.json")
-        (self.job / "JobServer.deps.json").write_text('{"libraries":{"JobServer/1.6.1":{}}}')
+        (self.job / "JobServer.deps.json").write_text('{"libraries":{"JobServer/1.6.2":{}}}')
         with ZipFile(self.root / "caddy.zip", "w") as z:
             z.writestr("caddy.exe", "fixture")
             z.writestr("LICENSE", "notice")
@@ -286,7 +286,7 @@ class ServerPackage(unittest.TestCase):
                       "calculationType", "modelica", "omModels", "outputOM", "results.json"):
             self.assertIn(label, steps)
         self.assertNotIn("«серверный расчёт»", steps)
-        self.assertIn("CLARK Server 1.6.1", html)
+        self.assertIn("CLARK Server 1.6.2", html)
 
     @unittest.skipUnless(shutil.which("node"), "Requires Node.js")
     def test_wizard_server_is_always_first(self):
@@ -332,9 +332,6 @@ class ServerPackage(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "Requires Node.js")
     def test_wizard_edits_a_separate_working_table(self):
         html = (bundle.SERVER / bundle.WIZARD).read_text(encoding="utf-8")
-        for field in ('id="openTable"', 'id="reloadTable"', 'id="saveTable"', 'id="tableFile"',
-                      'handle.getFile()', 'showOpenFilePicker', "download('next.json'", 'id="edit-table"'):
-            self.assertIn(field, html)
         functions = html[html.index("const isDns="):html.index("function cfgTool(")]
         functions += html[html.index("function tableChanges("):html.index("function tablePanel(")]
         js = functions + r"""
@@ -376,10 +373,74 @@ class ServerPackage(unittest.TestCase):
         """
         subprocess.run(["node"], input=js.encode(), check=True, timeout=10)
 
+    @unittest.skipUnless(shutil.which("node"), "Requires Node.js")
+    def test_wizard_opens_table_with_standard_file_input(self):
+        html = (bundle.SERVER / bundle.WIZARD).read_text(encoding="utf-8")
+        for field in ('id="openTable"', 'id="reloadTable"', 'id="saveTable"', 'id="edit-table"'):
+            self.assertIn(field, html)
+        picker, = re.findall(r'<input\b[^>]*id="tableFile"[^>]*>', html)
+        self.assertIn('type="file"', picker)
+        self.assertIn('.json', picker)
+        self.assertFalse('showOpenFilePicker' in html or 'pickTableAgain' in html)
+        functions = html[html.index("const isDns="):html.index("function cfgTool(")]
+        functions += html[html.index("function tableChanges("):html.index("const trustBase=")]
+        events = html[html.index("document.addEventListener('change'"):html.index("window.addEventListener('beforeunload'")]
+        js = functions + r"""
+            import assert from 'node:assert/strict';
+            import {createHash, webcrypto} from 'node:crypto';
+            globalThis.crypto ??= webcrypto;
+            const state = {host:'AMD',checked:{}}, disk = 'D', hint = String, esc = String, ps = String, ico = String;
+            const events = {}, elements = {}, document = {addEventListener: (key, fn) => events[key]=fn};
+            let downloaded, pending, selections = 0;
+            const $ = id => elements[id] ??= {
+                id, dataset:{}, matches:()=>false, closest(){return this;}, scrollIntoView(){},
+                replaceChildren(){this.innerHTML='';}
+            };
+            const download = (name, data) => {downloaded={name,data};};
+            const input = $('tableFile');
+            input.click = () => {selections++;};
+        """ + events + r"""
+            const read = openTable;
+            openTable = file => pending = read(file);
+            const local = {name:'PC01',local:true};
+            const raw = JSON.stringify({schemaVersion:1,rooms:[{room:'A101',lesson:'L01',stations:[local]}]});
+            const file = Object.assign(new Blob([raw]), {name:'workstations.json'});
+            for (const id of ['openTable','reloadTable']) {
+                let focused = false, scrolled = false;
+                $('draft0').focus = () => focused=true;
+                $('draft0').scrollIntoView = () => scrolled=true;
+                events.click({target:$(id)});
+                assert.equal(selections, id==='openTable' ? 1 : 2);
+                assert.ok(!input.value,'same file can be selected again');
+                input.value = file.name;
+                input.files = [file];
+                events.change({target:input});
+                await pending;
+                assert.ok(focused && scrolled, $('tableStatus').innerHTML || id);
+                if (id==='openTable') {
+                    assert.match($('tableEditor').innerHTML,/Правка копии/);
+                    assert.match($('tableEditor').innerHTML,/Учебные ПК · A101/);
+                    assert.equal(working.drafts[0].peers,'');
+                    events.input({target:{dataset:{peers:'0'},value:'PC1 lab-pc1'}});
+                }
+            }
+            assert.match($('tableEditor').innerHTML,/PC1 lab-pc1/);
+            assert.equal(working.dirty,true);
+            await saveTable();
+            assert.equal(downloaded.name,'next.json');
+            assert.deepEqual(JSON.parse(downloaded.data).rooms[0].stations,[local,{name:'PC1',dns:'lab-pc1'}]);
+            assert.deepEqual(working.source,JSON.parse(raw));
+            for (const data of [raw,downloaded.data]) {
+                const digest = createHash('sha256').update(data).digest('hex').toUpperCase();
+                assert.ok($('applyCopy').innerHTML.includes(digest));
+            }
+        """
+        subprocess.run(["node", "--input-type=module"], input=js.encode(), check=True, timeout=10)
+
     @unittest.skipUnless(shutil.which("node") and shutil.which("pwsh"), "Requires Node.js and PowerShell")
     def test_wizard_table_replacement_checks_both_files(self):
         html = (bundle.SERVER / bundle.WIZARD).read_text(encoding="utf-8")
-        code = html[html.index("function tableChanges("):html.index("// File handles,")]
+        code = html[html.index("function tableChanges("):html.index("let working=")]
         before, after = b"existing", b"prepared"
         hashes = [hashlib.sha256(data).hexdigest().upper() for data in (before, after)]
         js = code + f"process.stdout.write(tableChanges('root','setup','{hashes[0]}','{hashes[1]}'))"
@@ -653,7 +714,7 @@ class ServerPackage(unittest.TestCase):
                     self.assertIn(bundle.DOWNLOAD + "/" + name, help_text)
                 self.assertIn(r"D:\ClarkServerInstall", help_text)
             metadata = json.loads(z.read("server-bundle.json"))
-            self.assertEqual(metadata["jobServer"], "1.6.1")
+            self.assertEqual(metadata["jobServer"], "1.6.2")
             self.assertEqual(metadata["tag"], "server-current")
             self.assertEqual(metadata["commit"], "a" * 40)
             self.assertTrue(metadata["builtAt"].endswith("+00:00"))

@@ -80,6 +80,7 @@ pre{margin:0;font:13.5px/1.56 var(--mono);white-space:pre-wrap;overflow-wrap:any
 .trustAddress code{min-width:0;overflow-wrap:anywhere}
 .trustAddress button{flex-shrink:0}
 .file{display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-bottom:1px solid #e5ebf2;padding:11px 0}.file:last-child{border:0}.file .filename{min-width:135px;margin-right:auto}.file strong{font:600 14px var(--mono);display:block}.file .small{font-size:12.5px}.file .ico{height:16px;width:16px}
+#tableEditor h3{margin-top:16px;color:var(--ink);font-size:18px}
 .serverSeat{margin-top:14px;display:flex;gap:14px;align-items:center;flex-wrap:wrap;background:#f1f6ff;border:1px solid #d5e5ff;border-left:4px solid var(--blue);border-radius:8px;padding:12px 14px}
 .serverSeat label{display:grid;gap:5px;font-weight:600;color:#164a99;flex:1 1 152px;min-width:0}
 .serverSeat input{width:100%;font-family:var(--mono)}
@@ -171,14 +172,14 @@ dialog::backdrop{background:#0d213c75}#dialogHead{border-bottom:1px solid var(--
 <div class="asideFoot"><button class="ghost" data-guide="diagnostics"><i data-icon="activity"></i>Диагностика</button><button class="ghost" data-reset><i data-icon="reset"></i>Сбросить</button></div>
 </div><div class="footnote"><i data-icon="save"></i><span id="saved"></span></div></aside>
 <div id="pane" class="box"></div></div>
-<div class="split endnote"><span>CLARK Server 1.6.1 &nbsp;·&nbsp; Windows x64 &nbsp;·&nbsp; PowerShell 5.1</span><button class="link" data-guide="server-update">Обновление и восстановление</button>
+<div class="split endnote"><span>CLARK Server 1.6.2 &nbsp;·&nbsp; Windows x64 &nbsp;·&nbsp; PowerShell 5.1</span><button class="link" data-guide="server-update">Обновление и восстановление</button>
 <div class="mobileTools" style="display:none"><button class="ghost" data-guide="diagnostics">Диагностика</button><button data-reset class="ghost">Сбросить отметки</button></div></div>
 </main>
 <dialog id="manual" aria-label="Руководство CLARK Server"><div class="split" id="dialogHead"><strong>Руководство администратора</strong><button id="exitBook" aria-label="Закрыть" class="ghost"><i data-icon="close"></i></button></div><div class="manualLayout"><div class="manualL"><input type="search" id="filter" placeholder="Поиск по разделам" aria-label="Поиск по разделам"><div id="toc"></div></div><article id="book"></article></div></dialog>
 <div id="printPages" class="printOnly"></div><div class="floatnote" id="toasts" aria-live="polite" hidden></div>
 <template id="readme"><h1 id="clark-server-сборка-и-развёртывание-в-локальной-сети">CLARK Server. Сборка и развёртывание в локальной сети</h1>
 <p>Обновлено 19 декабря 2026 года.</p>
-<p><strong>Установка и обновление на Windows x64</strong> выполняются одной командой <code>.\Install-ClarkServer.ps1</code>. Для первой установки пройдите <a href="#download-server">шаги 1–4</a>. Для работающего сервера см. <a href="#server-update">повторный запуск</a>. В комплект входят Caddy, JobServer 1.6.1 с библиотеками .NET и SQLite, Editor и Viewer. Решатель администратор устанавливает отдельно.</p>
+<p><strong>Установка и обновление на Windows x64</strong> выполняются одной командой <code>.\Install-ClarkServer.ps1</code>. Для первой установки пройдите <a href="#download-server">шаги 1–4</a>. Для работающего сервера см. <a href="#server-update">повторный запуск</a>. В комплект входят Caddy, JobServer 1.6.2 с библиотеками .NET и SQLite, Editor и Viewer. Решатель администратор устанавливает отдельно.</p>
 <p><strong>После установки</strong> <a href="#first-job">проверьте сервер</a>, <a href="#classroom">подключите учебные ПК</a> и <a href="#test-calculation">выполните пробный расчёт</a>. При работе на одном ПК достаточно пунктов 4.1 и 4.4.</p>
 <p>В доверенной сети учебного класса администратор задаёт рабочие места на сервере. На учебных ПК после <a href="#trust">настройки доверия</a> достаточно браузера и доступа к проектам. Домен Windows, персональные сертификаты, файлы идентификации и вход в CLARK для этого режима не требуются. Кому доступны результаты, зависит от рабочего места и занятия. Если нужна привязка к человеку, выберите <a href="#domain-caddy">доменный режим Caddy</a> или <a href="#install-iis">IIS</a>.</p>
 <p><a href="#workstations">Рабочие места и смена занятия</a> · <a href="#certificates">HTTPS</a> · <a href="#github-build">Сформировать архив на GitHub</a> · <a href="#schedule">Расписание</a> · <a href="#gui-update">Обновление GUI</a> · <a href="#unpacked">Из распакованного архива</a> · <a href="#build-job-server">Отдельные пакеты</a> · <a href="#diagnostics">Диагностика</a></p>
@@ -393,12 +394,13 @@ Invoke-RestMethod https://localhost/api/capabilities</code></pre>
 <p>При автоматическом создании таблицы доступ к расчётам получает только сам сервер. Посмотрите <strong>действующую таблицу</strong> в рабочем каталоге сервера.</p>
 <h4 id="edit-table">Открыть, перечитать и исправить таблицу в мастере</h4>
 <ol>
-<li>В Chrome или Edge на сервере выберите этап 6 «Рабочие места» → «Открыть рабочую таблицу». Выберите <code>%%DRIVE%%:\CLARK-Server\web\workstations.json</code>. Проверьте путь в диалоге выбора. Файл из папки установки с тем же именем может содержать другие места.</li>
-<li>Если браузеру недоступна папка <code>web</code>, используйте команду для личной копии на этапе 6. Права на папку менять не требуется. «Перечитать» читает выбранный файл. При обычном диалоге выберите его повторно. Для временной копии снова скопируйте файл из <code>web</code> и откройте новую копию.</li>
-<li>Сверьте исходные данные в разделе «Файл на момент чтения». В поле «Учебные ПК» нужной аудитории добавьте строку с кодом и сетевым именем или IP. Код локального места, другие аудитории и описания сохраняются. Меняйте занятие только при необходимости. Открытая таблица и черновик остаются в текущей вкладке.</li>
+<li>В Chrome или Edge на сервере выберите этап 6 «Рабочие места» и нажмите <strong>«Открыть рабочую таблицу»</strong>. В обычном диалоге выбора файла вставьте в поле «Имя файла» путь <code>%%DRIVE%%:\CLARK-Server\web\workstations.json</code> и нажмите «Открыть». Одноимённый файл в папке установки может содержать другие места. Если открылся Блокнот, закройте его без сохранения и вернитесь к выбору файла в мастере.</li>
+<li>В этой же вкладке автоматически откроется раздел <strong>«Правка копии»</strong>. Курсор перейдёт в первое поле «Учебные ПК». Если зарегистрирован только сервер, поле будет пустым. Сверьте аудиторию, занятие и код сервера с разделом «Файл на момент чтения».</li>
+<li>В поле нужной аудитории, например «Учебные ПК · A101», укажите по одному месту на строку. Запись <code>PC1 lab-pc1</code> связывает место <code>PC1</code> с сетевым именем <code>lab-pc1</code> для IPv4 и IPv6. Код сервера, другие аудитории и описания сохраняются. Открытая таблица и черновик остаются в текущей вкладке.</li>
 <li>Проверьте содержимое копии, нажмите «Скачать next.json» и поместите файл в <code>%%DRIVE%%:\ClarkServerInstall</code> с точным именем <code>next.json</code>. Выполните в PowerShell от администратора команду под кнопкой. Она проверит структуру через JobServer и сверит обе суммы SHA-256 перед заменой с резервным копированием. При несовпадении сумм перечитайте рабочую таблицу и сверьте свои правки.</li>
-<li>Дождитесь сообщения «Таблица обновлена», перечитайте рабочий файл и <a href="#execute-client">проверьте место на клиенте</a>. Удалите временные копии из личной папки. При проблемах с доступом <a href="#execute-station">сравните версии таблицы</a>.</li>
+<li>После сообщения «Таблица обновлена» нажмите «Перечитать» и снова выберите файл из папки <code>web</code>. Проверьте новое место в разделе «Файл на момент чтения», затем <a href="#execute-client">на учебном ПК</a>. Перезапуск служб не требуется. При проблемах с доступом <a href="#execute-station">сравните версии таблицы</a>.</li>
 </ol>
+<p>Если браузеру недоступна папка <code>web</code>, используйте команду для личной копии на этапе 6. Перед каждым перечитыванием создайте свежую копию и выберите её. После проверки удалите временные копии. Права на папку менять не требуется.</p>
 <h4 id="manual-table">Ручная правка таблицы</h4>
 <pre class="powershell"><code>Get-Content -LiteralPath %%DRIVE%%:\CLARK-Server\web\workstations.json -Encoding UTF8</code></pre>
 <p>Если учебные ПК уже перечислены, переходите к <a href="#client-check">проверке соединения</a>. Для добавления места скопируйте действующую таблицу в <code>%%DRIVE%%:\ClarkServerInstall\next.json</code>. В копии добавьте запись в массив <code>stations</code> нужной аудитории, сохранив остальные места. Например, для локального места и одного учебного ПК массив выглядит так.</p>
@@ -1367,7 +1369,7 @@ function tableChanges(root,inst,original='',prepared=''){
     Write-Host "Таблица обновлена. Резервная копия $bak"
   } else { throw 'Проверьте next.json. Таблица не заменена.' }
 }`}
-// File handles, contents and edits stay in this tab, outside the saved setup preferences.
+// Table contents and edits stay in this tab, outside the saved setup preferences.
 let working=null,tableRun=0;
 const fileLimit=1024*1024;
 async function tableDigest(data){
@@ -1439,13 +1441,13 @@ function prepareTable({source,drafts}){
 }
 function tablePanel(){
  return `<div class="trustPanel noPrint" id="tablePanel">
- <p>Откройте на сервере <b>workstations.json из папки web</b> по пути выше. Браузер показывает только имя файла. Проверьте папку в окне выбора.</p>
+ <p>Нажмите «Открыть рабочую таблицу». В поле <b>«Имя файла»</b> вставьте путь выше и нажмите «Открыть». В этой вкладке появится раздел <b>«Правка копии»</b>.</p>
  <div class="toolsRow">
  <button class="primary" id="openTable">${ico('folder')}Открыть рабочую таблицу</button>
  <button id="reloadTable">${ico('reset')}Перечитать</button>
  <button class="mini" id="closeTable">Закрыть файл</button>
  <input id="tableFile" type="file" accept=".json" hidden></div>
- <p class="small">Таблица остаётся в этой вкладке. Мастер читает её по запросу и сохраняет правки в отдельный next.json. Если папка web закрыта для браузера, воспользуйтесь командой для личной копии ниже.</p>
+ <p class="small">«Перечитать» снова откроет окно выбора файла. Выберите workstations.json из папки web. Если папка закрыта для браузера, используйте команду для личной копии ниже.</p>
  <div id="tableStatus" role="status"></div><div id="tableEditor"></div>
  </div>`;
 }
@@ -1460,7 +1462,7 @@ function resetTableChecks(){
  $('review').hidden=true;
  persist();navStatus();
 }
-function showTable(){
+function showTable({focus=false,unchanged=false}={}){
  if(!$('tablePanel'))return;
  $('reloadTable').disabled=$('closeTable').disabled=!working;
  $('tableStatus').replaceChildren();
@@ -1469,8 +1471,9 @@ function showTable(){
  const {source,drafts}=working;
  area.innerHTML=`<p><b>workstations.json</b> · прочитан ${esc(working.time)} · аудиторий ${source.rooms.length} · мест ${source.rooms.reduce((n,r)=>n+r.stations.length,0)}</p>
  <details class="variants"><summary>Файл на момент чтения</summary><pre>${esc(asJSON(source))}</pre></details>
- <p><b>Правка копии</b></p>
- <p>Для IPv4 и IPv6 добавьте одну строку с кодом и сетевым именем, например <code>PC02 lab-pc2</code>. Для исправления адреса измените только второй столбец. Удаление строки убирает место из копии. При смене занятия или кода места изменится доступ к истории.</p>
+ <h3>Правка копии</h3>
+ <p>Укажите код места и сетевое имя через пробел, например <code>PC1 lab-pc1</code>. Для IPv4 и IPv6 достаточно одной строки. Каждое следующее место добавляйте с новой строки.</p>
+ <p class="small">При смене занятия или кода места изменится доступ к истории. Удаление строки убирает место из копии.</p>
  ${source.rooms.map((r,i)=>{
     const local=r.stations.find(s=>s.local);
     return `<div class="serverSeat">
@@ -1485,6 +1488,13 @@ function showTable(){
  <div class="toolsRow"><button class="primary" id="saveTable">${ico('down')}Скачать next.json</button></div>
  <div id="applyCopy"></div>`;
  updateDraft();
+ if(unchanged)$('tableStatus').innerHTML=hint('Содержимое файла не изменилось. Правки копии сохранены в форме.');
+ if(focus){
+   const field=$('draft0');
+   field.focus({preventScroll:true});
+   $('tableStatus').scrollIntoView({block:'start'});
+   field.scrollIntoView({block:'nearest',inline:'nearest'});
+ }
 }
 function updateDraft(){
  $('saveTable').disabled=true;
@@ -1499,7 +1509,7 @@ function updateDraft(){
      const root=disk+':\\CLARK-Server',inst=disk+':\\ClarkServerInstall';
      $('applyCopy').innerHTML=`<p><b>Рабочий файл пока не изменён.</b> Поместите скачанный файл с точным именем <code>next.json</code> в <code>${inst}</code>. Выполните в PowerShell от администратора эту команду для выбранной пары файлов.</p>
      ${ps(tableChanges(root,inst,working.hash,working.exported))}
-     <p>Ожидается «Таблица обновлена» и путь к резервной копии. Нажмите «Перечитать» и проверьте API клиента. Если файл изменился, перечитайте его и повторите правки по актуальным данным.</p>`;
+     <p>Ожидается «Таблица обновлена» и путь к резервной копии. Нажмите «Перечитать», снова выберите рабочую таблицу и проверьте API клиента. Если файл изменился, перечитайте его и повторите правки по актуальным данным.</p>`;
    }
  }catch(e){$('draftStatus').innerHTML=hint(esc(e.message),'error')}
 }
@@ -1511,32 +1521,23 @@ function tableFailure(error){
  const msg=error instanceof DOMException?'Нет доступа к файлу. Откройте его заново или выберите актуальную копию из личной папки.':error.message;
  $('tableStatus').innerHTML=hint(esc(msg)+(working?' В форме остались предыдущие данные.':''),'error');
 }
-async function openTable(reload=false,file=null){
+async function openTable(file){
  const run=++tableRun;
  const current=()=>run===tableRun&&$('tablePanel');
  try{
-   let handle=reload?working?.handle:null;
-   if(!file&&!handle){
-     if(!window.showOpenFilePicker){$('tableFile').click();return}
-     [handle]=await window.showOpenFilePicker({id:'clark-stations',types:[{description:'Таблица рабочих мест',accept:{'application/json':['.json']}}]});
-   }
-   file??=await handle.getFile();
    if(file.name.toLowerCase()!=='workstations.json')throw Error('Выберите файл workstations.json из папки web.');
    if(!file.size||file.size>fileLimit)throw Error('Нужен непустой файл размером до 1 МиБ.');
    const data=await file.arrayBuffer(),hash=await tableDigest(data);
    const table=readTableData(new TextDecoder('utf-8',{fatal:true}).decode(data));
    if(!current())return;
-   if(working?.hash===hash){
-     working.handle=handle;
-     working.time=new Date().toLocaleString('ru-RU');
-     showTable();
-     $('tableStatus').innerHTML=hint('Содержимое файла не изменилось. Правки копии сохранены в форме.');
-     return;
+   const same=working?.hash===hash;
+   if(!same){
+     if(!confirmDiscard())return;
+     working={...table,hash};
+     resetTableChecks();
    }
-   if(!confirmDiscard())return;
-   working={...table,handle,hash,time:new Date().toLocaleString('ru-RU')};
-   resetTableChecks();
-   showTable();
+   working.time=new Date().toLocaleString('ru-RU');
+   showTable({focus:true,unchanged:same});
  }catch(e){if(current())tableFailure(e)}
 }
 async function saveTable(){
@@ -1544,11 +1545,8 @@ async function saveTable(){
  try{
    const {data}=prepareTable(table);
    const hash=await tableDigest(new TextEncoder().encode(data));
-   if(table.handle){
-     const file=await table.handle.getFile();
-     if(file.size>fileLimit||await tableDigest(await file.arrayBuffer())!==table.hash)
-       throw Error('Файл изменился после чтения. Сверьте изменения и нажмите «Перечитать».');
-   }
+   // The ordinary file input provides a snapshot. The apply command
+   // checks both hashes against the files on disk before replacement.
    if(run!==tableRun||!$('tableEditor'))return;
    download('next.json',data,'application/json;charset=utf-8');
    table.exported=hash;
@@ -1850,12 +1848,11 @@ function createRows(){
   Copy-Item -LiteralPath '${root}\web\workstations.json' -Destination $copy
   Write-Output $copy
 }`)}
- <p>«Перечитать» обновляет данные из выбранного файла. Если открыта личная копия, повторите команду и откройте новый файл. После проверки удалите временные копии.</p>
- <button class="link noPrint" id="pickTableAgain">Выбрать файл обычным диалогом</button></details>
+ <p>Если открыта личная копия, перед каждым перечитыванием создайте свежую копию. Нажмите «Перечитать» и выберите новый файл. После проверки удалите временные копии.</p></details>
  <p>Если все ПК уже перечислены, переходите к проверке доступа. Для каждого места допускается только одно из полей <code>local</code>, <code>ip</code> или <code>dns</code>.</p>
  <p>Для IPv4 и IPv6 используйте одну запись <code>dns</code>. <strong>Настройки сетевых протоколов на клиентах менять не нужно.</strong> При затруднениях ${guide('execute-address','проверьте оба подключения')}.</p>
  <p>Если запись есть только в папке установки, ${guide('execute-station','сравните две копии таблицы')}. Сохраните имя локального места, чтобы не потерять доступ к прежним результатам.</p>`],
- ['change',1,'Примените исправленную копию, если вносили изменения',`<p>После «Скачать next.json» используйте команду под кнопкой. Она сверит обе версии файла, проверит структуру и сохранит резервную копию. После замены нажмите «Перечитать» и сверьте новое место на учебном ПК через ${guide('execute-client','состояние API')}.</p>
+ ['change',1,'Примените исправленную копию, если вносили изменения',`<p>После «Скачать next.json» используйте команду под кнопкой. Она сверит обе версии файла, проверит структуру и сохранит резервную копию. После замены нажмите «Перечитать», снова выберите файл из папки web и сверьте новое место на учебном ПК через ${guide('execute-client','состояние API')}.</p>
  <details class="variants"><summary>Ручной вариант без формы мастера</summary>
  <p>Скопируйте рабочую таблицу в <code>${inst}\\next.json</code>. В копии дополните массив <code>stations</code>. Сохраните остальные записи, включая другие аудитории. Эта команда предназначена для ручной правки без сверки версий файлов.</p>
  ${ps('{\n  "name": "PC02",\n  "dns": "lab-pc2"\n}',false,'Пример одного места')}<p>Подставьте сетевое имя учебного ПК и проверьте его на сервере командой <code>Resolve-DnsName</code>. Проверка структуры файла не проверяет работу DNS.</p><p>Только для подготовленной копии выполните от администратора проверку и замену с резервной копией.</p>${ps(tableChanges(root,inst))}<p>Обновите Editor. Службы перезапускать не нужно. Кэш DNS JobServer действует до 30 секунд.</p></details>`],
@@ -2096,7 +2093,11 @@ $('filter').oninput=guideIndex;
 $('print').onclick=()=>window.print();window.onbeforeprint=preparePrint;window.onafterprint=()=>$('printPages').replaceChildren();
 document.addEventListener('change',e=>{
  const el=e.target;
- if(el.id==='tableFile'&&el.files.length){openTable(false,el.files[0]);el.value=''}
+ if(el.id==='tableFile'&&el.files.length){
+   const file=el.files[0];
+   el.value=''; // Allow picking the same workstations.json on the next read.
+   openTable(file);
+ }
  if(el.dataset.mark){state.checked[el.dataset.mark]=el.checked;persist();navStatus();$('review').hidden=true}
  if(el.id==='bundlePick'){checkFiles([...el.files]);el.value=''}
 });
@@ -2146,9 +2147,7 @@ document.addEventListener('click',e=>{
  else if('page'in d)move(+d.page);
  else if('guide'in d)showBook(d.guide);
  else if('target'in d)toChapter(d.target);
- else if(el.id==='openTable')openTable();
- else if(el.id==='reloadTable')openTable(true);
- else if(el.id==='pickTableAgain')$('tableFile').click();
+ else if(el.id==='openTable'||el.id==='reloadTable')$('tableFile').click();
  else if(el.id==='saveTable')saveTable();
  else if(el.id==='closeTable'&&confirmDiscard()){tableRun++;working=null;showTable()}
  else if(el.id==='fetchRoot')getTrustRoot();
