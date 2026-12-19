@@ -137,5 +137,5 @@ test("anonymous LAN access preserves local launch and public status without expo
   assert.equal(result.readyCount, 0);
   assert.equal(canSubmitToServer(result), false);
   assert.equal(canOpenTaskList({ state: "ready" }, result), true);
-  assert.equal(canOpenTaskList({ state: "missing" }, result), false);
+  assert.equal(canOpenTaskList({ state: "missing" }, result), true, "local list preparation needs no queue access");
 });

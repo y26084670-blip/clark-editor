@@ -117,6 +117,13 @@ export function Tasks(props) {
   const [demoLoading, setDemoLoading] = createSignal(false);
   const [taskLaunchOpen, setTaskLaunchOpen] = createSignal(false);
   const [launchStation, setLaunchStation] = createSignal();
+  // null means the list was opened before identification. Pin the first confirmed
+  // context, including undefined for a domain user, until this list is reopened.
+  createEffect(() => {
+    if (taskLaunchOpen() && launchStation() === null && server()?.authorized) {
+      setLaunchStation(server().station?.context);
+    }
+  });
   const [taskLaunchRoot, setTaskLaunchRoot] = createSignal(null);
   const [taskLaunchBinding, setTaskLaunchBinding] = createSignal(null);
   const [taskLaunchRect, setTaskLaunchRect] = createSignal(null);
@@ -504,8 +511,11 @@ export function Tasks(props) {
     queueMicrotask(() => catalogSelect?.focus());
   }
 
-  const taskLaunchDisabled = () => !canOpenTaskList(localSolver(), server()) ||
-    (!taskLaunchRoot() && (!rootHandle() || rootHandle().cloud)) || operationsBlocked() || queueRestoring();
+  function taskListUnavailable() {
+    if (!taskLaunchRoot() && (!rootHandle() || rootHandle().cloud)) return "Выберите локальный каталог с проектами.";
+    if (!canOpenTaskList(localSolver(), server())) return "Для расчёта без локального Решателя откройте Editor на сайте класса.";
+  }
+  const taskLaunchDisabled = () => Boolean(taskListUnavailable()) || operationsBlocked() || queueRestoring();
 
   function requestLocalSettings() {
     const request = localReady() && !localLaunchRestriction(server()) ? createNativeSettingsRequest(taskLaunchBinding()) : null;
@@ -519,7 +529,7 @@ export function Tasks(props) {
       setTaskLaunchRoot(rootHandle());
       setTaskLaunchBinding(workspaceBinding());
     }
-    setLaunchStation(server()?.station?.context);
+    setLaunchStation(server()?.authorized ? server().station?.context : null);
     setTaskLaunchRect(taskQueueWindowRect(taskPanels));
     setTaskLaunchOpen(true);
     // При доступной очереди настройки ПК запрашиваются только при выборе локального режима.
@@ -1219,7 +1229,7 @@ export function Tasks(props) {
             type="button"
             class="task-launch-open-button"
             disabled={taskLaunchDisabled()}
-            title={canOpenTaskList(localSolver(), server()) ? undefined : "Нет доступного Решателя для запуска заданий"}
+            title={taskListUnavailable()}
             onClick={openTaskLaunch}
           >
             Формирование списка заданий и запуск приложений

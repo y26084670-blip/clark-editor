@@ -39,12 +39,23 @@ export async function inspectLocalSolver(disk) {
   }
 }
 
+export function serverSubmissionBlock(server) {
+  if (server?.deployment !== "lan") return "Для отправки в очередь сервера откройте Editor на сайте класса.";
+  if (server.apiAvailable === false) return "Служба серверных расчётов недоступна.";
+  if (server.authorized === false) return server.accessMode === "workstation"
+    ? "Рабочее место не определено. Обратитесь к администратору."
+    : "Нет доступа к очереди. Проверьте права доменной учётной записи.";
+  if (server.serverCalculationEnabled !== true) return "Приём заданий на сервере отключён.";
+  if (server.solverInstalled === false) return "Решатель на сервере не установлен.";
+  if (server.solverInstalled !== true || server.solverAvailable !== true) return "Решатель на сервере недоступен.";
+  if (server.queueAvailable !== true) return "Серверный расчёт недоступен. Дождитесь восстановления очереди.";
+  return server.canSubmit === true ? "" : "Сервер не разрешил отправку заданий.";
+}
+
 export function canSubmitToServer(server, action = "solver") {
   // An older JobServer accepts solver jobs only. Never send it an OM job as a solver job.
   return (action === "solver" || (action === "modelica" && server?.omAvailable === true)) &&
-    server?.deployment === "lan" && server.serverCalculationEnabled === true &&
-    server.solverInstalled === true && server.solverAvailable === true &&
-    server.queueAvailable === true && server.canSubmit === true;
+    !serverSubmissionBlock(server);
 }
 
 // Binding and import remain useful on the server even when the queue is down.
@@ -58,5 +69,6 @@ export function localLaunchRestriction(server, action = "solver") {
 }
 
 export function canOpenTaskList(local, server) {
-  return local?.state === "ready" || canSubmitToServer(server);
+  // The list lives in the project catalog. Only submission needs a working queue.
+  return local?.state === "ready" || server?.deployment === "lan";
 }

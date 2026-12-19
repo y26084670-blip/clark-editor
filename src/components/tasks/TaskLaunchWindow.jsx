@@ -16,7 +16,7 @@ import {
   readTaskList,
   parseMpiRanks, formatMpiRanks, readRuntimeSettings,
 } from "../../services/taskLaunchService.js";
-import { canSubmitToServer, localLaunchRestriction } from "../../services/solverAvailability.js";
+import { canSubmitToServer, localLaunchRestriction, serverSubmissionBlock } from "../../services/solverAvailability.js";
 import { stationLabel } from "../../services/serverCapabilities.js";
 import { changeTaskList } from "../../services/taskListFile.js";
 import { TASK_DRAG_TYPE, createTaskQueueEntry, describeTaskQueue } from "../../services/taskQueueService.js";
@@ -60,6 +60,8 @@ export function TaskLaunchWindow(props) {
   const stationWarning = "Рабочее место или занятие изменилось. Для отправки на сервер закройте и заново откройте список заданий.";
   const serverReady = action => !stationChanged() && typeof props.onServerSubmit === "function" &&
     canSubmitToServer(props.serverCapabilities, action);
+  const serverReason = () => stationChanged() ? stationWarning
+    : serverSubmissionBlock(props.serverCapabilities) || "Серверный расчёт недоступен.";
   const restriction = mode => localLaunchRestriction(props.serverCapabilities, mode);
   const host = () => props.serverCapabilities?.isServerHost === true;
   const [launchMode, setLaunchMode] = createSignal("solver");
@@ -75,6 +77,7 @@ export function TaskLaunchWindow(props) {
   function controlHint(mode, hint) {
     if (mode === "server") {
       if (!isCalculation(launchMode())) return "Импорт выполняется только на этом ПК. Флажок действует только для расчётов.";
+      if (!serverReady()) return serverReason();
       if (host()) return "На этом сервере оба вида расчёта выполняются только через общую очередь.";
       return hint;
     }
@@ -142,12 +145,12 @@ export function TaskLaunchWindow(props) {
     if (includedDirty()) return "Сохраните изменения задания, включённого в список.";
     if (includedBlock()) return includedBlock();
     if (serverMode()) {
-      if (stationChanged()) return stationWarning;
-      if (!serverReady()) return "Серверный расчёт недоступен.";
+      if (!serverReady()) return serverReason();
       if (!serverReady(launchMode())) return omUnavailable;
       if (enabledEntries().some(entry => !entry.rootHandle)) return "Каталог одного из заданий недоступен.";
       return "";
     }
+    if (!localReady() && props.serverCapabilities?.deployment === "lan" && !serverReady()) return serverReason();
     if (restriction(launchMode())) return restriction(launchMode());
     if (isCalculation(launchMode()) && serverReady() && (!localReady() || binding()?.bindingState !== "bound")) {
       return "Для отправки заданий в очередь отметьте «расчёт на сервере». Для запуска на этом ПК нужен связанный с каталогом Решатель.";
@@ -680,7 +683,7 @@ export function TaskLaunchWindow(props) {
         <Show when={stationChanged()}><div class="task-launch-error" role="alert">{stationWarning}</div></Show>
         <Show when={error() || (nativeMode() && preparationError())}><div class="task-launch-error" role="alert">{error() || preparationError()}</div></Show>
         <Show when={notice()}><div class="task-launch-notice" role="status">{notice()}</div></Show>
-        <Show when={selectedLaunchReason() && !locked() && enabledEntries().length && !error()
+        <Show when={selectedLaunchReason() && selectedLaunchReason() !== stationWarning && !locked() && enabledEntries().length && !error()
           && (!nativeMode() || !preparationError()) && !includedDirty()}>
           <div class="task-launch-notice" role="status">{selectedLaunchReason()}</div>
         </Show>

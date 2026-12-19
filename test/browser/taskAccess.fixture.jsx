@@ -12,7 +12,7 @@ const container = await opfs.getDirectoryHandle('access-test', { create: true })
 const disk = await container.getDirectoryHandle('Диск Д', { create: true });
 const empty = await container.getDirectoryHandle('Пустой диск', { create: true });
 const withoutSolver = await container.getDirectoryHandle('Только проекты', { create: true });
-await withoutSolver.getDirectoryHandle('clark.projects', { create: true });
+const clientCatalog = await withoutSolver.getDirectoryHandle('clark.projects', { create: true });
 await createSolverFixture(disk);
 const handles = {};
 for (const name of ['System Volume Information', '$RECYCLE.BIN', 'clark.app', 'CLARK.Tests', 'clark.projects']) {
@@ -37,6 +37,10 @@ window.showDirectoryPicker = async options => {
 async function read(name, base = disk) { return JSON.parse(await (await (await base.getFileHandle(name)).getFile()).text()); }
 async function put(base, name, value) { const stream = await (await base.getFileHandle(name, { create: true })).createWritable(); await stream.write(JSON.stringify(value)); await stream.close(); }
 window.accessFixture = { calls, browseCalls, mode: value => { mode = value; }, read,
+  async createClientTask() {
+    const project = await clientCatalog.getDirectoryHandle('Учебный проект', { create: true });
+    await initializeTaskDirectory(await project.getDirectoryHandle('Задание ПК', { create: true }));
+  },
   path: () => selectionService.loadedTaskPath(),
   marker: name => read('clark.workspace.json', handles[name]),
   async ack(state = 'bound', stale = false) {

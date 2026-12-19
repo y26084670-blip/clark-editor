@@ -46,19 +46,22 @@ test("a missing installation, an incomplete package and denied access remain dis
   }
 });
 
-test("local and LAN runs are independent and an internet installation alone cannot accept jobs", () => {
+test("editing a LAN list is independent of permission and readiness to submit", () => {
   const lan = { deployment: "lan", solverInstalled: true, solverAvailable: true,
     queueAvailable: true, serverCalculationEnabled: true, canSubmit: true };
   assert.equal(canSubmitToServer(lan), true);
   for (const local of ["ready", "missing", "incomplete", "error"]) {
     assert.equal(canOpenTaskList({ state: local }, lan), true);
-    for (const change of [{ deployment: "internet" }, { solverInstalled: false }, { solverAvailable: false },
+    for (const change of [{ apiAvailable: false }, { authorized: false }, { solverInstalled: false }, { solverAvailable: false },
       { queueAvailable: false }, { canSubmit: false }, { serverCalculationEnabled: false }]) {
       const server = { ...lan, ...change };
       assert.equal(canSubmitToServer(server), false, JSON.stringify(change));
-      assert.equal(canOpenTaskList({ state: local }, server), local === "ready");
+      assert.equal(canOpenTaskList({ state: local }, server), true);
     }
-    assert.equal(canOpenTaskList({ state: local }, null), local === "ready");
+    for (const server of [null, { ...lan, deployment: "internet" }, { deployment: null }]) {
+      assert.equal(canOpenTaskList({ state: local }, server), local === "ready");
+      assert.equal(canSubmitToServer(server), false);
+    }
   }
 });
 

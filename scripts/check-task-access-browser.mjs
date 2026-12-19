@@ -311,6 +311,69 @@ try {
   await enter('Продолжить');
   await access.waitFor({ state: 'hidden' });
   await page.unroute('**/api/capabilities');
+  // Open the real list on the disk that has projects only. No clark.app, binding or native protocol.
+  const station = { room: 'A101', name: 'PC02', lesson: 'L01', context: 'A'.repeat(64) };
+  let client = null;
+  const uploads = [];
+  await page.route('**/api/capabilities', route => route.fulfill(client ? { json: client } : { status: 503 }));
+  await page.route('**/api/jobs', async route => {
+    const request = route.request();
+    uploads.push({ method: request.method(), context: request.headers()['x-clark-context'],
+      body: request.postDataBuffer()?.toString('utf8') });
+    await route.fulfill({ json: { id: 'job-1', status: 'QUEUED' } });
+  });
+  await reloadAccess();
+  await serverStatus.waitFor();
+  await page.evaluate(() => accessFixture.createClientTask());
+  await button('Диск 2').click();
+  await button('Продолжить').click();
+  await page.locator('#listProject').selectOption('Учебный проект');
+  const openList = page.locator('.task-launch-open-button');
+  const list = page.locator('.task-launch-window');
+  const onServer = list.getByRole('checkbox', { name: 'расчёт на сервере', exact: true });
+  const execute = list.locator('.task-launch-start');
+  await page.locator('#listTask .task-status-label').first().waitFor();
+  await openList.click({ timeout: 5000 });
+  await page.locator('#listTask .task-status-label').first().dragTo(list.locator('.task-launch-list'));
+  await list.locator('.task-launch-row').waitFor();
+  await list.locator('.task-launch-notice').filter({ hasText: 'Служба серверных расчётов недоступна' }).waitFor();
+  check('a LAN client can edit its list while the API is offline', await execute.isDisabled()
+    && await onServer.isDisabled() && !await onServer.isChecked() && uploads.length === 0);
+  const refreshServer = () => page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  client = { deployment: 'lan', accessMode: 'workstation', isServerHost: false, authorized: false,
+    solverInstalled: true, solverAvailable: true, queueAvailable: true, serverCalculationEnabled: true, canSubmit: true };
+  await refreshServer();
+  await list.locator('.task-launch-notice').filter({ hasText: 'Рабочее место не определено' }).waitFor();
+  check('an unidentified client cannot submit', await execute.isDisabled() && await onServer.isDisabled());
+  client = { ...client, authorized: true, station };
+  await refreshServer();
+  await list.locator('.floating-window-title').filter({ hasText: 'PC02' }).waitFor();
+  // Focus also reloads the list from disk. Wait until it can be used again.
+  await list.locator('.task-launch-notice').filter({ hasText: 'отметьте' }).waitFor();
+  check('first identification keeps the prepared list without auto-submission',
+    await onServer.isEnabled() && !await onServer.isChecked() && await execute.isDisabled() && uploads.length === 0);
+  await onServer.check();
+  await execute.click();
+  await list.getByText(/Сервер принял заданий — 1/).waitFor();
+  check('an unbound client posts one solver task with its own station context', uploads.length === 1
+    && uploads[0].method === 'POST' && uploads[0].context === station.context
+    && uploads[0].body.includes('"calculationType":"solver"') && uploads[0].body.includes('Задание ПК')
+    && uploads[0].body.includes('input3XX/general.txt') && uploads[0].body.includes('input3XX/conrab.txt'));
+  client = { ...client, station: { ...station, lesson: 'L02', context: 'B'.repeat(64) } };
+  await refreshServer();
+  await list.getByRole('alert').filter({ hasText: 'занятие изменилось' }).waitFor();
+  check('a later lesson change blocks submission from the previous list', await execute.isDisabled() && uploads.length === 1);
+  await reloadAccess();
+  await access.locator('.task-access-station').filter({ hasText: 'PC02' }).waitFor();
+  await button('Диск 2').click();
+  await button('Продолжить').click();
+  await openList.click();
+  await list.locator('.task-launch-row').filter({ hasText: 'Задание ПК' }).waitFor();
+  await onServer.check();
+  check('a ready workstation reopens its saved list without binding the disk',
+    await execute.isEnabled() && await list.getByRole('radio', { name: 'импорт' }).isDisabled() && uploads.length === 1);
+  await page.unroute('**/api/jobs');
+  await page.unroute('**/api/capabilities');
   await page.unroute('**/clark-deployment.json');
 
   await page.addInitScript(() => Object.defineProperty(window, 'indexedDB', {
