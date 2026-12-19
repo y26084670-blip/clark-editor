@@ -19,12 +19,15 @@ internal readonly record struct WorkstationMatch(bool? IsServerHost, StationInfo
 public sealed class WorkstationDirectory
 {
     private sealed record Entry(StationInfo Station, string? Dns, IPAddress? Ip, bool Local = false);
-    private sealed record Snapshot(byte[] Table, long Start, Dictionary<IPAddress, StationInfo?> Map, StationInfo Local);
+    public readonly record struct LinkAddress(IPAddress Address, string Name, string InterfaceId);
+    private sealed record Snapshot(byte[] Table, long Start, Dictionary<IPAddress, StationInfo?> Map,
+        StationInfo Local, LinkAddress[]? Links);
 
     private readonly string path;
     private readonly Func<string, CancellationToken, Task<IPAddress[]>> lookup;
     private readonly Func<long> milliseconds;
     private readonly Func<IEnumerable<IPAddress>> localAddresses;
+    private readonly Func<IEnumerable<LinkAddress>> linkAddresses;
     private readonly SemaphoreSlim refresh = new(1, 1);
     private Snapshot? current;
 
@@ -32,12 +35,14 @@ public sealed class WorkstationDirectory
         : this(path, Dns.GetHostAddressesAsync, () => Environment.TickCount64) { }
 
     public WorkstationDirectory(string path, Func<string, CancellationToken, Task<IPAddress[]>> lookup,
-        Func<long> milliseconds, Func<IEnumerable<IPAddress>>? localAddresses = null)
+        Func<long> milliseconds, Func<IEnumerable<IPAddress>>? localAddresses = null,
+        Func<IEnumerable<LinkAddress>>? linkAddresses = null)
     {
         this.path = Path.GetFullPath(path);
         this.lookup = lookup;
         this.milliseconds = milliseconds;
         this.localAddresses = localAddresses ?? ActiveAddresses;
+        this.linkAddresses = linkAddresses ?? ActiveLinks;
     }
 
     public static void ValidateFile(string path) => Parse(ReadTable(path));
@@ -57,17 +62,27 @@ public sealed class WorkstationDirectory
     public async Task<StationInfo?> ResolveAsync(IPAddress peer, CancellationToken token) =>
         (await ResolvePeerAsync(peer, token)).Station;
 
-    internal async Task<WorkstationMatch> ResolvePeerAsync(IPAddress peer, CancellationToken token)
+    internal async Task<WorkstationMatch> ResolvePeerAsync(IPAddress peer, CancellationToken token, string? zone = null)
     {
-        var snapshot = await ReadSnapshotAsync(token);
         var ip = Normalize(peer);
+        LinkAddress[]? links = null;
         // Check interfaces on every request, independently of table validity and DNS caching.
         // A server with a broken table still must not launch a local calculation in Editor.
-        bool isServer;
         try
         {
-            isServer = IsLocalLoopback(ip) ||
-                (IsUnicast(ip) && localAddresses().Any(address => ip.Equals(Normalize(address))));
+            if (ip.IsIPv6LinkLocal)
+            {
+                links = linkAddresses().ToArray();
+                var scoped = OnServerLink(ip, zone, links);
+                if (scoped == null) return default;
+                ip = scoped;
+            }
+            var snapshot = await ReadSnapshotAsync(token, links);
+            bool isServer = links != null ? links.Any(link => ip.Equals(link.Address)) :
+                IsLocalLoopback(ip) || (IsUnicast(ip) && localAddresses().Any(address => ip.Equals(Normalize(address))));
+            if (snapshot == null) return new(isServer, null);
+            if (isServer) return new(true, snapshot.Map.ContainsKey(ip) ? null : snapshot.Local);
+            return new(false, snapshot.Map.GetValueOrDefault(ip));
         }
         catch (Exception ex) when (ex is IOException or NetworkInformationException or SocketException
             or PlatformNotSupportedException or UnauthorizedAccessException or System.Security.SecurityException)
@@ -75,32 +90,33 @@ public sealed class WorkstationDirectory
             // An unknown interface assignment cannot be trusted as a classroom station.
             return default;
         }
-        if (snapshot == null) return new(isServer, null);
-        if (isServer) return new(true, snapshot.Map.ContainsKey(ip) ? null : snapshot.Local);
-        return new(false, snapshot.Map.GetValueOrDefault(ip));
     }
 
     // Re-read the local table even on a DNS cache hit. A replaced, missing, or invalid table
     // must not authorize requests under the previous lesson. A single refresh serves all peers.
-    private async Task<Snapshot?> ReadSnapshotAsync(CancellationToken token)
+    private async Task<Snapshot?> ReadSnapshotAsync(CancellationToken token, LinkAddress[]? links)
     {
         await refresh.WaitAsync(token);
         try
         {
             var bytes = ReadTable(path);
             long now = milliseconds();
+            // Interface indices can be reused. A cached DNS answer for one
+            // adapter must never be reused after it has been replaced.
             if (current == null || !bytes.AsSpan().SequenceEqual(current.Table) ||
+                (links != null && (current.Links == null || !links.SequenceEqual(current.Links))) ||
                 now - current.Start is < 0 or >= 30_000)
             {
                 current = null;
                 var entries = Parse(bytes);
                 var map = await ResolveNamesAsync(entries);
+                if (links != null && !links.SequenceEqual(linkAddresses())) return null;
                 if (!bytes.AsSpan().SequenceEqual(ReadTable(path))) return null;
                 // Older classroom tables can omit the server. Use the first room and its
                 // current lesson without modifying the file or reusing a client's identity.
                 var local = entries.SingleOrDefault(e => e.Local)?.Station
                     ?? (entries[0].Station with { Name = "SERVER", IsImplicitServer = true });
-                current = new(bytes, now, map, local);
+                current = new(bytes, now, map, local, links);
             }
             token.ThrowIfCancellationRequested();
             return current;
@@ -121,15 +137,59 @@ public sealed class WorkstationDirectory
     internal static bool IsLocalLoopback(IPAddress address) =>
         IPAddress.Loopback.Equals(Normalize(address)) || IPAddress.IPv6Loopback.Equals(address);
 
-    private static IEnumerable<IPAddress> ActiveAddresses() =>
+    private static IEnumerable<NetworkInterface> ActiveInterfaces() =>
         NetworkInterface.GetAllNetworkInterfaces()
-            .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
-            .SelectMany(n => n.GetIPProperties().UnicastAddresses)
-            .Select(u => u.Address);
+            .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback);
+
+    private static IEnumerable<IPAddress> ActiveAddresses() => ActiveInterfaces()
+        .SelectMany(n => n.GetIPProperties().UnicastAddresses)
+        .Select(u => u.Address);
+
+    private static IEnumerable<LinkAddress> ActiveLinks()
+    {
+        foreach (var adapter in ActiveInterfaces())
+        {
+            if (!adapter.Supports(NetworkInterfaceComponent.IPv6)) continue;
+            var properties = adapter.GetIPProperties();
+            foreach (var entry in properties.UnicastAddresses)
+            {
+                var ip = entry.Address;
+                if (!ip.IsIPv6LinkLocal) continue;
+                int index = properties.GetIPv6Properties().Index;
+                if (index <= 0 || (ip.ScopeId != 0 && ip.ScopeId != index)) continue;
+                yield return new(new IPAddress(ip.GetAddressBytes(), index), adapter.Name, adapter.Id);
+            }
+        }
+    }
+
+    private static IPAddress? OnServerLink(IPAddress address, string? zone, LinkAddress[] links)
+    {
+        // Caddy sends the socket's zone on this host, not the client's interface number.
+        // Accept an index or a friendly name only when both interpretations agree.
+        long index = address.ScopeId;
+        if (zone != null && zone.All(char.IsAsciiDigit))
+        {
+            if (!uint.TryParse(zone, out var value) || value == 0) return null;
+            index = value;
+        }
+        if (index == 0 && zone == null) return null;
+        string? id = null;
+        foreach (var link in links)
+        {
+            long scope = link.Address.ScopeId;
+            if (scope != index && !string.Equals(zone, link.Name, StringComparison.OrdinalIgnoreCase)) continue;
+            if (scope <= 0 || (index != 0 && index != scope) ||
+                (id != null && id != link.InterfaceId)) return null;
+            index = scope;
+            id = link.InterfaceId;
+        }
+        if (id == null || links.Any(link => link.Address.ScopeId == index && link.InterfaceId != id)) return null;
+        return new IPAddress(address.GetAddressBytes(), index);
+    }
 
     private static bool IsUnicast(IPAddress ip) => ip.AddressFamily == AddressFamily.InterNetwork
         ? ip.GetAddressBytes()[0] is > 0 and < 224
-        : !ip.Equals(IPAddress.IPv6Any) && !ip.IsIPv6Multicast && ip.ScopeId == 0;
+        : !ip.Equals(IPAddress.IPv6Any) && !ip.IsIPv6Multicast && (ip.ScopeId == 0 || ip.IsIPv6LinkLocal);
 
     private async Task<Dictionary<IPAddress, StationInfo?>> ResolveNamesAsync(List<Entry> entries)
     {
@@ -153,7 +213,12 @@ public sealed class WorkstationDirectory
             {
                 var addresses = await lookup(e.Dns!, timeout.Token).WaitAsync(timeout.Token);
                 lock (map)
-                    foreach (var ip in addresses.Select(Normalize).Where(IsUnicast)) Add(ip, e.Station);
+                    foreach (var ip in addresses.Select(Normalize).Where(IsUnicast))
+                    {
+                        // IPAddress equality includes ScopeId. Never turn a bare
+                        // link-local result into a wildcard across different LANs.
+                        if (!ip.IsIPv6LinkLocal || ip.ScopeId != 0) Add(ip, e.Station);
+                    }
             }
             catch (Exception ex) when (ex is SocketException or OperationCanceledException or ArgumentException
                 or TimeoutException or IOException)

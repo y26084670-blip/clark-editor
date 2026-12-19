@@ -12,7 +12,7 @@
 Для домена нужны -Groups и -ClientRootSha256 с отпечатком корня AD CS.
 При обновлении сохраняются действующая конфигурация и очередь. Для изменения настроек
 явно передайте -ApplyConfig. Параметр -Repair восстанавливает недостающие службы.
-Брандмауэр настраивается для одной локальной подсети. Для повторного выбора
+Брандмауэр настраивается для локальных подсетей IPv4 и IPv6 одного интерфейса. Для повторного выбора
 запустите с -SelectNetwork. В режиме -NonInteractive установщик не задаёт вопросов.
 #>
 [CmdletBinding()]
@@ -172,7 +172,6 @@ function Get-ClarkSubnet([string] $Address, [int] $PrefixLength) {
 function Get-ClarkNetworks {
     $profiles = @(Get-NetConnectionProfile)
     $addresses = @(Get-NetIPAddress -AddressState Preferred)
-    $seen = @{}
     foreach ($nic in @(Get-NetAdapter)) {
         if ($nic.Status -ne 'Up' -or !$nic.InterfaceGuid) { continue }
         $index = $nic.ifIndex
@@ -187,18 +186,50 @@ function Get-ClarkNetworks {
             continue
         }
         $id = ([guid]$nic.InterfaceGuid).ToString()
+        $v4 = [ordered]@{}
+        $v6 = [ordered]@{}
+        $linkLocal = $false
         foreach ($ip in $addresses) {
             if ($ip.InterfaceIndex -ne $index -or $ip.SkipAsSource) { continue }
+            $address = $null
+            if (![Net.IPAddress]::TryParse($ip.IPAddress, [ref]$address)) { continue }
+            if ($address.IsIPv6LinkLocal) {
+                # fe80::/64 never identifies the classroom by itself. Bind it only
+                # to the chosen adapter when that adapter actually has this prefix.
+                if ($ip.PrefixLength -eq 64 -and
+                    [BitConverter]::ToString($address.GetAddressBytes(),0,8) -eq 'FE-80-00-00-00-00-00-00') {
+                    $linkLocal = $true
+                }
+                continue
+            }
             $subnet = Get-ClarkSubnet $ip.IPAddress $ip.PrefixLength
-            if (!$subnet -or $seen["$id/$subnet"]) { continue }
-            $seen["$id/$subnet"] = $true
-            [pscustomobject]@{
-                Id = $id; Alias = $alias; Network = [string]$profile.Name
-                Physical = [bool]$nic.HardwareInterface; Profile = [string]$profile.NetworkCategory
-                Address = $ip.IPAddress; Subnet = $subnet
+            if (!$subnet) { continue }
+            if ($address.AddressFamily -eq [Net.Sockets.AddressFamily]::InterNetwork) { $v4[$subnet] = $ip.IPAddress }
+            else { $v6[$subnet] = $ip.IPAddress }
+        }
+        # One option per pair. A second subnet in either family remains a distinct choice.
+        if (!$v4.Count) { $v4[''] = '' }
+        if (!$v6.Count) { $v6[''] = '' }
+        foreach ($four in $v4.Keys) {
+            foreach ($six in $v6.Keys) {
+                if (!$four -and !$six) { continue }
+                [pscustomobject]@{
+                    Id = $id; Alias = $alias; Network = [string]$profile.Name
+                    Physical = [bool]$nic.HardwareInterface; Profile = [string]$profile.NetworkCategory
+                    Address = (@($v4[$four],$v6[$six]) -ne '') -join ', '
+                    Subnet = if ($four) { $four } else { $six }
+                    OtherSubnet = if ($four) { $six } else { '' }
+                    LinkLocal = $linkLocal
+                }
             }
         }
     }
+}
+
+function Get-ClarkRuleSubnets($Network) {
+    $Network.Subnet
+    if ($Network.PSObject.Properties['OtherSubnet'] -and $Network.OtherSubnet) { $Network.OtherSubnet }
+    if ($Network.PSObject.Properties['LinkLocal'] -and $Network.LinkLocal) { 'fe80::/64' }
 }
 
 function Select-ClarkNetwork($Candidates, $Saved, [switch] $NonInteractive, [switch] $SelectNetwork, [switch] $CheckOnly) {
@@ -211,21 +242,28 @@ function Select-ClarkNetwork($Candidates, $Saved, [switch] $NonInteractive, [swi
     }
     if (!$SelectNetwork) {
         if ($Saved) {
-            foreach ($item in $Candidates) {
-                if ($item.Id -eq $Saved.Id -and $item.Network -ceq $Saved.Network -and $item.Subnet -eq $Saved.Subnet) {
-                    return $item
+            # A legacy choice can name either family. Only adopt its companion when
+            # unique on the same adapter. Once paired, require the same pair on updates.
+            $matchesSaved = @(foreach ($item in $Candidates) {
+                if ($item.Id -ne $Saved.Id -or $item.Network -cne $Saved.Network) { continue }
+                $other = if ($item.PSObject.Properties['OtherSubnet']) { $item.OtherSubnet } else { '' }
+                if ($Saved.PSObject.Properties['OtherSubnet']) {
+                    if ($item.Subnet -eq $Saved.Subnet -and $other -eq $Saved.OtherSubnet) { $item }
+                } elseif ($item.Subnet -eq $Saved.Subnet -or ($other -and $other -eq $Saved.Subnet)) {
+                    $item
                 }
-            }
-            Write-Warning 'Сохранённая сеть класса недоступна или её подсеть изменилась.'
+            })
+            if ($matchesSaved.Count -eq 1) { return $matchesSaved[0] }
+            Write-Warning 'Сохранённая сеть класса недоступна, подсети изменились или требуется уточнить выбор.'
         } elseif ($Candidates.Count -eq 1 -and $Candidates[0].Physical) {
             return $Candidates[0]
         }
     }
-    Write-Host 'Выберите интерфейс и подсеть учебных ПК для брандмауэра Windows.'
+    Write-Host 'Выберите интерфейс и подсети учебных ПК для брандмауэра Windows.'
     for ($i = 0; $i -lt $Candidates.Count; $i++) {
         $c = $Candidates[$i]
         $kind = if ($c.Physical) { '' } else { ', виртуальный' }
-        Write-Host "[$($i + 1)] $($c.Alias)$kind · $($c.Network) ($($c.Profile)) · IP $($c.Address) · подсеть $($c.Subnet)"
+        Write-Host "[$($i + 1)] $($c.Alias)$kind · $($c.Network) ($($c.Profile)) · IP $($c.Address) · подсети $((Get-ClarkRuleSubnets $c) -join ', ')"
     }
     if ($NonInteractive -or $CheckOnly) {
         Write-Warning 'Сеть не выбрана. Запустите Install-ClarkServer.ps1 -SelectNetwork в интерактивном режиме.'
@@ -245,6 +283,9 @@ function Save-ClarkNetwork([string] $Path, $Choice) {
     # Persist only the identity. Never read a firewall filter or executable path from disk.
     $data = if ($Choice.PSObject.Properties['Skip']) { @{Skip=$true} }
             else { [ordered]@{Id=$Choice.Id; Network=$Choice.Network; Subnet=$Choice.Subnet} }
+    if ($Choice.PSObject.Properties['OtherSubnet'] -and $Choice.OtherSubnet) {
+        $data['OtherSubnet'] = $Choice.OtherSubnet
+    }
     $json = $data | ConvertTo-Json
     $existing = Test-Path -LiteralPath $Path
     if ($existing -and [IO.File]::ReadAllText((Get-PlainPath $Path)) -ceq $json) { return }
@@ -279,11 +320,12 @@ function Set-ClarkFirewallRules([string] $Program, $Network, [bool] $ServeRoot, 
                 }
                 continue
             }
+            $subnets = [string[]]@(Get-ClarkRuleSubnets $Network)
             $params = @{
                 Name=$name; PolicyStore='PersistentStore'; Enabled='True'; Direction='Inbound'
                 Profile=@('Domain','Private'); Action='Allow'; Protocol='TCP'; LocalPort=$port
                 Program=$Program; InterfaceAlias=$Network.Alias
-                LocalAddress=$Network.Subnet; RemoteAddress=$Network.Subnet
+                LocalAddress=$subnets; RemoteAddress=$subnets
             }
             if ($CheckOnly) {
                 $action = if ($rule) { 'проверка и обновление' } else { 'создание' }
@@ -346,7 +388,7 @@ function Show-ClarkFirewallPolicy([string] $Program, $Network, [bool] $ServeRoot
         if ($service.Service -notin 'Any','ClarkCaddy') { continue }
         $addresses = $rule | Get-NetFirewallAddressFilter
         $interfaces = $rule | Get-NetFirewallInterfaceFilter
-        if (!$Network -or ($addresses.RemoteAddress -join ',') -ne $Network.Subnet -or
+        if (!$Network -or @($addresses.RemoteAddress | Where-Object { $_ -notin @(Get-ClarkRuleSubnets $Network) }).Count -gt 0 -or
             ($interfaces.InterfaceAlias -join ',') -ne $Network.Alias -or [string]$rule.Profile -match 'Any|Public') {
             Write-Warning "Стороннее правило «$($rule.DisplayName)» ($($rule.Name), порт $($portFilter.LocalPort)) может разрешать доступ шире сети класса. Проверьте его в wf.msc."
         }
@@ -372,7 +414,7 @@ function Sync-ClarkFirewall([string] $Root, [string] $ServerName, [bool] $ServeR
                     Write-Host 'Автоматическая настройка пропущена. Для выбора сети запустите установщик с -SelectNetwork.'
                 } else {
                     $network = $choice
-                    Write-Host "Брандмауэр Windows. Интерфейс $($network.Alias), IP $($network.Address), подсеть $($network.Subnet), профиль $($network.Profile)."
+                    Write-Host "Брандмауэр Windows. Интерфейс $($network.Alias), IP $($network.Address), подсети $((Get-ClarkRuleSubnets $network) -join ', '), профиль $($network.Profile)."
                 }
                 if (!$CheckOnly) { Save-ClarkNetwork $path $choice }
             }
@@ -855,8 +897,10 @@ function New-SiteConfig([string] $Secret, [string] $Current, [bool] $ServeRoot =
         # Upgrade only the stock auto site. Keep a customized Caddyfile intact.
         $existing = $Current.Replace("`r`n", "`n").TrimEnd()
         if ($existing -ceq $desired.Replace("`r`n", "`n").TrimEnd()) { return $Current }
+        $stock = $text.Replace("`r`n", "`n").TrimEnd()
+        $previousStock = $stock.Replace('remote_ip private_ranges fe80::/64', 'remote_ip private_ranges')
         if ($existing -cne $https.Replace("`r`n", "`n").TrimEnd() -and
-            $existing -cne $text.Replace("`r`n", "`n").TrimEnd()) { return $Current }
+            $existing -cne $stock -and $existing -cne $previousStock) { return $Current }
     }
     return $desired
 }

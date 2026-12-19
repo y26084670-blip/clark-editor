@@ -33,7 +33,7 @@ class ServerPackage(unittest.TestCase):
         for name in bundle.JOB_TEMPLATES:
             shutil.copyfile(bundle.SERVER / "deployment" / name, self.job / name)
         shutil.copyfile(bundle.SERVER / "JobServer/appsettings.json", self.job / "appsettings.json")
-        (self.job / "JobServer.deps.json").write_text('{"libraries":{"JobServer/1.5.0":{}}}')
+        (self.job / "JobServer.deps.json").write_text('{"libraries":{"JobServer/1.6.0":{}}}')
         with ZipFile(self.root / "caddy.zip", "w") as z:
             z.writestr("caddy.exe", "fixture")
             z.writestr("LICENSE", "notice")
@@ -89,7 +89,8 @@ class ServerPackage(unittest.TestCase):
         html = (bundle.SERVER / bundle.WIZARD).read_text(encoding="utf-8")
         instructions = html.split('<h3 id="firewall">', 1)[1].split('<h2 id="first-job">', 1)[0]
         for expected in ('CLARK-HTTPS', 'CLARK-RootCA', 'Private', 'DomainAuthenticated',
-                         '.clark-firewall.json', '-SelectNetwork', '-NonInteractive', '5180'):
+                         '.clark-firewall.json', '-SelectNetwork', '-NonInteractive', '5180',
+                         'IPv4', 'IPv6', 'fe80::/64', 'OtherSubnet'):
             self.assertIn(expected, instructions)
         self.assertIn("launch+' -SelectNetwork'", html)
         self.assertIn("guide('firewall'", html)
@@ -111,6 +112,8 @@ class ServerPackage(unittest.TestCase):
         for field in ('ActiveStore', 'RemoteAddress', 'LocalAddress', 'InterfaceAlias',
                       'Get-NetFirewallApplicationFilter', 'Inbound', 'Allow', 'CLARK-HTTPS', 'CLARK-RootCA'):
             self.assertIn(field, blocks['rules'])
+        report = blocks['rules'].split('<pre class="powershell"><code>', 1)[1].split('</code>', 1)[0]
+        self.assertIn(unescape(report), (bundle.SERVER / "README.md").read_text(encoding="utf-8"))
         for port, expected in ((443, 'True'), (80, 'True'), (5180, 'False')):
             self.assertIn(f'Test-NetConnection -ComputerName %%HOST%% -Port {port}', blocks['client'])
             self.assertIn(f'<td>{port}</td><td><code>{expected}</code>', blocks['client'])
@@ -142,13 +145,17 @@ class ServerPackage(unittest.TestCase):
                 process { [pscustomobject]@{Protocol='TCP';LocalPort=if ($_.Name -eq 'CLARK-HTTPS') {443} else {80}} }
             }
             function Get-NetFirewallInterfaceFilter { [pscustomobject]@{InterfaceAlias='Ethernet'} }
-            function Get-NetFirewallAddressFilter { [pscustomobject]@{LocalAddress='10.1.0.0/24';RemoteAddress='10.1.0.0/24'} }
+            function Get-NetFirewallAddressFilter {
+                $subnets = @('10.1.0.0/24', 'fd12:3456::/64', 'fe80::/64')
+                [pscustomobject]@{LocalAddress=$subnets;RemoteAddress=$subnets}
+            }
             function Get-NetFirewallApplicationFilter { [pscustomobject]@{Program='F:\CLARK-Server\caddy\caddy.exe'} }
             $reports = @($commands | Where-Object { $_ -match 'Get-NetFirewallRule ' })
             $report = [scriptblock]::Create($reports[0])
             $empty = $false
             $output = & $report | Out-String -Width 180
-            foreach ($expected in 'CLARK-HTTPS','CLARK-RootCA','443','80','Ethernet','10.1.0.0/24','caddy.exe') {
+            foreach ($expected in 'CLARK-HTTPS','CLARK-RootCA','443','80','Ethernet','caddy.exe',
+                                  '10.1.0.0/24, fd12:3456::/64, fe80::/64') {
                 if (!$output.Contains($expected)) { throw "Missing $expected in $output" }
             }
             if ($output.Contains('Other')) { throw 'Unexpected rule' }
@@ -177,8 +184,13 @@ class ServerPackage(unittest.TestCase):
         self.assertIn(r'%%DRIVE%%:\ClarkServerInstall\workstations.json', blocks["station"])
         self.assertIn("--check-workstations $live", blocks["station"])
         for field in ("SourceAddress", "RemoteAddress", "TcpTestSucceeded = True", "fe80::",
-                      "GetHostAddresses", "curl.exe -4", "%{local_ip}", "%{remote_ip}"):
+                      "GetHostAddresses", "Get-NetIPAddress -AddressFamily IPv6", "InterfaceIndex",
+                      "station.room", "station.name", "station.lesson", "authorized = true", "canSubmit = true"):
             self.assertIn(field, blocks["address"])
+        for protocol in ("-4", "-6"):
+            self.assertIn(f"curl.exe {protocol} -sS -w " + r"'\nClient=%{local_ip} Server=%{remote_ip}\n' "
+                          "https://%%HOST%%/api/capabilities", blocks["address"])
+        self.assertNotIn("исключает из результатов DNS адреса IPv6", blocks["address"])
         for field in ("ClarkCaddy", "ClarkJobApi", "ClarkJobWorker", "Running", "solverAvailable",
                       "solverInstalled", "queueAvailable", "ServerCalculationEnabled", "Deployment = lan"):
             self.assertIn(field, blocks["server"])
@@ -226,7 +238,7 @@ class ServerPackage(unittest.TestCase):
                       "calculationType", "modelica", "omModels", "outputOM", "results.json"):
             self.assertIn(label, steps)
         self.assertNotIn("«серверный расчёт»", steps)
-        self.assertIn("CLARK Server 1.5.0", html)
+        self.assertIn("CLARK Server 1.6.0", html)
 
     @unittest.skipUnless(shutil.which("node"), "Requires Node.js")
     def test_wizard_server_is_always_first(self):
@@ -245,6 +257,12 @@ class ServerPackage(unittest.TestCase):
             state.local = 'PC01';
             state.peers = 'PC1 labpc7';
             assert.deepEqual(stations(), [{name:'PC01', local:true}, {name:'PC1', dns:'labpc7'}]);
+            for (const address of ['fe80::1','fe80::1%12','FE90::A','febf:abcd::1','[fe80::2]']) {
+                state.peers = 'PC1 '+address;
+                assert.throws(stations, /сетевое имя/);
+            }
+            state.peers = 'PC1 fd12:3456::42';
+            assert.deepEqual(stations()[1], {name:'PC1', ip:'fd12:3456::42'});
             state.local = 'SERVER';
             state.peers = 'PC01 pc01.class.example\\nPC02 192.168.1.12';
             assert.deepEqual(stations(), [serverPC, {name:'PC01', dns:'pc01.class.example'},
@@ -288,6 +306,11 @@ class ServerPackage(unittest.TestCase):
             assert.deepEqual(opened.source,sample);
             opened.drafts[0].lesson = 'L02';
             assert.equal(JSON.parse(prepareTable(opened).data).rooms[0].lesson,'L02');
+            const legacy=readTableData(raw.replace('192.0.2.15','fe80::1'));
+            assert.throws(()=>prepareTable(legacy), /сетевое имя/);
+            legacy.drafts[1].peers='PC1 labpc8';
+            assert.deepEqual(JSON.parse(prepareTable(legacy).data).rooms[1],
+                {...other,stations:[{name:'PC1',dns:'labpc8'}]});
             for(const line of ['PC01 labpc7','PC1 192.0.2.15','PC1 labpc7\nPC2 LABPC7','PC1 fe80::1%5']){
                 opened.drafts[0].peers=line;
                 assert.throws(()=>prepareTable(opened));
@@ -582,7 +605,7 @@ class ServerPackage(unittest.TestCase):
                     self.assertIn(bundle.DOWNLOAD + "/" + name, help_text)
                 self.assertIn(r"D:\ClarkServerInstall", help_text)
             metadata = json.loads(z.read("server-bundle.json"))
-            self.assertEqual(metadata["jobServer"], "1.5.0")
+            self.assertEqual(metadata["jobServer"], "1.6.0")
             self.assertEqual(metadata["tag"], "server-current")
             self.assertEqual(metadata["commit"], "a" * 40)
             self.assertTrue(metadata["builtAt"].endswith("+00:00"))

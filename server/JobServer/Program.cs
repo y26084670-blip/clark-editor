@@ -94,6 +94,7 @@ if (caddy)
     builder.WebHost.ConfigureKestrel(server =>
     {
         server.Listen(System.Net.IPAddress.Loopback, 5180);
+        server.RequestHeaderEncodingSelector = CaddyGateway.HeaderEncoding;
         server.Limits.MaxRequestBodySize = JobUpload.MaxBody;
     });
     Environment.SetEnvironmentVariable("ASPNETCORE_TEMP", workspace.Root);

@@ -88,6 +88,47 @@ public static class WorkstationDirectoryTests
         ms += 30_000;
         Check(await Identify(next) == null, "DNS failure cannot extend an expired mapping");
 
+        var linkA = IPAddress.Parse("fe80::a%17");
+        var linkB = IPAddress.Parse("fe80::a%21");
+        var localA = IPAddress.Parse("fe80::1%17");
+        var localB = IPAddress.Parse("fe80::1%21");
+        var firstLink = new WorkstationDirectory.LinkAddress(localA, "LAN", "nic-A");
+        var secondLink = new WorkstationDirectory.LinkAddress(localB, "Класс 2", "nic-B");
+        WorkstationDirectory.LinkAddress[] links = [firstLink, secondLink];
+        var dual = new WorkstationDirectory(path, Lookup, () => ms, () => [], () => links);
+        Task<StationInfo?> Match(IPAddress address) => dual.ResolveAsync(address, CancellationToken.None);
+        answers["pc01.class.example"] = [seat, linkA, IPAddress.Parse("fd12::a"), IPAddress.Parse("fe80::e")];
+        answers["offline.class.example"] = [linkB];
+        Check(await Match(seat) == requests[0] && await Match(linkA) == requests[0] &&
+            await Match(IPAddress.Parse("fd12::a")) == requests[0],
+            "IPv4, ULA and scoped link-local IPv6 resolve to one workstation");
+        Check((await Match(linkB))?.Name == "PC03" && await Match(IPAddress.Parse("fe80::a")) == null &&
+            await Match(IPAddress.Parse("fe80::a%7")) == null && await Match(IPAddress.Parse("fe80::e%17")) == null,
+            "identical link-local bytes on two interfaces are distinct, no missing or inferred zone");
+        Check((await Match(localA))?.Name == "SERVER" && (await Match(localB))?.Name == "SERVER",
+            "each active link-local server address keeps the local role");
+        answers["offline.class.example"] = [linkA, localA, IPAddress.Parse("fe80::b%9")];
+        ms += 30_000;
+        Check(await Match(linkA) == null && await Match(localA) == null && await Match(seat) == requests[0] &&
+            await Match(IPAddress.Parse("fe80::b%9")) == null, "DNS collisions and inactive interfaces deny only affected addresses");
+        answers.Remove("offline.class.example");
+        links = [secondLink];
+        Check(await Match(linkA) == null && await Match(localA) == null, "disconnected link cannot use cached DNS");
+        links = [firstLink, secondLink];
+        ms += 30_000;
+        Check(await Match(linkA) == requests[0], "reconnected link can resolve the classroom PC");
+        answers.Clear();
+        links = [firstLink with { InterfaceId = "replacement" }, secondLink];
+        Check(await Match(linkA) == null, "reused IPv6 interface number cannot inherit a cached assignment");
+        links = [firstLink];
+        var switching = new WorkstationDirectory(path, (name, _) =>
+        {
+            links = [secondLink];
+            return Task.FromResult(name.StartsWith("Pc01", StringComparison.Ordinal) ? new[] { linkA } : Array.Empty<IPAddress>());
+        }, () => ms, () => [], () => links);
+        Check(await switching.ResolveAsync(linkA, CancellationToken.None) == null,
+            "change of adapter while looking up a name discards the snapshot");
+
         // A hot replacement with the same length and timestamp must take effect on the next request.
         var timestamp = File.GetLastWriteTimeUtc(path);
         File.WriteAllText(path + ".new", example.Replace("L01", "L02"), Encoding.UTF8);

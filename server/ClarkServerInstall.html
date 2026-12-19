@@ -171,14 +171,14 @@ dialog::backdrop{background:#0d213c75}#dialogHead{border-bottom:1px solid var(--
 <div class="asideFoot"><button class="ghost" data-guide="diagnostics"><i data-icon="activity"></i>Диагностика</button><button class="ghost" data-reset><i data-icon="reset"></i>Сбросить</button></div>
 </div><div class="footnote"><i data-icon="save"></i><span id="saved"></span></div></aside>
 <div id="pane" class="box"></div></div>
-<div class="split endnote"><span>CLARK Server 1.5.0 &nbsp;·&nbsp; Windows x64 &nbsp;·&nbsp; PowerShell 5.1</span><button class="link" data-guide="server-update">Обновление и восстановление</button>
+<div class="split endnote"><span>CLARK Server 1.6.0 &nbsp;·&nbsp; Windows x64 &nbsp;·&nbsp; PowerShell 5.1</span><button class="link" data-guide="server-update">Обновление и восстановление</button>
 <div class="mobileTools" style="display:none"><button class="ghost" data-guide="diagnostics">Диагностика</button><button data-reset class="ghost">Сбросить отметки</button></div></div>
 </main>
 <dialog id="manual" aria-label="Руководство CLARK Server"><div class="split" id="dialogHead"><strong>Руководство администратора</strong><button id="exitBook" aria-label="Закрыть" class="ghost"><i data-icon="close"></i></button></div><div class="manualLayout"><div class="manualL"><input type="search" id="filter" placeholder="Поиск по разделам" aria-label="Поиск по разделам"><div id="toc"></div></div><article id="book"></article></div></dialog>
 <div id="printPages" class="printOnly"></div><div class="floatnote" id="toasts" aria-live="polite" hidden></div>
 <template id="readme"><h1 id="clark-server-сборка-и-развёртывание-в-локальной-сети">CLARK Server. Сборка и развёртывание в локальной сети</h1>
 <p>Обновлено 19 декабря 2026 года.</p>
-<p><strong>Установка и обновление на Windows x64</strong> выполняются одной командой <code>.\Install-ClarkServer.ps1</code>. Для первой установки пройдите <a href="#download-server">шаги 1–4</a>. Для работающего сервера см. <a href="#server-update">повторный запуск</a>. В комплект входят Caddy, JobServer 1.5.0 с библиотеками .NET и SQLite, Editor и Viewer. Решатель администратор устанавливает отдельно.</p>
+<p><strong>Установка и обновление на Windows x64</strong> выполняются одной командой <code>.\Install-ClarkServer.ps1</code>. Для первой установки пройдите <a href="#download-server">шаги 1–4</a>. Для работающего сервера см. <a href="#server-update">повторный запуск</a>. В комплект входят Caddy, JobServer 1.6.0 с библиотеками .NET и SQLite, Editor и Viewer. Решатель администратор устанавливает отдельно.</p>
 <p><strong>После установки</strong> <a href="#first-job">проверьте сервер</a>, <a href="#classroom">подключите учебные ПК</a> и <a href="#test-calculation">выполните пробный расчёт</a>. При работе на одном ПК достаточно пунктов 4.1 и 4.4.</p>
 <p>В доверенной сети учебного класса администратор задаёт рабочие места на сервере. На учебных ПК после <a href="#trust">настройки доверия</a> достаточно браузера и доступа к проектам. Домен Windows, персональные сертификаты, файлы идентификации и вход в CLARK для этого режима не требуются. Кому доступны результаты, зависит от рабочего места и занятия. Если нужна привязка к человеку, выберите <a href="#domain-caddy">доменный режим Caddy</a> или <a href="#install-iis">IIS</a>.</p>
 <p><a href="#workstations">Рабочие места и смена занятия</a> · <a href="#certificates">HTTPS</a> · <a href="#github-build">Сформировать архив на GitHub</a> · <a href="#schedule">Расписание</a> · <a href="#gui-update">Обновление GUI</a> · <a href="#unpacked">Из распакованного архива</a> · <a href="#build-job-server">Отдельные пакеты</a> · <a href="#diagnostics">Диагностика</a></p>
@@ -260,12 +260,12 @@ dialog::backdrop{background:#0d213c75}#dialogHead{border-bottom:1px solid var(--
 <p>После проверки комплекта установщик задаёт профиль <code>lan</code> для Editor и запускает службы Windows. При автоматической выдаче сертификатов он настраивает доверие на сервере и проверяет HTTPS через <code>https://localhost/api/capabilities</code>. Сохраните адреса приложений и <strong>SHA-256 корневого сертификата</strong> из строки «SHA-256 корня CLARK». Контрольная сумма ZIP для настройки доверия не подходит.</p>
 <p>Для автоматической проверки на учебных ПК скопируйте всю ссылку из консоли, включая <code>#trust=</code> с именем сервера и <code>&amp;sha256=</code> с отпечатком. Передайте её учащимся по независимому доверенному каналу, например через защищённый учебный портал. Одна ссылка подходит для всего класса. Если ссылки нет, доступен <a href="#trust">ручной перенос</a>.</p>
 <h3 id="firewall">Брандмауэр Windows и выбор сети класса</h3>
-<p>На шаге <strong>[4/4]</strong> установщик по умолчанию настраивает входящие подключения к <code>%%DRIVE%%:\CLARK-Server\caddy\caddy.exe</code>. Для одного подходящего физического адаптера с одной подсетью выбор автоматический. Если вариантов несколько или доступен только виртуальный адаптер, PowerShell покажет список даже при готовом <code>server-install.json</code>.</p>
-<p><strong>Как выбрать сеть.</strong> Сопоставьте имя адаптера и подсеть с адресами учебных ПК. Например, если сервер подключён через Ethernet с адресом <code>192.168.10.5/24</code>, а учебный ПК имеет адрес <code>192.168.10.21/24</code>, выберите строку Ethernet с подсетью <code>192.168.10.0/24</code>. Введите номер строки и нажмите Enter. Чтобы пропустить автоматическую настройку, введите <code>0</code>.</p>
-<p>Каждое правило CLARK ограничено одним интерфейсом и выбранной подсетью IPv4 или IPv6. Для сети Windows нужен частный (<code>Private</code>) или доменный (<code>DomainAuthenticated</code>) профиль. Установщик не меняет профиль. Для имени сервера <code>localhost</code> он не создаёт входящих правил.</p>
+<p>На шаге <strong>[4/4]</strong> установщик по умолчанию настраивает входящие подключения к <code>%%DRIVE%%:\CLARK-Server\caddy\caddy.exe</code>. Если подходит один вариант на физическом адаптере, выбор автоматический. Подсеть IPv4 и подсеть IPv6 одного адаптера образуют один вариант. Если вариантов несколько или доступен только виртуальный адаптер, PowerShell покажет список даже при готовом <code>server-install.json</code>.</p>
+<p><strong>Как выбрать сеть.</strong> Сопоставьте имя адаптера и подсеть с адресами учебных ПК. Например, если сервер подключён через Ethernet с адресом <code>192.168.10.5/24</code>, а учебный ПК имеет адрес <code>192.168.10.21/24</code>, выберите строку Ethernet с подсетью <code>192.168.10.0/24</code>. Если у адаптера несколько подсетей одного семейства, проверьте оба адресных диапазона нужной строки. Введите номер строки и нажмите Enter. Чтобы пропустить автоматическую настройку, введите <code>0</code>.</p>
+<p>Каждое правило CLARK относится только к выбранному интерфейсу. Установщик учитывает до одной подсети IPv4 и одной обычной подсети IPv6. Если у этого интерфейса есть локальный адрес <code>fe80::…</code> с префиксом <code>/64</code>, состоянием <code>Preferred</code> и <code>SkipAsSource = False</code>, установщик дополнительно включает <code>fe80::/64</code>. Для сети Windows нужен частный (<code>Private</code>) или доменный (<code>DomainAuthenticated</code>) профиль. Установщик не меняет профиль. Для имени сервера <code>localhost</code> он не создаёт входящих правил.</p>
 <ul>
 <li><strong>CLARK-HTTPS</strong> разрешает TCP 443 для Editor, Viewer и API.</li>
-<li><strong>CLARK-RootCA</strong> разрешает TCP 80 только при включённой выдаче <code>CLARK-RootCA.cer</code>. Caddy выдаёт файл клиентам из частных диапазонов <code>private_ranges</code>. Если порт занят другой программой или выдача недоступна, используйте <a href="#trust">ручной перенос</a>.</li>
+<li><strong>CLARK-RootCA</strong> разрешает TCP 80 только при включённой выдаче <code>CLARK-RootCA.cer</code>. Caddy выдаёт файл клиентам из частных диапазонов <code>private_ranges</code> или <code>fe80::/64</code>. Если порт занят другой программой или выдача недоступна, используйте <a href="#trust">ручной перенос</a>.</li>
 <li>Локальный порт API <strong>5180</strong> остаётся на сервере. Открывать его для учебных ПК не нужно.</li>
 </ul>
 <p><strong>Повторный запуск.</strong> Выбор хранится в <code>%%DRIVE%%:\CLARK-Server\.clark-firewall.json</code>. Установщик проверяет свои правила и удаляет устаревшие. Если сохранённая сеть недоступна и есть другие варианты, при ручном запуске выберите сеть заново. При обновлении по расписанию (<code>-NonInteractive</code>) установщик выведет предупреждение и не откроет доступ из другой подсети. При выборе <code>0</code> прежние правила CLARK удаляются, а пропуск сохраняется.</p>
@@ -276,7 +276,8 @@ dialog::backdrop{background:#0d213c75}#dialogHead{border-bottom:1px solid var(--
 <pre class="powershell"><code>Set-Location -LiteralPath '%%DRIVE%%:\ClarkServerInstall'
 .\Install-ClarkServer.ps1%%OFFLINE%%</code></pre>
 <p>При наличии обновления установщик применит его. Если очередь занята и обновление отложено с кодом <code>3</code>, дождитесь окончания расчётов и повторите запуск. Даже после сообщения «Этот комплект уже установлен. Службы проверены» установщик проверит и повторно настроит свои правила.</p>
-<p><strong>Что должно появиться на шаге [4/4].</strong> Сверьте имя адаптера, IP, подсеть и профиль. Ожидается «Правило CLARK-HTTPS настроено для TCP 443». При работающей выдаче корня также ожидается «Правило CLARK-RootCA настроено для TCP 80». Ссылка на сертификат подтверждает выдачу файла на самом сервере. <a href="#firewall-client">Проверьте доступ с учебного ПК</a>.</p>
+<p><strong>Что должно появиться на шаге [4/4].</strong> Сверьте имя адаптера, IP, подсети и профиль. Ожидается «Правило CLARK-HTTPS настроено для TCP 443». При работающей выдаче корня также ожидается «Правило CLARK-RootCA настроено для TCP 80». Ссылка на сертификат подтверждает выдачу файла на самом сервере. <a href="#firewall-client">Проверьте доступ с учебного ПК</a>.</p>
+<p>Если ранее была выбрана одна подсеть, установщик добавит к ней подсеть другого семейства при однозначном выборе на том же адаптере. При изменении сохранённой пары заново выберите сеть. После обновления <a href="#execute-address">проверьте оба подключения</a>.</p>
 <p>Если в конце старый скрипт предлагает только копирование файлов, обновите сам <code>Install-ClarkServer.ps1</code>. Загрузка сертификата по ссылке и ручной перенос описаны на <a href="#trust">этапе 7</a>.</p>
 </div>
 <p>При смене адаптера или после выбора <code>0</code> запустите явный выбор сети. Ключ <code>-SelectNetwork</code> показывает только подходящие варианты. Если их нет, сначала проверьте подключение и профиль.</p>
@@ -291,7 +292,7 @@ dialog::backdrop{background:#0d213c75}#dialogHead{border-bottom:1px solid var(--
 Get-NetConnectionProfile | Format-Table InterfaceIndex, InterfaceAlias, NetworkCategory
 Get-NetIPAddress -AddressState Preferred |
   Format-Table InterfaceIndex, IPAddress, PrefixLength, SkipAsSource</code></pre>
-<p>У адаптера класса ожидается <code>Up</code>, один профиль <code>Private</code> или <code>DomainAuthenticated</code> и адрес с <code>SkipAsSource = False</code>. Например, <code>192.168.10.5</code> при <code>PrefixLength = 24</code> даёт подсеть <code>192.168.10.0/24</code>. Адреса <code>127.*</code>, <code>::1</code>, <code>169.254.*</code>, <code>fe80::/10</code> и префиксы одного узла <code>/32</code> для IPv4 или <code>/128</code> для IPv6 не подходят.</p>
+<p>У адаптера класса ожидается <code>Up</code>, один профиль <code>Private</code> или <code>DomainAuthenticated</code> и адрес с <code>SkipAsSource = False</code>. Например, <code>192.168.10.5</code> при <code>PrefixLength = 24</code> даёт подсеть <code>192.168.10.0/24</code>. Одного локального адреса <code>fe80::…</code> недостаточно для выбора сети. Адреса <code>127.*</code>, <code>::1</code>, <code>169.254.*</code> и префиксы одного узла <code>/32</code> для IPv4 или <code>/128</code> для IPv6 не подходят.</p>
 <p>Если нужного адреса нет, проверьте кабель или Wi-Fi и получение адреса в сети класса. При <code>Public</code> уточните у администратора, допустим ли частный профиль именно для этой сети. Не переводите в частный профиль незнакомую сеть.</p>
 <p><strong>«Профиль … допускает более широкий доступ».</strong> Установщик проверяет все три профиля брандмауэра. Их перечисление не означает, что все они активны. Категорию подключённой сети показывает <code>Get-NetConnectionProfile</code>. Для доменной сети смотрите строку <code>Domain</code>.</p>
 <pre class="powershell"><code>Get-NetFirewallProfile -PolicyStore ActiveStore |
@@ -315,8 +316,8 @@ $rules | ForEach-Object {
     Profile        = $_.Profile
     Protocol       = $ports.Protocol
     LocalPort      = $ports.LocalPort
-    LocalAddress   = $ip.LocalAddress
-    RemoteAddress  = $ip.RemoteAddress
+    LocalAddress   = $ip.LocalAddress -join ', '
+    RemoteAddress  = $ip.RemoteAddress -join ', '
     InterfaceAlias = ($_ | Get-NetFirewallInterfaceFilter).InterfaceAlias
     Program        = ($_ | Get-NetFirewallApplicationFilter).Program
   }
@@ -327,19 +328,19 @@ $rules | ForEach-Object {
 <tr><td>CLARK-RootCA</td><td>TCP 80 только при выдаче открытого сертификата</td></tr>
 <tr><td>Enabled, Direction, Action</td><td><code>True</code>, <code>Inbound</code>, <code>Allow</code></td></tr>
 <tr><td>Profile</td><td><code>Domain</code> и <code>Private</code>, без <code>Public</code></td></tr>
-<tr><td>LocalAddress, RemoteAddress</td><td>Выбранная подсеть класса, например <code>192.168.10.0/24</code>. Значение <code>Any</code> не подходит.</td></tr>
+<tr><td>LocalAddress, RemoteAddress</td><td>В обоих списках ожидаются подсети выбранного адаптера, например <code>192.168.10.0/24</code>, <code>fd12:3456::/64</code> и <code>fe80::/64</code>, если все три используются. Значение <code>Any</code> не подходит.</td></tr>
 <tr><td>InterfaceAlias</td><td>Выбранный адаптер, например Ethernet</td></tr>
 <tr><td>Program</td><td><code>%%DRIVE%%:\CLARK-Server\caddy\caddy.exe</code></td></tr>
 </table>
 <p>Входящего правила CLARK для TCP 5180 быть не должно. Если правила не найдены, проверьте <a href="#firewall-network">профиль и адрес адаптера</a>, предупреждения на шаге [4/4] и журнал в <code>%%DRIVE%%:\ClarkServerInstall\logs</code>. Сторонние разрешения и запреты могут изменить фактический доступ.</p>
-<p><strong>Сохранённый выбор.</strong> В файле хранятся идентификатор адаптера, сеть и подсеть либо <code>Skip = true</code> при пропуске. До первого выбора файла может не быть. Его наличие не подтверждает применение правил.</p>
+<p><strong>Сохранённый выбор.</strong> В файле хранятся идентификатор адаптера, сеть, <code>Subnet</code> и при наличии второй подсети <code>OtherSubnet</code> либо <code>Skip = true</code> при пропуске. Диапазон <code>fe80::/64</code> определяется при каждом запуске и в файл не записывается. До первого выбора файла может не быть. Его наличие не подтверждает применение правил.</p>
 <pre class="powershell"><code>$path = '%%DRIVE%%:\CLARK-Server\.clark-firewall.json'
 if (Test-Path -LiteralPath $path) {
   Get-Content -LiteralPath $path -Encoding UTF8
 } else { 'Выбор сети ещё не сохранён.' }</code></pre>
 </div>
 <p><strong>Ручная проверка и настройка.</strong> На сервере откройте <code>wf.msc</code> → «Правила для входящих подключений». Сверьте программу, протокол TCP, локальный порт, профиль и область действия. Установщик предупреждает о сторонних правилах, которые могут разрешать более широкий доступ, и оставляет их без изменений. Проверьте их с администратором.</p>
-<p>При ручной настройке создайте отдельное правило для каждого нужного порта. Укажите путь к <code>caddy.exe</code> из этой установки, локальный адрес сервера на выбранном адаптере и только подсеть класса в поле удалённых IP-адресов. Разрешите подключение только в частном и доменном профилях. Для проверки выполните <a href="#client-check">тест на учебном ПК</a>.</p>
+<p>При ручной настройке создайте отдельное правило для каждого нужного порта. Укажите путь к <code>caddy.exe</code> из этой установки, локальный адрес сервера на выбранном адаптере и только подсети класса в поле удалённых IP-адресов. Разрешите подключение только в частном и доменном профилях. Для проверки выполните <a href="#client-check">тест на учебном ПК</a>.</p>
 <h2 id="first-job">4. Действия после установки</h2>
 <p><strong>Сервер уже запущен.</strong> Когда установщик завершился без ошибок и вывел адреса Editor и Viewer, окно PowerShell можно закрыть. При следующем включении ПК Windows запустит службы автоматически. Если в журнале указана задача <code>CLARK GUI</code> на 03:00, это время <a href="#schedule">проверки обновлений Editor и Viewer</a>. Работать можно сразу.</p>
 <p>Ниже приведён порядок для рабочих мест с автоматической выдачей сертификатов. При <code>external</code> вместо <code>localhost</code> используйте имя из <code>dnsName</code> и настройте <a href="#certificates">доверие к сертификату организации</a>. Для <code>domain</code> выполните <a href="#domain-caddy">проверку с доменной учётной записью</a>.</p>
@@ -403,9 +404,9 @@ Invoke-RestMethod https://localhost/api/capabilities</code></pre>
 <p>Если учебные ПК уже перечислены, переходите к <a href="#client-check">проверке соединения</a>. Для добавления места скопируйте действующую таблицу в <code>%%DRIVE%%:\ClarkServerInstall\next.json</code>. В копии добавьте запись в массив <code>stations</code> нужной аудитории, сохранив остальные места. Например, для локального места и одного учебного ПК массив выглядит так.</p>
 <pre class="json"><code>[
   { &quot;name&quot;: &quot;SERVER&quot;, &quot;local&quot;: true },
-  { &quot;name&quot;: &quot;PC02&quot;, &quot;ip&quot;: &quot;192.168.1.102&quot; }
+  { &quot;name&quot;: &quot;PC02&quot;, &quot;dns&quot;: &quot;lab-pc2&quot; }
 ]</code></pre>
-<p>Замените адрес примера постоянным IP-адресом <strong>учебного ПК</strong> или укажите вместо <code>ip</code> поле <code>dns</code> с именем этого ПК, которое разрешается на сервере. <a href="#apply-table">Проверьте и примените копию таблицы</a>. Изменения вступят в силу при следующем запросе без перезапуска служб. Перед сменой группы задайте <a href="#change-lesson">новое занятие</a>.</p>
+<p>Вместо <code>lab-pc2</code> укажите сетевое имя <strong>учебного ПК</strong>, которое разрешается на сервере. Сохраните имя локального места из рабочей таблицы, например <code>PC01</code>. <a href="#apply-table">Проверьте и примените копию таблицы</a>. Изменения вступят в силу при следующем запросе без перезапуска служб. Перед сменой группы задайте <a href="#change-lesson">новое занятие</a>.</p>
 <h3 id="client-check">4.3. На каждом учебном ПК проверить соединение и настроить доверие</h3>
 <h4 id="firewall-client">Проверка портов с учебного ПК</h4>
 <div data-firewall="client">
@@ -553,12 +554,20 @@ foreach ($path in $live, $source) {
 <p><strong>На сервере</strong> введите значение поля <code>dns</code> клиента из рабочей таблицы. Поле <code>name</code> задаёт код места. Если задано поле <code>ip</code>, сравните с ним адрес клиента и пропустите запрос имени.</p>
 <pre class="powershell"><code>$clientName = Read-Host 'Сетевое имя учебного ПК из поля dns'
 [System.Net.Dns]::GetHostAddresses($clientName) |
-    Select-Object -ExpandProperty IPAddressToString</code></pre>
-<p>JobServer сопоставляет адрес клиента, который видит Caddy, с адресами из таблицы. При прямом подключении среди результатов должен быть адрес клиента для этого соединения. Если адрес закреплён за несколькими местами, доступ с него закрыт. Проверьте также второй адаптер, VPN, прокси и общий адрес после NAT. Для имени JobServer ждёт до 1,5 секунды. При ошибке исправьте DNS, укажите полное имя или замените <code>dns</code> на <code>ip</code> с закреплённым адресом клиента.</p>
-<p><strong>Если видите <code>fe80::…%7</code>.</strong> Индекс интерфейса после <code>%</code> на двух ПК может различаться. JobServer исключает из результатов DNS адреса IPv6 с ненулевым индексом. Не переносите такой адрес в <code>ip</code>. Для отдельной проверки IPv4 на клиенте с доверием Windows и установленным <code>curl.exe</code> выполните команду.</p>
-<pre class="powershell"><code>curl.exe -4 -sS -w '\nClient=%{local_ip} Server=%{remote_ip}\n' https://%%HOST%%/api/capabilities</code></pre>
-<p>При прямом соединении <code>Client</code> должен совпадать с IPv4 учебного ПК в таблице или в ответе DNS, <code>Server</code> — с IPv4 сервера. Ожидаются своё место и <code>authorized = true</code>. При доверии только в браузере используйте проверку в «Сети» без отключения проверки сертификата.</p>
-<p>Если по IPv4 место распознаётся, а браузер подключается по <code>fe80::…</code> и получает <code>station = null</code>, проверьте, как на клиенте разрешается имя <code>%%HOST%%</code>. Настройте для этого имени в локальной сети доступный IPv4 сервера и повторите проверку адреса в браузере. В URL сохраните имя из сертификата. Изменение <code>ip</code> клиента в таблице не переключает браузер на IPv4. После исправления DNS учтите кэш Windows и до 30 секунд кэша JobServer.</p>
+    Select-Object -ExpandProperty IPAddressToString
+Get-NetIPAddress -AddressFamily IPv6 |
+    Format-Table InterfaceIndex,InterfaceAlias,IPAddress,AddressState</code></pre>
+<p><strong>Ожидаемый результат.</strong> Среди адресов имени есть адрес клиента, который видит Caddy. Одна запись <code>dns</code> связывает IPv4 и IPv6 с одним рабочим местом и одной историей заданий. Вторая команда показывает адреса самого сервера и номера его интерфейсов.</p>
+<p>У локального адреса <code>fe80::…%7</code> число после <code>%</code> обозначает интерфейс на данном ПК. На клиенте и на сервере числа могут различаться. JobServer сопоставляет адрес и интерфейс <strong>на сервере</strong>. Сверьте индекс в ответе для имени клиента с <code>InterfaceIndex</code> адаптера класса. В <code>workstations.json</code> укажите сетевое имя клиента без знака <code>%</code> и номера.</p>
+<p><strong>На клиенте с доверием Windows</strong> при наличии <code>curl.exe</code> можно отдельно проверить оба протокола. Команды выбирают протокол только для своего запроса. При доверии только в браузере используйте вкладку «Сеть» и ответ API в том же профиле.</p>
+<pre class="powershell"><code>curl.exe -4 -sS -w '\nClient=%{local_ip} Server=%{remote_ip}\n' https://%%HOST%%/api/capabilities
+curl.exe -6 -sS -w '\nClient=%{local_ip} Server=%{remote_ip}\n' https://%%HOST%%/api/capabilities</code></pre>
+<p>При прямом подключении <code>Client</code> — адрес учебного ПК, <code>Server</code> — адрес сервера. Если оба протокола доступны, ожидаются одинаковые <code>station.room</code>, <code>station.name</code>, <code>station.lesson</code> и <code>authorized = true</code> в обоих ответах. При готовой очереди и Решателе с включённым приёмом заданий ожидается <code>canSubmit = true</code>. В сети с одним протоколом достаточно успешной проверки по нему.</p>
+<ul>
+<li>Если соединения нет, проверьте разрешение имени сайта и <a href="#firewall-rules">списки подсетей в правилах</a>. Для поддержки локальных IPv6-адресов <a href="#server-update">обновите серверную поставку</a> до версии 1.6.0 или новее.</li>
+<li>Если API отвечает <code>station = null</code>, проверьте <a href="#execute-station">рабочую таблицу</a>, второй адаптер, VPN, прокси и общий адрес после NAT. При совпадении адреса у нескольких мест на одном интерфейсе или невозможности однозначно определить интерфейс для <code>fe80::…</code> доступ с такого адреса закрыт.</li>
+<li>JobServer ждёт ответ для имени до 1,5 секунды. При необходимости исправьте DNS или укажите полное имя клиента. Учтите кэш Windows и до 30 секунд кэша JobServer. После обновления API откройте «Расчёты рабочего места» и сверьте номера ранее отправленных заданий.</li>
+</ul>
 </div>
 <h4 id="execute-server">4. На сервере проверьте службы, Решатель и очередь</h4>
 <div data-execute="server">
@@ -582,7 +591,7 @@ $api.station | Format-List room,name,lesson</code></pre>
 <p>В обеих строках ожидаются <code>Deployment = lan</code> и <code>ServerCalculationEnabled = True</code>. После устранения причины проверьте на клиенте <code>authorized = true</code> и <code>canSubmit = true</code>. Откройте список заново и <a href="#test-calculation">выполните одно пробное задание</a>. Ожидается сообщение «Сервер принял заданий — 1».</p>
 </div>
 <h2 id="server-update">Обновить или восстановить сервер</h2>
-<p>Для автоматической настройки <a href="#firewall">брандмауэра Windows</a> и выдачи сертификата по ссылке при автоматическом HTTPS обновите серверную поставку целиком. Обновление только Editor и Viewer сохраняет прежнюю конфигурацию Caddy и правила брандмауэра.</p>
+<p>Для автоматического распознавания рабочих мест по локальным адресам IPv6 нужен JobServer 1.6.0 или новее. Для обновления JobServer, настройки <a href="#firewall">брандмауэра Windows</a> и выдачи сертификата по ссылке при автоматическом HTTPS обновите серверную поставку целиком. Обновление только Editor и Viewer сохраняет прежнюю конфигурацию Caddy и правила брандмауэра.</p>
 <p>Повторите <a href="#firewall-retry">запуск установщика</a> на том же диске. Для перехода с прежней установки Caddy скачайте <a href="#download-server">новый установщик</a> в <code>%%DRIVE%%:\ClarkServerInstall</code>. Существующие каталоги и службы оставьте на месте. Если каталог или имена служб заняты другой установкой, сценарий остановится.</p>
 <p>В сетевом режиме установщик оставляет проверенный архив и сумму рядом со скриптом. При следующем подключении к GitHub он сверяет архив с опубликованной суммой. Совпадающий архив повторно не загружается. Для автономного обновления замените архив и файл SHA-256 в <code>%%DRIVE%%:\ClarkServerInstall</code> комплектом из <code>server-current</code> и снова укажите <code>-Offline</code>. Когда такой комплект уже установлен, обычный запуск проверит службы без переустановки и при <code>auto</code> восстановит доверие на сервере, если оно отсутствует.</p>
 <p>Обычный запуск на действующем узле сохраняет очередь, результаты, рабочую таблицу и занятие, сертификаты, настройки доступа и расписание. Повторно заполнять <code>server-install.json</code> не требуется. Уже установленные более свежие версии GUI сохраняются. Решатель обновляется отдельно.</p>
@@ -659,7 +668,7 @@ $settings = @{
 Set-Location %%DRIVE%%:\Build\clark-editor
 dotnet publish server/JobServer/JobServer.csproj -c Release -r win-x64 --self-contained true -o %%DRIVE%%:\Build\CLARK-JobServer</code></pre>
 <p>Перенесите <strong>всё содержимое</strong> <code>%%DRIVE%%:\Build\CLARK-JobServer</code> в <code>%%DRIVE%%:\ClarkServerInstall\JobServer</code> на сервере. Рядом с <code>JobServer.exe</code> должны лежать библиотеки .NET и SQLite, <code>appsettings.json</code>, <code>Caddyfile</code>, <code>Caddyfile.workstation</code>, <code>Caddyfile.auto</code>, <code>workstations.example.json</code>, <code>Install-CaddyJobServer.ps1</code>, <code>Install-ClarkTrust.ps1</code> и <code>Update-ClarkGui.ps1</code>. На сервере с этим комплектом не нужны IIS, .NET SDK, Git и Node.js.</p>
-<p>Для раздельной установки по примеру со <a href="#certificates">своим сертификатом</a> выполните <a href="#prepare">шаг 2</a>. Пример таблицы возьмите из <code>%%DRIVE%%:\ClarkServerInstall\JobServer</code>. Распакуйте <a target="_blank" rel="noopener noreferrer" href="https://caddyserver.com/download">Caddy для Windows x64</a> в <code>%%DRIVE%%:\ClarkServerInstall</code>. Скачайте готовые GUI 5.x или <a href="#build-gui">соберите их из исходников</a>. Для рабочих мест используйте Editor 5.x начиная с версии 5.2.0. Для совместного расчёта OM через очередь нужны Editor 5.3.0 и JobServer 1.5.0 или новее. Для Viewer и доменного режима подходят все версии 5.x.</p>
+<p>Для раздельной установки по примеру со <a href="#certificates">своим сертификатом</a> выполните <a href="#prepare">шаг 2</a>. Пример таблицы возьмите из <code>%%DRIVE%%:\ClarkServerInstall\JobServer</code>. Распакуйте <a target="_blank" rel="noopener noreferrer" href="https://caddyserver.com/download">Caddy для Windows x64</a> в <code>%%DRIVE%%:\ClarkServerInstall</code>. Скачайте готовые GUI 5.x или <a href="#build-gui">соберите их из исходников</a>. Для рабочих мест используйте Editor 5.x начиная с версии 5.2.0. Для совместного расчёта OM через очередь нужны Editor 5.3.0 и JobServer 1.5.0 или новее. Для локальных IPv6-адресов <code>fe80::…</code> нужен JobServer 1.6.0 или новее. Для Viewer и доменного режима подходят все версии 5.x.</p>
 <div class="scrolltable"><table>
 <thead>
 <tr class="header">
@@ -731,8 +740,8 @@ npm.cmd run build:pages</code></pre>
 <ul>
 <li><code>room</code> — уникальный код аудитории, <code>name</code> — уникальное в этой аудитории имя места. При замене ПК за тем же столом сохраните оба кода. Поле <code>lesson</code> задаёт занятие. Без него используется <code>main</code>. Для всех трёх кодов допустимы 1–32 латинские буквы и цифры, со второй позиции также <code>-</code> и <code>_</code>. Регистр при сопоставлении не учитывается.</li>
 <li><code>group</code> и <code>details</code> — необязательные подписи администратора. Учащийся ничего не вводит. Смена этих полей не меняет доступ к уже принятым заданиям.</li>
-<li><code>dns</code> — сетевое имя, которое разрешается <strong>на сервере</strong> в адрес ПК. Проверьте его командой <code>Resolve-DnsName pc01.class.example</code>. Используется прямой запрос, обратные записи PTR не нужны. JobServer хранит ответ до 30 секунд. Учитывайте также кеш DNS операционной системы и время обновления записей.</li>
-<li><code>ip</code> — альтернативный фиксированный адрес ПК, например закреплённый через DHCP. Укажите IPv4 в обычной десятичной записи или IPv6 без зоны и скобок.</li>
+<li><code>dns</code> — сетевое имя, которое разрешается <strong>на сервере</strong> в адрес ПК. Проверьте его командой <code>Resolve-DnsName pc01.class.example</code>. Используется прямой запрос, обратные записи PTR не нужны. Одно имя позволяет распознать одно место по <a href="#execute-address">IPv4 и IPv6</a>. JobServer хранит ответ до 30 секунд. Учитывайте также кеш DNS операционной системы и время обновления записей.</li>
+<li><code>ip</code> — альтернативный фиксированный адрес ПК, например закреплённый через DHCP. Укажите один IPv4 в десятичной записи или обычный IPv6 без зоны и скобок. Для локального адреса <code>fe80::…</code> используйте <code>dns</code>.</li>
 <li><code>"local": true</code> — место на самом сервере. Оно допускается один раз во всей таблице и охватывает как локальный адрес <code>localhost</code>, так и собственные сетевые адреса сервера. Мастер ставит сервер первым. Для действующего места сохраните прежнее имя. Если в прежней таблице нет локальной записи, JobServer использует отдельное место в первой аудитории для её текущего занятия без изменения файла. Не назначайте её имя другому ПК на том же занятии, если прежние результаты должны остаться раздельными.</li>
 </ul>
 <p>Укажите ровно одно из полей <code>dns</code>, <code>ip</code> или <code>local</code> на место. Не повторяйте сетевые имена и адреса в таблице. Если при запросе DNS несколько мест получили один и тот же адрес, доступ к очереди с этого адреса закрывается. При ошибке разрешения имени автоматического перехода на другой способ нет.</p>
@@ -1066,6 +1075,7 @@ function parsePeers(text,local,addr){
    if(cols.length!==2||!seatCode(name))err('Введите код места и через пробел его IP или DNS.');
    if(name.toLowerCase()===local.toLowerCase())err('Это имя занято местом сервера. Выберите другое имя учебного ПК.');
    if(names.has(name.toLowerCase()))err('Имя места уже занято.');
+   if(/^\[?fe[89ab][0-9a-f]:/i.test(host))err('Для локального IPv6-адреса укажите сетевое имя учебного ПК вместо адреса fe80::…');
    const v4=host.split('.').length===4&&host.split('.').every(n=>/^(0|[1-9]\d{0,2})$/.test(n)&&+n<256);
    let v6=false,addrKey=host.toLowerCase().replace(/\.$/,'');
    if(/^[0-9a-f:.]+$/i.test(host)&&host.includes(':'))try{addrKey=new URL('https://['+host+']/').hostname;v6=true}catch{}
@@ -1103,7 +1113,7 @@ function stationsTool(){return `<div class="fields">
 </details>
 <label class="field" for="peers">Учебные ПК · по одному в строке</label>
 <textarea data-field="peers" id="peers" rows="3" placeholder="PC01 192.168.1.101&#10;PC02 pc02.class.example" spellcheck="false">${esc(state.peers)}</textarea>
-<p class="small">Имя места, пробел, фиксированный IP или DNS-имя ПК. Примеры в пустом поле не входят в файл.</p>
+<p class="small">Введите код места, пробел и сетевое имя ПК, например <code>PC02 lab-pc2</code>. Для одного места JobServer автоматически учитывает IPv4 и IPv6. Фиксированный IP задаёт только один адрес. Примеры в пустом поле не входят в файл.</p>
 <div id="stationmsg" role="status"></div><div class="toolsRow">${cmdButton('workstations','workstations.json','primary')}${guide('workstations','Правила таблицы')}</div><details class="variants"><summary>Таблица в формате JSON</summary><pre id="stationPreview"></pre></details>`}
 function createDir(p){return String.raw`& {
   $ErrorActionPreference = 'Stop'
@@ -1430,7 +1440,7 @@ function showTable(){
  area.innerHTML=`<p><b>workstations.json</b> · прочитан ${esc(working.time)} · аудиторий ${source.rooms.length} · мест ${source.rooms.reduce((n,r)=>n+r.stations.length,0)}</p>
  <details class="variants"><summary>Файл на момент чтения</summary><pre>${esc(asJSON(source))}</pre></details>
  <p><b>Правка копии</b></p>
- <p>Для добавления ПК укажите код и адрес на новой строке, например <code>PC02 lab-pc2</code>. Для исправления адреса измените только второй столбец. Удаление строки убирает место из копии. При смене занятия или кода места изменится доступ к истории.</p>
+ <p>Для IPv4 и IPv6 добавьте одну строку с кодом и сетевым именем, например <code>PC02 lab-pc2</code>. Для исправления адреса измените только второй столбец. Удаление строки убирает место из копии. При смене занятия или кода места изменится доступ к истории.</p>
  ${source.rooms.map((r,i)=>{
     const local=r.stations.find(s=>s.local);
     return `<div class="serverSeat">
@@ -1733,7 +1743,7 @@ function createRows(){
  <p>Перед заменой файлов установщик проверит общую очередь, сам остановит и запустит службы. При коде <code>3</code> дождитесь окончания всех заданий и повторите установку.</p>
  <button class="link noPrint" data-maintenance>Как остановить и снова запустить сервер вручную</button>`],
  ['dns',0,'3. Настройте доступ из сети класса',`<p>Проверьте, что сервер подключён к сети класса с частным или доменным профилем Windows. Каждый учебный ПК должен иметь свой видимый серверу адрес. Исключите общий NAT и прокси, скрывающие адреса.</p>
- <p><b>Установщик автоматически настроит брандмауэр Windows.</b> Правила CLARK разрешат доступ к Caddy только из выбранной подсети. Для HTTPS нужен TCP 443, для выдачи сертификата по ссылке добавится TCP 80. ${guide('firewall','Выбор сети и проверка правил')}</p>
+ <p><b>Установщик автоматически настроит брандмауэр Windows.</b> Правила CLARK охватывают выбранные подсети IPv4 и IPv6 на интерфейсе класса. Для HTTPS нужен TCP 443, для выдачи сертификата по ссылке добавится TCP 80. ${guide('firewall','Выбор сети и проверка правил')}</p>
  ${cfgTool()}<p>С учебного ПК проверьте имя командой <code id="dnsCommand"></code>. При необходимости настройте локальный DNS. Имя должно указывать на IP сервера.</p>
  ${hint('Доступность порта HTTPS (443) с учебного ПК проверьте на этапе 7 после установки и запуска сервера.')}`],
  ['table',0,'4. Подготовьте таблицу рабочих мест',`<p>Заполните таблицу ниже или отредактируйте <code>${inst}\\workstations.example.json</code> и переименуйте в <code>workstations.json</code>. Оставьте сервер первой строкой и замените данные учебных ПК. Сохраните файл в UTF-8 в папке <code>${inst}</code>.</p>
@@ -1754,7 +1764,7 @@ function createRows(){
  ['dialog',0,'Ответьте на вопросы, если они появились',`<p>Если <code>server-install.json</code> отсутствует, подтвердите имя ПК клавишей Enter или укажите выбранное имя DNS. Затем нажмите Enter для режима рабочих мест с автоматическим HTTPS. При наличии готовых настроек эти два вопроса пропускаются.</p>
  <p><b>Если PowerShell предложит выбрать сеть</b>, найдите адаптер и подсеть учебных ПК. Введите номер строки и нажмите Enter. Чтобы пропустить настройку брандмауэра, введите <code>0</code>. ${guide('firewall','Пример выбора сети')}</p>
  <details class="variants"><summary>Как выбрать сеть повторно</summary><p>Установщик запомнит сеть для обновлений. Если вы сменили адаптер или пропустили настройку, повторите запуск от администратора с <code>-SelectNetwork</code>.</p>${ps(launch+' -SelectNetwork')}</details>`],
- ['installed',2,'Дождитесь завершения шага [4/4]',`<p>Проверьте в консоли выбранную подсеть и сообщения брандмауэра. При предупреждениях «Нет подходящей подсети» или «Профиль … допускает более широкий доступ» ${guide('firewall-network','проверьте адаптер и профили')}. Сверьте ${guide('firewall-rules','действующие правила')} на этапе 5.</p><p>Сохраните адреса Editor и Viewer и <b>SHA-256 корня CLARK</b>. Для доверия на клиентах нужен этот отпечаток. Сумма ZIP используется только для проверки поставки.</p><p>Если в консоли появилась ссылка для клиентов, скопируйте её <b>целиком</b> вместе с <code>#trust=</code> и <code>&amp;sha256=</code>. Сначала проверьте доступ с одного учебного ПК, затем передайте ссылку классу через доверенный канал. По ней откроется <button class="link" data-page="6">этап 7</button>. При недоступном порте 80 используйте ручной перенос.</p><p>При ошибке откройте <code>${inst}\\logs</code> и ${guide('diagnostics','диагностику')}. Код 3 при обновлении означает, что нужно дождаться освобождения очереди.</p>`]
+ ['installed',2,'Дождитесь завершения шага [4/4]',`<p>Проверьте в консоли выбранные подсети и сообщения брандмауэра. При предупреждениях «Нет подходящей подсети» или «Профиль … допускает более широкий доступ» ${guide('firewall-network','проверьте адаптер и профили')}. Сверьте ${guide('firewall-rules','действующие правила')} на этапе 5.</p><p>Сохраните адреса Editor и Viewer и <b>SHA-256 корня CLARK</b>. Для доверия на клиентах нужен этот отпечаток. Сумма ZIP используется только для проверки поставки.</p><p>Если в консоли появилась ссылка для клиентов, скопируйте её <b>целиком</b> вместе с <code>#trust=</code> и <code>&amp;sha256=</code>. Сначала проверьте доступ с одного учебного ПК, затем передайте ссылку классу через доверенный канал. По ней откроется <button class="link" data-page="6">этап 7</button>. При недоступном порте 80 используйте ручной перенос.</p><p>При ошибке откройте <code>${inst}\\logs</code> и ${guide('diagnostics','диагностику')}. Код 3 при обновлении означает, что нужно дождаться освобождения очереди.</p>`]
  ]],
  ['На сервере','Проверьте службы, брандмауэр и сайт','После успешной установки сервер уже работает. Службы запускаются автоматически при включении ПК. Окно установщика можно закрыть.','',[
  ['running',1,'Проверьте три службы Windows',`${ps('Get-Service -Name ClarkCaddy, ClarkJobApi, ClarkJobWorker')}<p>Ожидается <code>Running</code> для каждой службы. Caddy обслуживает HTTPS, API принимает задания, Worker запускает Решатель.</p>
@@ -1770,7 +1780,7 @@ function createRows(){
  <p>Для сети класса ожидается правило <b>CLARK-HTTPS</b> на TCP 443. При выдаче сертификата с сервера нужно также <b>CLARK-RootCA</b> на TCP 80. Для <code>localhost</code> входящие правила не нужны.</p>
  <details class="variants" id="firewallNetwork"><summary>Нет подходящей подсети или профиль допускает более широкий доступ</summary>
  ${firewallInstructions('network')}</details>
- <details class="variants" id="firewallRules"><summary>Проверить правила, порты, интерфейс и подсеть в PowerShell</summary>
+ <details class="variants" id="firewallRules"><summary>Проверить правила, порты и подсети IPv4 и IPv6 в PowerShell</summary>
  ${firewallInstructions('rules')}</details>
  <p class="noPrint">${guide('firewall-retry','Повторный запуск и выбор сети')} · ${guide('firewall-client','Проверка с учебного ПК')}</p>`],
  ['api',2,'Проверьте готовность к расчёту',`${ps('Invoke-RestMethod https://localhost/api/capabilities')}
@@ -1809,11 +1819,12 @@ function createRows(){
  <p>«Перечитать» обновляет данные из выбранного файла. Если открыта личная копия, повторите команду и откройте новый файл. После проверки удалите временные копии.</p>
  <button class="link noPrint" id="pickTableAgain">Выбрать файл обычным диалогом</button></details>
  <p>Если все ПК уже перечислены, переходите к проверке доступа. Для каждого места допускается только одно из полей <code>local</code>, <code>ip</code> или <code>dns</code>.</p>
+ <p>Для IPv4 и IPv6 используйте одну запись <code>dns</code>. <strong>Настройки сетевых протоколов на клиентах менять не нужно.</strong> При затруднениях ${guide('execute-address','проверьте оба подключения')}.</p>
  <p>Если запись есть только в папке установки, ${guide('execute-station','сравните две копии таблицы')}. Сохраните имя локального места, чтобы не потерять доступ к прежним результатам.</p>`],
  ['change',1,'Примените исправленную копию, если вносили изменения',`<p>После «Скачать next.json» используйте команду под кнопкой. Она сверит обе версии файла, проверит структуру и сохранит резервную копию. После замены нажмите «Перечитать» и сверьте новое место на учебном ПК через ${guide('execute-client','состояние API')}.</p>
  <details class="variants"><summary>Ручной вариант без формы мастера</summary>
  <p>Скопируйте рабочую таблицу в <code>${inst}\\next.json</code>. В копии дополните массив <code>stations</code>. Сохраните остальные записи, включая другие аудитории. Эта команда предназначена для ручной правки без сверки версий файлов.</p>
- ${ps('{\n  "name": "PC02",\n  "ip": "192.168.1.102"\n}',false,'Пример одного места')}<p>Подставьте адрес учебного ПК. Если указано DNS-имя, проверьте его на сервере командой <code>Resolve-DnsName</code>. Проверка структуры файла не проверяет работу DNS.</p><p>Только для подготовленной копии выполните от администратора проверку и замену с резервной копией.</p>${ps(tableChanges(root,inst))}<p>Обновите Editor. Службы перезапускать не нужно. Кэш DNS JobServer действует до 30 секунд.</p></details>`],
+ ${ps('{\n  "name": "PC02",\n  "dns": "lab-pc2"\n}',false,'Пример одного места')}<p>Подставьте сетевое имя учебного ПК и проверьте его на сервере командой <code>Resolve-DnsName</code>. Проверка структуры файла не проверяет работу DNS.</p><p>Только для подготовленной копии выполните от администратора проверку и замену с резервной копией.</p>${ps(tableChanges(root,inst))}<p>Обновите Editor. Службы перезапускать не нужно. Кэш DNS JobServer действует до 30 секунд.</p></details>`],
  ['lesson',2,'Проверьте правила доступа к результатам',`<p>Одинаковые аудитория, место и занятие дают общий список заданий. Перед сменой группы дайте учащимся получить результаты и измените <code>lesson</code> на новый код. ${guide('change-lesson','Смена занятия')}</p>`]
  ]],
  ['На учебном ПК',nav[6],'Сначала получите проверенный сертификат. Затем установите его для всех пользователей Windows или только для своего профиля Google Chrome или Microsoft Edge.',

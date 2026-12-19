@@ -394,13 +394,18 @@ try
             JobWorkspace.WriteJson(file, new { schemaVersion = 1, rooms = new[] { room } });
         }
         Lesson("L01");
+        WorkstationDirectory.LinkAddress[] links = [
+            new(IPAddress.Parse("fe80::4%17"), "Класс 1", "adapter-A"),
+            new(IPAddress.Parse("fe80::4%19"), "Ethernet", "adapter-B")];
         var directory = new WorkstationDirectory(file, (name, token) =>
-            Task.FromResult(new[] { IPAddress.Parse("192.0.2.1") }), () => Environment.TickCount64,
-            () => [IPAddress.Parse("192.0.2.4")]);
+            Task.FromResult(new[] { IPAddress.Parse("192.0.2.1"), IPAddress.Parse("fe80::a%17"),
+                IPAddress.Parse("2001:db8::a") }), () => Environment.TickCount64,
+            () => [IPAddress.Parse("192.0.2.4")], () => links);
         var proxy = new CaddyGateway(options, config, directory);
         var host = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = root.FullName });
         host.Configuration["AllowedHosts"] = config["AllowedHosts"];
         host.WebHost.UseUrls("http://127.0.0.1:0");
+        host.WebHost.ConfigureKestrel(server => server.RequestHeaderEncodingSelector = CaddyGateway.HeaderEncoding);
         host.Logging.ClearProviders();
         host.Services.AddSingleton(workspace);
         host.Services.AddSingleton(repository);
@@ -415,7 +420,10 @@ try
 
         HttpClient Station(string? address, bool trusted = true, string hostname = site)
         {
-            var client = new HttpClient { BaseAddress = new Uri(api.Urls.Single()) };
+            var client = new HttpClient(new SocketsHttpHandler
+            {
+                RequestHeaderEncodingSelector = (name, _) => CaddyGateway.HeaderEncoding(name)
+            }) { BaseAddress = new Uri(api.Urls.Single()) };
             var h = client.DefaultRequestHeaders;
             h.Host = hostname;
             h.Add("X-Forwarded-Proto", "https");
@@ -438,6 +446,34 @@ try
         }
         using var untrusted = Station("192.0.2.1", false);
         await Rejected(untrusted.GetAsync("/api/capabilities"), "Peer address alone never replaces gateway validation");
+        using var untrustedV6 = Station("fe80::a%17", false);
+        await Rejected(untrustedV6.GetAsync("/api/capabilities"), "A scoped address still requires a trusted gateway");
+        using var scoped = Station("fe80::a%17");
+        using var namedLink = Station("fe80::a%Класс 1");
+        using var globalV6 = Station("2001:db8::a");
+        var scopedInfo = await Caps(scoped);
+        var scopedTag = Bind(scoped, scopedInfo);
+        Check(scopedInfo.GetProperty("canSubmit").GetBoolean() && !scopedInfo.GetProperty("isServerHost").GetBoolean()
+            && scopedTag == Bind(namedLink, await Caps(namedLink)) && scopedTag == Bind(globalV6, await Caps(globalV6)),
+            "Numeric and UTF-8 adapter zones identify the same user as routed IPv6");
+        var secondAdapter = links[1];
+        links[1] = secondAdapter with { Name = "17" };
+        Check(!(await Caps(scoped)).GetProperty("authorized").GetBoolean(),
+            "A numeric adapter name cannot shadow a different interface index");
+        links[1] = secondAdapter with { Name = "Класс 1" };
+        Check(!(await Caps(namedLink)).GetProperty("authorized").GetBoolean(),
+            "An ambiguous interface name grants no workstation");
+        links[1] = secondAdapter;
+        foreach (var invalidLink in new[] { "fe80::a", "fe80::a%0", "fe80::a%7", "fe80::a%Ethernet",
+            "fe80::a%unknown", "fe80::a%17%19", "fe80::a%17,fe80::a%19", "2001:db8::a%17", "192.0.2.1%17" })
+        {
+            using var unknownLink = Station(invalidLink);
+            var unavailable = await Caps(unknownLink);
+            Check(!unavailable.GetProperty("authorized").GetBoolean() && !unavailable.GetProperty("canSubmit").GetBoolean()
+                && unavailable.GetProperty("station").ValueKind == JsonValueKind.Null,
+                "Unverified or different link cannot select the DNS station: " + invalidLink);
+            await Rejected(unknownLink.GetAsync("/api/jobs"), "No job history for an unverified link");
+        }
         using var loopback = Station("127.0.0.1", hostname: "localhost");
         if (automatic)
         {
@@ -452,6 +488,10 @@ try
             Check(localInfo.GetProperty("isServerHost").GetBoolean() && namedInfo.GetProperty("isServerHost").GetBoolean()
                 && !remoteInfo.GetProperty("isServerHost").GetBoolean(), "Only original server peers are queue-only");
             var tag = Bind(loopback, localInfo);
+            using var localLink = Station("fe80::4%17");
+            var linkInfo = await Caps(localLink);
+            Check(linkInfo.GetProperty("isServerHost").GetBoolean() && Bind(localLink, linkInfo) == tag,
+                "Server accessed by its scoped address keeps the local workstation and queue-only mode");
             Check(tag == Bind(v6, await Caps(v6)) && tag == Bind(named, namedInfo) &&
                 tag != Bind(remote, remoteInfo), "Server name and localhost identify one local station");
             foreach (var peer in new[] { null, "bad", "192.0.2.2", "192.0.2.4", "127.0.0.1,192.0.2.2", "127.0.0.2" })
@@ -531,6 +571,10 @@ try
         var attempt = Guid.NewGuid().ToString();
         var id = await Submit(pc, attempt);
         Check(await Submit(pc, attempt) == id, "Safe retry in the same lesson");
+        Check(original == scopedTag && await Submit(scoped, attempt) == id &&
+            (await namedLink.GetFromJsonAsync<JsonElement>("/api/jobs")).EnumerateArray()
+                .Count(job => job.GetProperty("id").GetString() == id) == 1,
+            "IPv4 submission and IPv6 retry share the same context, job and history");
         Check((await other.GetFromJsonAsync<JsonElement>("/api/jobs")).GetArrayLength() == 0,
               "Another workstation in the same lesson cannot list the job");
         var active = repository.ClaimNext("2.01.06")!;
@@ -541,6 +585,8 @@ try
         // Finish a running task after the next class takes over.
         Lesson("L02");
         var next = await Caps(pc);
+        Check((await scoped.GetAsync("/api/jobs")).StatusCode == HttpStatusCode.Conflict,
+            "IPv6 tabs must reopen the list when the lesson changes");
         Check(next.GetProperty("station").GetProperty("lesson").GetString() == "L02", "Reload without restart");
         using var stale = await pc.GetAsync("/api/jobs");
         Check(stale.StatusCode == HttpStatusCode.Conflict &&

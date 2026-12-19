@@ -41,7 +41,7 @@ https://__HOST__, https://localhost {
 :80 {
 	@publicRoot {
 		host __HOST__
-		remote_ip private_ranges
+		remote_ip private_ranges fe80::/64
 		method GET
 		vars {http.request.orig_uri} /CLARK-RootCA.cer
 	}

@@ -18,6 +18,27 @@ public sealed class CaddyGateway : IJobIdentity
     private readonly WorkstationDirectory? stations;
     public string AccessMode { get; }
 
+    // On Windows a Go socket may identify a link by its localized adapter name.
+    private static readonly Encoding PeerEncoding = new UTF8Encoding(false, true);
+    public static Encoding? HeaderEncoding(string name) =>
+        name.Equals("X-Clark-Peer", StringComparison.OrdinalIgnoreCase) ? PeerEncoding : null;
+
+    private static IPAddress? ParsePeer(string? text, out string? zone)
+    {
+        zone = null;
+        if (string.IsNullOrEmpty(text) || text.IndexOfAny(['[', ']', ',']) >= 0 || text.Any(char.IsControl))
+            return null;
+        // TryParse can silently discard an unknown zone. Only the directory can
+        // resolve a zone against the active interfaces of this server.
+        int separator = text.IndexOf('%');
+        string host = separator < 0 ? text : text[..separator];
+        if (!IPAddress.TryParse(host, out var address)) return null;
+        if (separator < 0) return address;
+        zone = text[(separator + 1)..];
+        return address.IsIPv6LinkLocal && zone.Length > 0 && !zone.Contains('%') && zone.Trim() == zone
+            ? address : null;
+    }
+
     public CaddyGateway(JobServerOptions options, IConfiguration config, WorkstationDirectory? directory = null)
     {
         this.options = options;
@@ -72,7 +93,7 @@ public sealed class CaddyGateway : IJobIdentity
             var peers = request.Headers["X-Clark-Peer"];
             request.Headers.Remove("X-Clark-Peer");
             request.Headers.Remove("X-Clark-Cert");
-            IPAddress? peer = peers.Count == 1 && IPAddress.TryParse(peers[0], out var address) ? address : null;
+            IPAddress? peer = ParsePeer(peers.Count == 1 ? peers[0] : null, out var zone);
             // The upstream TCP connection always comes from Caddy. Only its original
             // peer header can establish that a localhost request actually used loopback.
             if (localhost && (peer == null || !WorkstationDirectory.IsLocalLoopback(peer)))
@@ -81,7 +102,7 @@ public sealed class CaddyGateway : IJobIdentity
                 return;
             }
             if (peer != null)
-                context.Items[typeof(WorkstationMatch)] = await stations.ResolvePeerAsync(peer, context.RequestAborted);
+                context.Items[typeof(WorkstationMatch)] = await stations.ResolvePeerAsync(peer, context.RequestAborted, zone);
         }
         await next(context);
     }

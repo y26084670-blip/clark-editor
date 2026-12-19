@@ -47,17 +47,19 @@ function Stop-ClarkService([string] $Name) { $events.Add("stop-$Name") }
 function Start-ClarkService([string] $Name) { $events.Add("start-$Name") }
 
 function Test-NetworkDiscovery {
+    $ids = @(foreach ($i in 1..5) { [guid]::NewGuid() })
+    $more = $false
     function Get-NetAdapter {
-        foreach ($i in 1..4) {
+        foreach ($i in 1..5) {
             [pscustomobject]@{
-                InterfaceGuid = [guid]::NewGuid(); ifIndex = $i; Name = "LAN$i"
+                InterfaceGuid = $ids[$i-1]; ifIndex = $i; Name = "LAN$i"
                 Status = if ($i -eq 4) { 'Down' } else { 'Up' }; HardwareInterface = $true
             }
         }
     }
     function Get-NetConnectionProfile {
-        foreach ($i in 1..4) {
-            [pscustomobject]@{ InterfaceIndex=$i; Name="Room$i"; NetworkCategory=@('Private','DomainAuthenticated','Public','Private')[$i-1] }
+        foreach ($i in 1..5) {
+            [pscustomobject]@{ InterfaceIndex=$i; Name="Room$i"; NetworkCategory=@('Private','DomainAuthenticated','Public','Private','Private')[$i-1] }
         }
     }
     function Get-NetIPAddress($AddressState) {
@@ -68,10 +70,47 @@ function Test-NetworkDiscovery {
             }
         }
         [pscustomobject]@{ InterfaceIndex=1; IPAddress='172.18.0.5'; PrefixLength=16; SkipAsSource=$true }
+        [pscustomobject]@{ InterfaceIndex=1; IPAddress='fe80::a%1'; PrefixLength=64; SkipAsSource=$false }
+        [pscustomobject]@{ InterfaceIndex=2; IPAddress='fe80::b'; PrefixLength=64; SkipAsSource=$true }
+        [pscustomobject]@{ InterfaceIndex=5; IPAddress='fe80::1'; PrefixLength=64; SkipAsSource=$false }
+        foreach ($i in 1,3,4) {
+            foreach ($suffix in 'a','b') {
+                [pscustomobject]@{ InterfaceIndex=$i; IPAddress="fd00:$($i)::$suffix"; PrefixLength=64; SkipAsSource=$false }
+            }
+        }
+        if ($more) {
+            [pscustomobject]@{ InterfaceIndex=1; IPAddress='fd00:9::2'; PrefixLength=64; SkipAsSource=$false }
+            [pscustomobject]@{ InterfaceIndex=5; IPAddress='fd00:5::2'; PrefixLength=64; SkipAsSource=$false }
+        }
     }
     $found = @(Get-ClarkNetworks)
     Check ($found.Count -eq 2 -and $found.Subnet -contains '10.1.0.0/24' -and
         $found.Subnet -contains '10.2.0.0/24') 'only active private and domain subnets, without duplicate addresses'
+    $pair = $found | Where-Object { $_.Alias -eq 'LAN1' }
+    $single = $found | Where-Object { $_.Alias -eq 'LAN2' }
+    Check (((Get-ClarkRuleSubnets $pair) -join ',') -eq '10.1.0.0/24,fd00:1::/64,fe80::/64' -and
+        @(Get-ClarkRuleSubnets $single).Count -eq 1) 'link-local only on chosen active NIC, never a separate candidate'
+    Check ((Select-ClarkNetwork @($pair) $null -NonInteractive).Id -eq $pair.Id) 'one dual-stack NIC needs no choice'
+    foreach ($subnet in $pair.Subnet,$pair.OtherSubnet) {
+        $legacy = [pscustomobject]@{Id=$pair.Id; Network=$pair.Network; Subnet=$subnet}
+        Check ((Select-ClarkNetwork $found $legacy -NonInteractive).Id -eq $pair.Id) "legacy choice $subnet gets its unique companion"
+    }
+    $more = $true
+    $expanded = @(Get-ClarkNetworks)
+    $pairs = @($expanded | Where-Object { $_.Alias -eq 'LAN1' })
+    $v6 = $expanded | Where-Object { $_.Alias -eq 'LAN5' }
+    Check (((Get-ClarkRuleSubnets $v6) -join ',') -eq 'fd00:5::/64,fe80::/64') 'IPv6-only network with a link-local companion'
+    Check ($pairs.Count -eq 2 -and $null -eq (Select-ClarkNetwork $pairs $null -NonInteractive)) 'separate IPv6 subnets remain separate choices'
+    $legacy.Subnet = $pair.Subnet
+    Check ($null -eq (Select-ClarkNetwork $pairs $legacy -NonInteractive)) 'an ambiguous companion requires explicit selection'
+    $path = Join-Path $work 'saved-pair.json'
+    [void] [IO.Directory]::CreateDirectory($work)
+    Save-ClarkNetwork $path $pair
+    $saved = Read-InstallJson $path
+    Check ($saved.OtherSubnet -eq $pair.OtherSubnet -and !$saved.PSObject.Properties['LinkLocal'] -and
+        (Select-ClarkNetwork $pairs $saved -NonInteractive).OtherSubnet -eq $pair.OtherSubnet) 'both ordinary prefixes persisted, link-local inferred at install time'
+    $changed = @($pairs | Where-Object { $_.OtherSubnet -ne $pair.OtherSubnet })
+    Check ($null -eq (Select-ClarkNetwork $changed $saved -NonInteractive)) 'never silently replace the saved IPv6 companion'
 }
 
 function Test-NetworkChoice {
@@ -183,12 +222,23 @@ function Test-FirewallRules {
             $rule.InterfaceAlias -eq $nic.Alias -and $rule.RemoteAddress -eq $nic.Subnet -and
             $rule.LocalAddress -eq $nic.Subnet) "restricted inbound rule $($rule.Name)"
     }
+    $dual = [pscustomobject]@{Alias='Ethernet';Subnet='10.1.0.0/24';OtherSubnet='fd00:1::/64';LinkLocal=$true}
+    Set-ClarkFirewallRules $exe $dual $true
+    foreach ($rule in $fakeFirewall.Values) {
+        Check (($rule.LocalAddress -join ',') -eq '10.1.0.0/24,fd00:1::/64,fe80::/64' -and
+            ($rule.RemoteAddress -join ',') -eq ($rule.LocalAddress -join ',') -and
+            $rule.InterfaceAlias -eq 'Ethernet' -and $rule.Protocol -eq 'TCP' -and
+            $rule.Profile -notcontains 'Public') "same NIC and dual-stack filters on $($rule.Name)"
+    }
+    $dual.OtherSubnet = ''
+    Set-ClarkFirewallRules $exe $dual $true
+    Check (($fakeFirewall['CLARK-HTTPS'].RemoteAddress -join ',') -eq '10.1.0.0/24,fe80::/64') 'IPv4 and link-local without a routed IPv6 prefix'
     $nic.Alias = 'Classroom'; $nic.Subnet = '10.9.0.0/24'
     Set-ClarkFirewallRules $exe $nic $false -CheckOnly
     Check ($fakeFirewall.Count -eq 2 -and $fakeFirewall['CLARK-HTTPS'].InterfaceAlias -eq 'Ethernet') 'check only does not update or remove rules'
     Set-ClarkFirewallRules $exe $nic $false
     Check ($fakeFirewall.Count -eq 1 -and $fakeFirewall['CLARK-HTTPS'].InterfaceAlias -eq $nic.Alias -and
-        $fakeFirewall['CLARK-HTTPS'].RemoteAddress -eq $nic.Subnet) 'reconfigure HTTPS and remove stale public root rule'
+        ($fakeFirewall['CLARK-HTTPS'].RemoteAddress -join ',') -eq $nic.Subnet) 'reconfigure HTTPS and remove stale IPv6 and public root rule'
     $fakeFirewall['CLARK-RootCA'] = [pscustomobject]@{ Name='CLARK-RootCA'; Group='Other' }
     Set-ClarkFirewallRules $exe $nic $true
     Set-ClarkFirewallRules $exe $null $false
@@ -442,6 +492,12 @@ try {
     $upgraded = New-SiteConfig ('0' * 64) -Current ($manual.Replace("`r`n","`n")) -ServeRoot $true
     Check ($upgraded.Replace("`r`n","`n").TrimEnd() -ceq $text.Replace("`r`n","`n").TrimEnd()) 'add HTTP to the stock pre-upgrade configuration'
     Check ((New-SiteConfig ('0' * 64) -Current $text -ServeRoot $false).TrimEnd() -ceq $manual.TrimEnd()) 'revert to manual mode if port becomes unavailable'
+    $previousHttp = $text.Replace('remote_ip private_ranges fe80::/64', 'remote_ip private_ranges')
+    Check ($previousHttp -cne $text -and
+        (New-SiteConfig ('0' * 64) -Current $previousHttp) -ceq $text) 'add link-local root delivery to the previous stock HTTP site'
+    Check ((New-SiteConfig ('0' * 64) -Current $previousHttp -ServeRoot $false) -ceq $manual) 'remove previous stock HTTP site if port is unavailable'
+    $customHttp = $previousHttp.Replace('remote_ip private_ranges','remote_ip 10.1.0.0/24')
+    Check ($customHttp -cne $previousHttp -and (New-SiteConfig ('0' * 64) -Current $customHttp) -ceq $customHttp) 'preserve custom HTTP address restrictions'
     $custom = $manual.Replace('header X-Content-Type-Options nosniff', 'header X-Custom-Site yes')
     Check ($custom -cne $manual -and (New-SiteConfig ('0' * 64) -Current $custom -ServeRoot $true) -ceq $custom) 'preserve operator configuration'
     Put (Join-Path $staged 'web/workstations.json') 'web/workstations.json'
