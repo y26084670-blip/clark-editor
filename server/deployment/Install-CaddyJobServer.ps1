@@ -10,7 +10,7 @@
 Для внешнего сертификата передайте цепочку и ключ в PEM. Ограничьте доступ к ключу.
 Для рабочих мест передайте -Workstations с путём к таблице администратора.
 Для домена нужны -Groups и -ClientRootSha256 с отпечатком корня AD CS.
-При обновлении сохраняются действующая конфигурация и очередь. Для изменения настроек
+При обновлении сохраняются права каталога сервера, действующая конфигурация и очередь. Для изменения настроек
 явно передайте -ApplyConfig. Параметр -Repair восстанавливает недостающие службы.
 Брандмауэр настраивается для локальных подсетей IPv4 и IPv6 одного интерфейса. Для повторного выбора
 запустите с -SelectNetwork. В режиме -NonInteractive установщик не задаёт вопросов.
@@ -546,32 +546,22 @@ function Confirm-ClarkServer([string] $SiteName) {
     throw "Сервер не прошёл проверку HTTPS и служб. $lastFailure"
 }
 
-function Assert-PrivateServerRoot([string] $Path) {
-    [void] (Get-PlainPath $Path -Directory)
-    $acl = Get-Acl -LiteralPath $Path
-    if (!$acl.AreAccessRulesProtected) { throw "Проверьте изоляцию каталога $Path." }
-    foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
-        if ($rule.AccessControlType -eq 'Allow' -and
-            $rule.IdentityReference.Value -notin 'S-1-5-18','S-1-5-32-544' -and
-            ($rule.FileSystemRights -band [Security.AccessControl.FileSystemRights]'Write,Delete,DeleteSubdirectoriesAndFiles,ChangePermissions,TakeOwnership')) {
-            throw "Посторонняя запись в $Path разрешена. Проверьте права."
-        }
+function Initialize-ServerRoot([string] $Path) {
+    # Администратор мог заранее создать каталог со своими правилами наследования.
+    if (Test-Path -LiteralPath $Path) {
+        [void] (Get-PlainPath $Path -Directory)
+        if (Get-ChildItem -LiteralPath $Path -Force | Select-Object -First 1) { throw "Каталог $Path уже занят." }
+        return
     }
-}
-
-function New-PrivateServerRoot([string] $Path) {
     $acl = [Security.AccessControl.DirectorySecurity]::new()
     $acl.SetAccessRuleProtection($true, $false)
     foreach ($id in 'S-1-5-18', 'S-1-5-32-544') {
         Add-DirectoryRule $acl ([Security.Principal.SecurityIdentifier]::new($id)) 'FullControl'
     }
-    if (Test-Path -LiteralPath $Path) {
-        [void] (Get-PlainPath $Path -Directory)
-        if (Get-ChildItem -LiteralPath $Path -Force | Select-Object -First 1) { throw "Каталог $Path уже занят." }
-        Set-Acl -LiteralPath $Path -AclObject $acl
-    } else { [void] [IO.Directory]::CreateDirectory($Path, $acl) }
-    Assert-PrivateServerRoot $Path
+    [void] [IO.Directory]::CreateDirectory($Path, $acl)
+    [void] (Get-PlainPath $Path -Directory)
 }
+
 function Test-NewAuthority([string] $Root, [bool] $PreviouslyAuto, $Previous) {
     $hasPki = Test-Path -LiteralPath (Join-Path $Root 'pki')
     $hasPin = Test-Path -LiteralPath (Join-Path $Root '.clark-root.sha256')
@@ -693,10 +683,9 @@ foreach ($name in $services.Keys) {
     $svc = Get-ClarkService $name
     if ($svc) { $registered[$name] = $svc }
 }
-# A failed first run can leave a protected lock file or a newly initialized
+# A failed first run can leave a lock file or a newly initialized
 # database. A retry never clears that database and never adopts an unrelated tree.
 if ($installed -and !$registered.Count -and (Test-Path -LiteralPath $pending)) {
-    Assert-PrivateServerRoot $base
     if ([IO.File]::ReadAllText((Get-PlainPath $pending)) -cne 'CLARK server setup' -or
         (Get-ChildItem -LiteralPath $base -Force | Where-Object { $_.Name -notin @('.clark-setup-pending','jobs','gui-update.lock') })) {
         throw 'Незавершённое переключение. Проверьте прежний и подготовленный комплекты.'
@@ -719,7 +708,6 @@ Assert-ServerPorts $registered
 $previous = $null
 $wasAuto = $false
 if ($installed) {
-    Assert-PrivateServerRoot $base
     foreach ($dir in $web, $worker, $caddy, $jobs) { [void] (Get-PlainPath $dir -Directory) }
     [void] (Get-PlainPath $database)
     if (Test-Path -LiteralPath $www) { [void] (Get-PlainPath $www -Directory) }
@@ -984,9 +972,9 @@ function Copy-ClarkPrograms([string] $Next) {
 
     # Validate the staged TLS pair, even while the old files are still in service.
     $tempConfig = $config.Replace($base.Replace('\','/'), $Next.Replace('\','/'))
-    # Provision exactly once, in the protected staging directory only. Never
-    # run validate against a new authority when upgrading an existing one.
-    Test-CaddyConfig "$Next\caddy\caddy.exe" $tempConfig -AdaptOnly:($autoTls -and !$freshCa)
+    # Run the bundle executable, not a copy under the administrator's server ACL.
+    # Never provision a new authority when upgrading an existing one.
+    Test-CaddyConfig $CaddyExe $tempConfig -AdaptOnly:($autoTls -and !$freshCa)
     if ($autoTls) { Export-Authority $Next }
     [IO.File]::WriteAllText("$Next\caddy\Caddyfile", $config, $utf8)
     $state = @{ bundleSha256 = $BundleSha256; installedUtc = [DateTime]::UtcNow.ToString('o') }
@@ -995,10 +983,35 @@ function Copy-ClarkPrograms([string] $Next) {
     [IO.File]::WriteAllText("$Next\.clark-install.json", ($state | ConvertTo-Json), $utf8)
 }
 
+function Copy-ServerAccess([string] $Root, [string] $Next) {
+    # NTFS сохраняет права перемещаемого дерева. До переключения перенесём
+    # правила действующих каталогов, затем отдельных файлов конфигурации.
+    $dirs = @('web','worker','caddy','www','www\clark-editor','www\clark-viewer')
+    $files = @('web\workstations.json','web\appsettings.json','worker\appsettings.json',
+               'caddy\Caddyfile','caddy\server.pem','caddy\server.key')
+    $access = [Security.AccessControl.AccessControlSections]::Access
+    foreach ($part in ($dirs + $files)) {
+        $from = Join-Path $Root $part
+        $to = Join-Path $Next $part
+        if (!(Test-Path -LiteralPath $from) -or !(Test-Path -LiteralPath $to)) { continue }
+        $directory = $part -in $dirs
+        [void] (Get-PlainPath $from -Directory:$directory)
+        [void] (Get-PlainPath $to -Directory:$directory)
+        $rules = (Get-Acl -LiteralPath $from).GetSecurityDescriptorSddlForm($access)
+        $acl = Get-Acl -LiteralPath $to
+        if ($acl.GetSecurityDescriptorSddlForm($access) -ceq $rules) { continue }
+        $acl.SetSecurityDescriptorSddlForm($rules, $access)
+        Set-Acl -LiteralPath $to -AclObject $acl
+    }
+}
+
 function Set-ServerPermissions([string] $Next) {
-    $baseAcl = Get-Acl -LiteralPath $base
-    $jobsAcl = Get-Acl -LiteralPath $jobs
-    $solverAcl = Get-Acl -LiteralPath $solver
+    $setup = !$installed -or $Repair
+    if ($setup) {
+        $baseAcl = Get-Acl -LiteralPath $base
+        $jobsAcl = Get-Acl -LiteralPath $jobs
+        $solverAcl = Get-Acl -LiteralPath $solver
+    }
     foreach ($name in $services.Keys) {
         $account = "NT SERVICE\$name"
         if (!$registered.ContainsKey($name)) {
@@ -1007,7 +1020,9 @@ function Set-ServerPermissions([string] $Next) {
             [void] $created.Add($name)
         }
         $sid = [Security.Principal.NTAccount]::new($account).Translate([Security.Principal.SecurityIdentifier])
-        $baseAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid, 'Traverse', 'Allow'))
+        if ($setup) {
+            $baseAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid, 'Traverse', 'Allow'))
+        }
         if ($name -eq 'ClarkCaddy') {
             Grant-DirectoryRead "$Next\caddy" $sid
             Grant-DirectoryRead "$Next\www" $sid
@@ -1015,20 +1030,23 @@ function Set-ServerPermissions([string] $Next) {
                 $storage = if ($freshCa) { "$Next\pki" } else { "$base\pki" }
                 $storageAcl = Get-Acl -LiteralPath $storage
                 Add-DirectoryRule $storageAcl $sid 'Modify'
-                Set-Acl -LiteralPath $storage -AclObject $storageAcl
+                [IO.Directory]::SetAccessControl($storage, $storageAcl)
             }
             continue
         }
         $code = if ($name -eq 'ClarkJobApi') { "$Next\web" } else { "$Next\worker" }
         Grant-DirectoryRead $code $sid
-        Add-DirectoryRule $jobsAcl $sid 'Modify'
-        Add-DirectoryRule $solverAcl $sid 'ReadAndExecute'
-        Add-DirectoryRule $solverAcl $sid 'Write, Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership' 'Deny'
+        if ($setup) {
+            Add-DirectoryRule $jobsAcl $sid 'Modify'
+            Add-DirectoryRule $solverAcl $sid 'ReadAndExecute'
+            Add-DirectoryRule $solverAcl $sid 'Write, Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership' 'Deny'
+        }
     }
-    if (!$installed -or $Repair) {
-        Set-Acl -LiteralPath $base -AclObject $baseAcl
-        Set-Acl -LiteralPath $jobs -AclObject $jobsAcl
-        Set-Acl -LiteralPath $solver -AclObject $solverAcl
+    if ($setup) {
+        # Persist only the modified DACL. Do not assign the owner or group again.
+        [IO.Directory]::SetAccessControl($base, $baseAcl)
+        [IO.Directory]::SetAccessControl($jobs, $jobsAcl)
+        [IO.Directory]::SetAccessControl($solver, $solverAcl)
     }
 }
 
@@ -1085,6 +1103,7 @@ function Invoke-ServerUpgrade([string] $OriginalConfig) {
                     [void] (Get-PlainPath $target -Directory:($part -in 'web','worker','www','caddy','pki'))
                 }
             }
+            Copy-ServerAccess $base $next
             $paused = $true
             if (!(Suspend-ClarkServer "$PSScriptRoot\JobServer.exe" $database)) {
                 Resume-PreviousServices
@@ -1181,7 +1200,7 @@ if ($CheckOnly) {
     return
 }
 if (!$installed -and !$resuming) {
-    New-PrivateServerRoot $base
+    Initialize-ServerRoot $base
     [IO.File]::WriteAllText($pending, 'CLARK server setup', $utf8)
 }
 $lockPath = "$base\gui-update.lock"

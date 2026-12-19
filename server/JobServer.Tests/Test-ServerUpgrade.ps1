@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
-# Exercise the real validation, queue barriers and file switch. Services, ACLs,
-# firewall and the job API are simulated. With -CaddyExe, exercise the real certificate
+# Exercise validation, queue barriers, file switch and Windows ACLs in temporary paths.
+# Services, firewall and the job API are simulated. With -CaddyExe, exercise the real certificate
 # download on an ephemeral loopback port. No system services or tasks are changed.
 param([string] $CaddyExe)
 Set-StrictMode -Version Latest
@@ -45,6 +45,61 @@ function Test-QueueIdle($Exe, $Database) {
 }
 function Stop-ClarkService([string] $Name) { $events.Add("stop-$Name") }
 function Start-ClarkService([string] $Name) { $events.Add("start-$Name") }
+
+function Read-AccessRules([string] $Path) {
+    # Compare rights and inheritance, independent of automatic NTFS flag/order normalization.
+    $acl = Get-Acl -LiteralPath $Path
+    $rules = foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        ($rule.IdentityReference.Value, $rule.AccessControlType, $rule.FileSystemRights,
+         $rule.IsInherited, $rule.InheritanceFlags, $rule.PropagationFlags) -join '|'
+    }
+    return "$($acl.AreAccessRulesProtected) $(($rules | Sort-Object) -join ';')"
+}
+
+function Test-ExistingRoot([string] $Path) {
+    [void] [IO.Directory]::CreateDirectory($Path)
+    $account = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    foreach ($protected in $false, $true) {
+        $acl = Get-Acl -LiteralPath $Path
+        $acl.SetAccessRuleProtection($protected, $true)
+        Add-DirectoryRule $acl $account 'FullControl'
+        Set-Acl -LiteralPath $Path -AclObject $acl
+        $before = Read-AccessRules $Path
+        Initialize-ServerRoot $Path
+        Check ((Read-AccessRules $Path) -ceq $before) "keep existing empty root with personal FullControl, protected=$protected"
+    }
+    $occupied = Join-Path $Path 'occupied'
+    Put $occupied 'unrelated'
+    Reject { Initialize-ServerRoot $Path } 'refuse nonempty unrelated directory'
+    [IO.File]::Delete($occupied)
+}
+
+function Set-TestAccess([string] $Root) {
+    # Distinct explicit rights at each level, separate from the inherited personal grant.
+    $example = [Security.Principal.SecurityIdentifier]::new('S-1-5-21-37000-38000-39000-1001')
+    foreach ($part in 'web','worker','caddy','www') {
+        $dir = Join-Path $Root $part
+        $acl = Get-Acl -LiteralPath $dir
+        if ($part -eq 'web') { $acl.SetAccessRuleProtection($true, $true) }
+        Add-DirectoryRule $acl $example 'ReadAndExecute'
+        Set-Acl -LiteralPath $dir -AclObject $acl
+    }
+    $table = Join-Path $Root 'web/workstations.json'
+    $acl = Get-Acl -LiteralPath $table
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($example, 'Modify', 'Allow'))
+    Set-Acl -LiteralPath $table -AclObject $acl
+    $expected = @{}
+    foreach ($part in '.', 'web','worker','caddy','www','web/workstations.json') {
+        $expected[$part] = Read-AccessRules (Join-Path $Root $part)
+    }
+    return $expected
+}
+
+function Check-TestAccess([string] $Root, $Expected, [string] $Phase) {
+    foreach ($part in $Expected.Keys) {
+        Check ((Read-AccessRules (Join-Path $Root $part)) -ceq $Expected[$part]) "keep $part ACL after $Phase"
+    }
+}
 
 function Test-NetworkDiscovery {
     $ids = @(foreach ($i in 1..5) { [guid]::NewGuid() })
@@ -414,6 +469,9 @@ try {
     $DnsName = 'class.example'
     $jobs = Join-Path $base 'jobs'
     $database = Join-Path $jobs 'queue.sqlite'
+    $windowsAcl = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+    if ($windowsAcl) { Test-ExistingRoot $base }
+    else { function Copy-ServerAccess($Root, $Next) {} }
     $fixtures = @('web/appsettings.json','worker/appsettings.json','caddy/server.pem','caddy/server.key',
                   'caddy/Caddyfile','web/workstations.json')
     foreach ($file in $fixtures) { Put (Join-Path $base $file) $file }
@@ -424,6 +482,7 @@ try {
     Put (Join-Path $jobs 'queue.sqlite-wal') 'wal'
     Put (Join-Path $jobs 'result.txt') 'calculation'
     Put (Join-Path $base 'maintenance/admin') 'private'
+    if ($windowsAcl) { $initialAccess = Set-TestAccess $base }
     function Copy-ClarkPrograms($Next) {
         foreach ($file in $fixtures) { Put (Join-Path $Next $file) $file }
         Put (Join-Path $Next 'web/new') '1.2.0'
@@ -454,12 +513,14 @@ try {
     Check ($message -eq 'simulated health failure') "failed health check rolled back ($message)"
     Check ((ReadText (Join-Path $base 'web/old')) -eq '1.1.0' -and
         !(Test-Path -LiteralPath (Join-Path $base '.clark-install.json'))) 'previous unmarked installation restored'
+    if ($windowsAcl) { Check-TestAccess $base $initialAccess 'rollback' }
     Check (($events | Where-Object { $_ -eq 'start-ClarkJobApi' }).Count -eq 2) 'API restarted after rollback'
     $states.Enqueue($true); $states.Enqueue($true)
     $failHealth = $false
     Invoke-ServerUpgrade
     Check ((ReadText (Join-Path $base 'web/new')) -eq '1.2.0' -and
         (ReadText (Join-Path $base 'www/index.html')) -eq 'new') 'upgraded binaries and website'
+    if ($windowsAcl) { Check-TestAccess $base $initialAccess 'upgrade' }
     Check ((ReadText $database) -eq 'jobs' -and (ReadText (Join-Path $jobs 'queue.sqlite-wal')) -eq 'wal' -and
         (ReadText (Join-Path $jobs 'result.txt')) -eq 'calculation') 'preserve jobs, WAL and results'
     Check ((ReadText (Join-Path $base 'web/workstations.json')) -eq 'web/workstations.json' -and

@@ -152,42 +152,80 @@ function Test-PackageDownload([string] $Repository) {
 }
 
 function Test-InstallSchedule($ServerRoot, $SourcePath) {
-    # Все команды Планировщика, проверки ACL и создание каталога SYSTEM заменены
-    # локальными функциями. Копии сценариев остаются внутри временного дерева.
+    # Подменяем только Планировщик и расположение Program Files. Реальные
+    # сценарии и права служебного каталога проверяем во временном дереве.
     $tasks = @{}
+    $programs = Join-Path (Split-Path -Parent $ServerRoot) 'Program Files'
+    [void] [IO.Directory]::CreateDirectory($programs)
+    $state = @{ moves = 0 }
+    function Get-ClarkUpdateFolder($Drive) { Join-Path $programs "CLARK-Updates-$Drive" }
     function Get-ScheduledTask($TaskPath) { $tasks.Values }
-    function New-ScheduledTaskAction($Execute,$Argument) { $Argument }
+    function New-ScheduledTaskAction($Execute,$Argument) {
+        [pscustomobject]@{ Execute = $Execute; Arguments = $Argument }
+    }
     function New-ScheduledTaskTrigger([switch] $Daily, $At) { $At.ToString('HH:mm') }
     function Register-ScheduledTask($TaskName,$TaskPath,$Description,$Action,$Trigger,$User,$RunLevel,[switch] $Force) {
         $tasks[$TaskName] = [PSCustomObject]@{ TaskName = $TaskName; Description = $Description
-            Action = $Action; Trigger = $Trigger; User = $User; RunLevel = $RunLevel }
+            Actions = @($Action); Trigger = $Trigger; User = $User; RunLevel = $RunLevel; Enabled = $true }
+    }
+    function Set-ScheduledTask($TaskName,$TaskPath,$Action) {
+        $tasks[$TaskName].Actions = @($Action)
+        $state.moves++
     }
     function Unregister-ScheduledTask($TaskName,$TaskPath,[switch] $Confirm) { $tasks.Remove($TaskName) }
-    function New-PrivateFolder($Path) { [void] [IO.Directory]::CreateDirectory($Path) }
-    function Assert-ClarkScriptAccess($Path,[switch] $Directory) { [void] (Get-BundlePath $Path -Directory:$Directory) }
-
     [void] [IO.Directory]::CreateDirectory($ServerRoot)
-    [IO.File]::Copy((Join-Path $SourcePath 'JobServer/Update-ClarkGui.ps1'), (Join-Path $ServerRoot 'Update-ClarkGui.ps1'))
-    $osRoot = $env:SystemRoot
-    if (!$osRoot) { $env:SystemRoot = $ServerRoot }
+    [IO.File]::WriteAllText((Join-Path $ServerRoot 'Update-ClarkGui.ps1'), 'local version')
     $options = @{ updateTime = '02:30'; autoUpdateGui = $true; autoUpdateServer = $true }
-    try {
-        Set-ClarkSchedule $ServerRoot $SourcePath $options 'GUI'
-        $gui = $tasks['CLARK GUI']
-        Check ($gui.Trigger -eq '02:30' -and $gui.User -eq 'SYSTEM' -and
-               $gui.Action.Contains('Update-ClarkGui.ps1') -and $gui.Action.EndsWith('-Apply')) 'GUI scheduled from the installed site'
-        Set-ClarkSchedule $ServerRoot $SourcePath $options 'Server'
-        Set-ClarkSchedule $ServerRoot $SourcePath $options 'Server'
-        $server = $tasks['CLARK Server']
-        $maintenance = Join-Path $ServerRoot 'maintenance/Install-ClarkServer.ps1'
-        Check ($tasks.Count -eq 2 -and $server.Trigger -eq '03:00' -and $server.Action.Contains($maintenance) -and
-               $server.Action.EndsWith('-NonInteractive') -and $server.RunLevel -eq 'Highest') 'repeat server schedule uses private maintenance copy'
-        $options.autoUpdateServer = $false
-        Set-ClarkSchedule $ServerRoot $SourcePath $options 'Server'
-        Check ($tasks.Count -eq 1 -and $tasks.ContainsKey('CLARK GUI')) 'disable only managed server schedule'
-        $gui.Description = 'Custom'
-        Expect-Error { Set-ClarkSchedule $ServerRoot $SourcePath $options 'GUI' } 'preserve manually configured task'
-    } finally { if (!$osRoot) { $env:SystemRoot = $osRoot } }
+    $folder = Get-ClarkUpdateFolder 'D'
+    $guiFile = Join-Path $folder 'Update-ClarkGui.ps1'
+    $serverFile = Join-Path $folder 'Install-ClarkServer.ps1'
+    $prefix = '-NoProfile -NonInteractive -File "'
+    $guiArgs = $prefix + $guiFile + '" -Drive D -Apply'
+    $serverArgs = $prefix + $serverFile + '" -ServerDrive D -NonInteractive'
+
+    Set-ClarkSchedule 'D' $SourcePath $null 'GUI'
+    Check (!$tasks.Count -and !(Test-Path -LiteralPath $folder)) 'no schedule created by a normal upgrade'
+    Set-ClarkSchedule 'D' $SourcePath $options 'GUI'
+    $gui = $tasks['CLARK GUI']
+    Check ($gui.Trigger -eq '02:30' -and $gui.User -eq 'SYSTEM' -and
+           $gui.Actions[0].Arguments -eq $guiArgs -and [IO.File]::ReadAllText($guiFile) -eq 'fixture') 'schedule GUI from bundle outside the live server'
+    Set-ClarkSchedule 'D' $SourcePath $options 'Server'
+    Set-ClarkSchedule 'D' $SourcePath $options 'Server'
+    $server = $tasks['CLARK Server']
+    Check ($tasks.Count -eq 2 -and $server.Trigger -eq '03:00' -and $server.Actions[0].Arguments -eq $serverArgs -and
+           $server.RunLevel -eq 'Highest' -and [IO.File]::Exists($serverFile)) 'repeat server schedule uses separate script and explicit drive'
+    Check ((Get-ClarkServerVolume $folder 'D') -eq 'D:\') 'scheduled update targets server disk even when Program Files is elsewhere'
+    Expect-Error { Get-ClarkServerVolume $folder 'E' } 'mismatched server drive'
+    Expect-Error { Get-ClarkServerVolume $folder '' } 'no accidental first install in Program Files'
+    Expect-Error { Get-ClarkServerVolume $ServerRoot 'D' } 'server tree cannot act as the update folder'
+    Check ((Get-ClarkServerVolume $SourcePath '') -eq [IO.Path]::GetPathRoot($SourcePath)) 'manual disk from installer location'
+
+    $gui.Actions[0].Arguments = $prefix + 'D:\CLARK-Server\Update-ClarkGui.ps1" -Drive D -Apply'
+    $gui.Enabled = $false
+    $gui.Trigger = '23:48'
+    $server.Actions[0].Arguments = $prefix + 'D:\CLARK-Server\maintenance\Install-ClarkServer.ps1" -NonInteractive'
+    $server.Trigger = '00:18'
+    [IO.File]::WriteAllText($guiFile, 'prior script')
+    [IO.File]::Delete($serverFile)
+    foreach ($product in 'GUI','Server') {
+        Set-ClarkSchedule 'D' $SourcePath $null $product
+        Set-ClarkSchedule 'D' $SourcePath $null $product
+    }
+    Check ($state.moves -eq 2 -and $gui.Actions[0].Arguments -eq $guiArgs -and !$gui.Enabled -and
+        $gui.Trigger -eq '23:48' -and $server.Trigger -eq '00:18' -and $server.Actions[0].Arguments -eq $serverArgs -and
+        [IO.File]::ReadAllText($guiFile) -eq 'fixture' -and [IO.File]::Exists($serverFile)) 'migrate only actions once and refresh bundled scripts'
+
+    $other = $prefix + 'E:\CLARK-Server\Update-ClarkGui.ps1" -Drive E -Apply'
+    $gui.Actions[0].Arguments = $other
+    Set-ClarkSchedule 'D' $SourcePath $null 'GUI'
+    Check ($gui.Actions[0].Arguments -eq $other -and $state.moves -eq 2) 'leave another drive untouched'
+    $options.autoUpdateServer = $false
+    Set-ClarkSchedule 'D' $SourcePath $options 'Server'
+    Check ($tasks.Count -eq 1 -and $tasks.ContainsKey('CLARK GUI')) 'disable only managed server schedule'
+    $gui.Description = 'Custom'
+    Set-ClarkSchedule 'D' $SourcePath $null 'GUI'
+    Expect-Error { Set-ClarkSchedule 'D' $SourcePath $options 'GUI' } 'preserve manually configured task'
+    Check ($tasks['CLARK GUI'].Description -eq 'Custom') 'manual schedule remains unchanged'
 }
 
 function Test-ClassroomSetup([string] $Folder, [hashtable] $Options) {

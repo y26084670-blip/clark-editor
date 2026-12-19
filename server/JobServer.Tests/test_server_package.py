@@ -33,7 +33,7 @@ class ServerPackage(unittest.TestCase):
         for name in bundle.JOB_TEMPLATES:
             shutil.copyfile(bundle.SERVER / "deployment" / name, self.job / name)
         shutil.copyfile(bundle.SERVER / "JobServer/appsettings.json", self.job / "appsettings.json")
-        (self.job / "JobServer.deps.json").write_text('{"libraries":{"JobServer/1.6.0":{}}}')
+        (self.job / "JobServer.deps.json").write_text('{"libraries":{"JobServer/1.6.1":{}}}')
         with ZipFile(self.root / "caddy.zip", "w") as z:
             z.writestr("caddy.exe", "fixture")
             z.writestr("LICENSE", "notice")
@@ -84,6 +84,54 @@ class ServerPackage(unittest.TestCase):
             if name == "Install-ClarkServer.ps1":
                 self.assertEqual(constant("installerHashes"),
                                  [hashlib.sha256(data).hexdigest() for data in (published, lf)])
+
+    def test_wizard_preserves_server_rights_and_checks_update_paths(self):
+        html = (bundle.SERVER / bundle.WIZARD).read_text(encoding="utf-8")
+        readme = (bundle.SERVER / "README.md").read_text(encoding="utf-8")
+        rights = html.split('<div data-update="rights">', 1)[1].split('</div>', 1)[0]
+        tasks = html.split('<div data-update="schedule">', 1)[1].split('<h2 id="gui-update">', 1)[0]
+        self.assertIn("instructionBlock('update','rights')", html)
+        self.assertIn("instructionBlock('update','schedule')", html)
+        self.assertIn('Посторонняя запись', rights)
+        self.assertIn('Отказано в доступе', rights)
+        self.assertIn(r'.\Install-ClarkServer.ps1%%OFFLINE%%', rights)
+        self.assertNotRegex(rights, r'(?i)icacls|set-acl|-ApplyConfig|-Repair')
+        self.assertNotIn(r'CLARK-Server\maintenance', tasks)
+        for value in (r'%ProgramFiles%\CLARK-Updates-%%DRIVE%%', '-Drive %%DRIVE%% -Apply',
+                      '-ServerDrive %%DRIVE%% -NonInteractive', 'CLARK GUI', 'CLARK Server',
+                      'Update-ClarkGui.ps1', 'Install-ClarkServer.ps1'):
+            self.assertIn(value, tasks)
+            self.assertIn(value.replace('%%DRIVE%%', 'D'), readme)
+        for block in (rights, tasks):
+            command, = re.findall(r'<pre class="powershell"><code>(.*?)</code></pre>', block, re.S)
+            self.assertIn(unescape(command).replace('%%DRIVE%%', 'D').replace('%%OFFLINE%%', ''), readme)
+
+    @unittest.skipUnless(shutil.which("pwsh"), "Requires PowerShell")
+    def test_wizard_schedule_report(self):
+        html = (bundle.SERVER / bundle.WIZARD).read_text(encoding="utf-8")
+        tasks = html.split('<div data-update="schedule">', 1)[1].split('</div>', 1)[0]
+        command = unescape(tasks.split('<pre class="powershell"><code>')[1].split('</code>')[0])
+        check = r"""
+            $ErrorActionPreference = 'Stop'
+            function Get-ScheduledTask($TaskPath) {
+                if ($TaskPath -ne '\') { throw 'Wrong task path' }
+                foreach ($name in 'CLARK GUI','CLARK Server','Unrelated') {
+                    [pscustomobject]@{
+                        TaskName=$name; State='Disabled'
+                        Triggers=@([pscustomobject]@{StartBoundary='2026-01-01T04:30:00'})
+                        Actions=@([pscustomobject]@{Arguments='-File "C:\Program Files\CLARK-Updates-F\test.ps1"'})
+                    }
+                }
+            }
+            $report = [scriptblock]::Create([Console]::In.ReadToEnd())
+            $out = & $report | Out-String -Width 180
+            foreach ($value in 'CLARK GUI','CLARK Server','Disabled','04:30:00','CLARK-Updates-F') {
+                if (!$out.Contains($value)) { throw "Missing $value in $out" }
+            }
+            if ($out.Contains('Unrelated')) { throw 'Unexpected task' }
+        """
+        subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command", check],
+                       input=command.encode(), check=True, timeout=30)
 
     def test_wizard_firewall_selection_and_recovery(self):
         html = (bundle.SERVER / bundle.WIZARD).read_text(encoding="utf-8")
@@ -238,7 +286,7 @@ class ServerPackage(unittest.TestCase):
                       "calculationType", "modelica", "omModels", "outputOM", "results.json"):
             self.assertIn(label, steps)
         self.assertNotIn("«серверный расчёт»", steps)
-        self.assertIn("CLARK Server 1.6.0", html)
+        self.assertIn("CLARK Server 1.6.1", html)
 
     @unittest.skipUnless(shutil.which("node"), "Requires Node.js")
     def test_wizard_server_is_always_first(self):
@@ -605,7 +653,7 @@ class ServerPackage(unittest.TestCase):
                     self.assertIn(bundle.DOWNLOAD + "/" + name, help_text)
                 self.assertIn(r"D:\ClarkServerInstall", help_text)
             metadata = json.loads(z.read("server-bundle.json"))
-            self.assertEqual(metadata["jobServer"], "1.6.0")
+            self.assertEqual(metadata["jobServer"], "1.6.1")
             self.assertEqual(metadata["tag"], "server-current")
             self.assertEqual(metadata["commit"], "a" * 40)
             self.assertTrue(metadata["builtAt"].endswith("+00:00"))

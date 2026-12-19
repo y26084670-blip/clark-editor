@@ -115,9 +115,22 @@ function Switch-GuiSite($Site, $Next, $Backup) {
     }
 }
 
+function New-GuiDirectory([string] $Current, [string] $Next) {
+    [void] [IO.Directory]::CreateDirectory($Next)
+    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return }
+    # Каталоги Editor и Viewer могут иметь свои правила. Переносим их до
+    # распаковки, чтобы новые файлы унаследовали разрешения своего каталога.
+    $access = [Security.AccessControl.AccessControlSections]::Access
+    $rules = (Get-Acl -LiteralPath $Current).GetSecurityDescriptorSddlForm($access)
+    $acl = Get-Acl -LiteralPath $Next
+    if ($acl.GetSecurityDescriptorSddlForm($access) -ceq $rules) { return }
+    $acl.SetSecurityDescriptorSddlForm($rules, $access)
+    Set-Acl -LiteralPath $Next -AclObject $acl
+}
+
 function Update-GuiTree([string] $Root, [bool] $Install) {
     $site = Join-Path $Root 'www'
-    foreach ($path in $Root, $site) {
+    foreach ($path in $Root, $site, (Join-Path $site 'clark-editor'), (Join-Path $site 'clark-viewer')) {
         if ([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) { throw "Обнаружена ссылка: $path" }
     }
     $work = $null
@@ -164,14 +177,7 @@ function Update-GuiTree([string] $Root, [bool] $Install) {
         }
         if (!$Install -or !$newer) { return }
 
-        [void] [IO.Directory]::CreateDirectory($next)
-        # Перемещение внутри NTFS сохраняет права подготовленного дерева.
-        if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
-            $acl = Get-Acl -LiteralPath $next
-            $access = [Security.AccessControl.AccessControlSections]::Access
-            $acl.SetSecurityDescriptorSddlForm((Get-Acl -LiteralPath $site).GetSecurityDescriptorSddlForm($access), $access)
-            Set-Acl -LiteralPath $next -AclObject $acl
-        }
+        New-GuiDirectory $site $next
         foreach ($id in 'editor', 'viewer') {
             $item = $releases[$id]
             $info = $item.Info
@@ -181,6 +187,7 @@ function Update-GuiTree([string] $Root, [bool] $Install) {
                 throw "Не совпадает размер или SHA-256 архива $id."
             }
             $target = Join-Path $next "clark-$id"
+            New-GuiDirectory (Join-Path $site "clark-$id") $target
             Expand-GuiPackage $item.Path $target
             $meta = [IO.File]::ReadAllText((Join-Path $target 'clark-gui.json')) | ConvertFrom-Json
             if ((Read-GuiVersion $meta $id) -ne [version]$info.version -or

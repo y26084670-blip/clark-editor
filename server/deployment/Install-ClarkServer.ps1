@@ -4,7 +4,7 @@
 .SYNOPSIS
 Установка или обновление CLARK Server с Caddy в Windows PowerShell 5.1 x64.
 .DESCRIPTION
-Запускайте из защищённого каталога на диске с clark.app. Настройки первой
+Запускайте из папки установки на диске с clark.app. Настройки первой
 установки берутся из server-install.json. Без файла два нажатия Enter выбирают
 имя компьютера и рабочие места с автоматическим HTTPS. Для своих сертификатов
 укажите external, для домена — domain. Действующие настройки сохраняются
@@ -16,10 +16,12 @@ CLARK-Server.zip и CLARK-Server.zip.sha256 рядом со сценарием. 
 вопросы и несовместим с -SelectNetwork. Код 3 означает отложенное обновление
 из-за занятой очереди.
 С -Drive используется прежняя команда из распакованного комплекта без сети.
+-ServerDrive задаётся Планировщиком для обновления с другого диска.
 #>
 [CmdletBinding(DefaultParameterSetName='Automatic')]
 param(
     [Parameter(ParameterSetName='Automatic')][switch] $Offline,
+    [Parameter(ParameterSetName='Automatic')][ValidatePattern('^[A-Za-z]$')][string] $ServerDrive,
     [switch] $NonInteractive,
     [switch] $SelectNetwork,
     [switch] $CheckOnly,
@@ -527,6 +529,7 @@ function New-PrivateFolder([string] $Path) {
     if (Test-Path -LiteralPath $Path) { throw "Служебное имя занято: $Path" }
     $acl = [Security.AccessControl.DirectorySecurity]::new()
     $acl.SetAccessRuleProtection($true, $false)
+    $acl.SetOwner([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))
     foreach ($id in 'S-1-5-18', 'S-1-5-32-544') {
         $sid = [Security.Principal.SecurityIdentifier]::new($id)
         $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
@@ -537,8 +540,8 @@ function New-PrivateFolder([string] $Path) {
     if (!(Get-Acl -LiteralPath $Path).AreAccessRulesProtected) { throw "Проверьте права на $Path." }
 }
 
-# Задания SYSTEM могут исполнять только сценарии защищённой установки.
-# Права NT SERVICE на чтение и проход по каталогам разрешены.
+# Только для служебных копий и журналов. Права дерева CLARK-Server
+# определяет администратор, сценарии SYSTEM оттуда не запускаем.
 function Assert-ClarkScriptAccess([string] $Path, [switch] $Directory) {
     $target = Get-BundlePath $Path -Directory:$Directory
     $acl = Get-Acl -LiteralPath $target
@@ -556,44 +559,92 @@ function Assert-ClarkScriptAccess([string] $Path, [switch] $Directory) {
     }
 }
 
-function Set-ClarkSchedule([string] $Root, [string] $Bundle, [hashtable] $Settings, [string] $Product) {
+function Get-ClarkUpdateFolder([ValidatePattern('^[A-Za-z]$')][string] $Drive) {
+    $programs = [Environment]::GetFolderPath('ProgramFiles')
+    return Join-Path $programs ('CLARK-Updates-' + $Drive.ToUpperInvariant())
+}
+
+function Install-ClarkUpdateScript([string] $Script, [string] $Source) {
+    $source = Get-BundlePath $Source
+    $folder = Split-Path -Parent $Script
+    if (!(Test-Path -LiteralPath $Folder)) { New-PrivateFolder $Folder }
+    Assert-ClarkScriptAccess $Folder -Directory
+    $exists = Test-Path -LiteralPath $script
+    if ($exists) {
+        Assert-ClarkScriptAccess $script
+        if ((Get-FileHash -LiteralPath $script -Algorithm SHA256).Hash -eq
+            (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash) { return }
+    }
+
+    # Оба файла берём из проверенного комплекта. Временный файл наследует
+    # права служебного каталога. До полной записи прежняя копия остаётся на месте.
+    $temp = Join-Path $Folder ([guid]::NewGuid().ToString('N') + '.tmp')
+    try {
+        [IO.File]::WriteAllBytes($temp, [IO.File]::ReadAllBytes($source))
+        # У повышенного процесса владельцем нового файла может стать личная
+        # учётная запись. Назначаем группу только для создаваемой служебной копии.
+        $acl = [IO.File]::GetAccessControl($temp)
+        $acl.SetOwner([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))
+        [IO.File]::SetAccessControl($temp, $acl)
+        Assert-ClarkScriptAccess $temp
+        if ($exists) {
+            [IO.File]::Replace($temp, $script, [System.Management.Automation.Language.NullString]::Value)
+        } else { [IO.File]::Move($temp, $script) }
+    } finally { [IO.File]::Delete($temp) }
+    Assert-ClarkScriptAccess $script
+}
+
+function Set-ClarkSchedule([string] $Drive, [string] $Bundle, [hashtable] $Settings, [string] $Product) {
     $name = "CLARK $Product"
     $marker = 'CLARK / Install-ClarkServer.ps1'
     $old = Get-ScheduledTask -TaskPath '\' | Where-Object { $_.TaskName -eq $name }
+    $keep = $null -eq $Settings
+    if ($keep -and !$old) { return }
     if ($old -and $old.Description -ne $marker) {
+        if ($keep) { return }
         throw "Задача «$name» создана вручную. Проверьте её в Планировщике Windows."
     }
-    if (!$Settings["autoUpdate$Product"]) {
+    if (!$keep -and !$Settings["autoUpdate$Product"]) {
         if ($old) { Unregister-ScheduledTask -TaskName $name -TaskPath '\' -Confirm:$false }
         return
     }
-    Assert-ClarkScriptAccess $Root -Directory
-    $at = [DateTime]::ParseExact($Settings.updateTime, 'HH:mm', [Globalization.CultureInfo]::InvariantCulture)
+    $folder = Get-ClarkUpdateFolder $Drive
+    $root = $Drive + ':\CLARK-Server'
     if ($Product -eq 'GUI') {
-        $script = Join-Path $Root 'Update-ClarkGui.ps1'
-        $parameters = '-Drive ' + $Root.Substring(0,1) + ' -Apply'
+        $source = Join-Path $Bundle 'JobServer/Update-ClarkGui.ps1'
+        $parameters = "-Drive $Drive -Apply"
+        $legacy = '"' + $root + '\Update-ClarkGui.ps1" ' + $parameters
     } else {
-        # Планировщик не читает из исходной папки администратора даже сам установщик.
-        $at = $at.AddMinutes(30)
-        $folder = Join-Path $Root 'maintenance'
-        if (!(Test-Path -LiteralPath $folder)) { New-PrivateFolder $folder }
-        Assert-ClarkScriptAccess $folder -Directory
-        $script = Join-Path $folder 'Install-ClarkServer.ps1'
-        $source = Get-BundlePath (Join-Path $Bundle 'Install-ClarkServer.ps1')
-        $temp = Join-Path $folder ([guid]::NewGuid().ToString('N') + '.tmp')
-        [IO.File]::Copy($source, $temp)
-        try {
-            if (Test-Path -LiteralPath $script) {
-                Assert-ClarkScriptAccess $script
-                [IO.File]::Replace($temp, $script, [System.Management.Automation.Language.NullString]::Value)
-            } else { [IO.File]::Move($temp, $script) }
-        } finally { [IO.File]::Delete($temp) }
-        $parameters = '-NonInteractive'
+        $source = Join-Path $Bundle 'Install-ClarkServer.ps1'
+        $parameters = "-ServerDrive $Drive -NonInteractive"
+        $legacy = '"' + $root + '\maintenance\Install-ClarkServer.ps1" -NonInteractive'
     }
-    Assert-ClarkScriptAccess $script
     $program = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $arguments = '-NoProfile -NonInteractive -File "' + $script + '" ' + $parameters
+    $prefix = '-NoProfile -NonInteractive -File '
+    $script = Join-Path $folder ([IO.Path]::GetFileName($source))
+    $arguments = $prefix + '"' + $script + '" ' + $parameters
+    if ($keep) {
+        # Не переназначаем чужую установку или отредактированную команду.
+        $actions = @($old.Actions)
+        if ($actions.Count -ne 1 -or $actions[0].Execute -ne $program -or
+            $actions[0].Arguments -notin @($arguments, ($prefix + $legacy))) { return }
+    }
+    if ($Product -eq 'Server' -and
+        !(Get-Command -Name $source -CommandType ExternalScript).Parameters.ContainsKey('ServerDrive')) {
+        # Автономный архив более старого выпуска не умеет выбирать диск сервера.
+        $source = $PSCommandPath
+    }
+    Install-ClarkUpdateScript $script $source
+    if ($keep -and $actions[0].Arguments -eq $arguments) { return }
     $action = New-ScheduledTaskAction -Execute $program -Argument $arguments
+    if ($keep) {
+        # Меняем только действие, сохраняя триггеры и отключённые задачи.
+        [void] (Set-ScheduledTask -TaskName $name -TaskPath '\' -Action $action)
+        Write-Host "Сохранено расписание «$name». Сценарий перенесён в $folder."
+        return
+    }
+    $at = [DateTime]::ParseExact($Settings.updateTime, 'HH:mm', [Globalization.CultureInfo]::InvariantCulture)
+    if ($Product -eq 'Server') { $at = $at.AddMinutes(30) }
     $trigger = New-ScheduledTaskTrigger -Daily -At $at
     [void] (Register-ScheduledTask -TaskName $name -TaskPath '\' -Description $marker -Action $action -Trigger $trigger -User 'SYSTEM' -RunLevel Highest -Force)
     Write-Host "Задача «$name» настроена на $($at.ToString('HH:mm'))."
@@ -749,16 +800,32 @@ function Export-ClarkTrust([string] $Root, [string] $Folder) {
     Write-Host ".\Install-ClarkTrust.ps1 -Sha256 $expected"
 }
 
+function Get-ClarkServerVolume([string] $Folder, [string] $ServerDrive) {
+    if ($ServerDrive) {
+        if ($Folder -ne (Get-ClarkUpdateFolder $ServerDrive)) {
+            throw 'Параметр -ServerDrive предназначен для служебной копии Планировщика.'
+        }
+        Assert-ClarkScriptAccess $Folder -Directory
+        Assert-ClarkScriptAccess (Join-Path $Folder 'Install-ClarkServer.ps1')
+        return $ServerDrive.ToUpperInvariant() + ':\'
+    }
+    if ((Split-Path -Leaf $Folder) -match '^CLARK-Updates-([A-Z])$' -and
+        $Folder -eq (Get-ClarkUpdateFolder $Matches[1])) {
+        throw 'Для ручного запуска используйте Install-ClarkServer.ps1 из папки установки.'
+    }
+    return [IO.Path]::GetPathRoot($Folder)
+}
+
 function Invoke-ClarkSetup {
     param([string] $Folder, [switch] $Offline, [switch] $NonInteractive, [switch] $CheckOnly,
-          [switch] $Repair, [switch] $ApplyConfig, [switch] $SelectNetwork)
+          [switch] $Repair, [switch] $ApplyConfig, [switch] $SelectNetwork, [string] $ServerDrive)
 
     if ($SelectNetwork -and $NonInteractive) { throw 'Для выбора сети запустите -SelectNetwork без -NonInteractive.' }
     if ($PSVersionTable.PSEdition -ne 'Desktop' -or ![Environment]::Is64BitProcess) {
         throw 'Требуется Windows PowerShell 5.1 x64.'
     }
     $folder = Get-BundlePath $Folder -Directory
-    $volume = [IO.Path]::GetPathRoot($folder)
+    $volume = Get-ClarkServerVolume $folder $ServerDrive
     if ($volume -notmatch '^[A-Za-z]:\\$' -or $folder -eq $volume) {
         throw 'Поместите установщик в отдельную папку на локальном диске с clark.app.'
     }
@@ -770,13 +837,13 @@ function Invoke-ClarkSetup {
     $root = Join-Path $volume 'CLARK-Server'
     $current = (Test-Path -LiteralPath (Join-Path $root 'web/appsettings.json')) -or
                (Test-Path -LiteralPath (Join-Path $root '.clark-install.json'))
-    $maintenance = $folder -eq (Join-Path $root 'maintenance')
+    # При переходе со старого установщика возможен однократный запуск
+    # новой копии из прежней maintenance на диске сервера.
+    $maintenance = $ServerDrive -or ($folder -eq (Join-Path $root 'maintenance'))
     if ($maintenance) {
-        if ($SelectNetwork) { throw 'Для выбора сети запустите установщик из папки администратора вне maintenance.' }
-        if (!$current -or $ApplyConfig) { throw 'Из папки maintenance разрешено только обновление действующей установки.' }
+        if ($SelectNetwork) { throw 'Для выбора сети запустите установщик из папки администратора.' }
+        if (!$current -or $ApplyConfig) { throw 'По расписанию разрешено только обновление действующей установки.' }
         $NonInteractive = $true
-        Assert-ClarkScriptAccess $root -Directory
-        Assert-ClarkScriptAccess $folder -Directory
     } elseif ($folder -eq $root -or $folder.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) {
         throw 'Запускайте установку из отдельного каталога, например D:\ClarkServerInstall.'
     }
@@ -826,9 +893,9 @@ function Invoke-ClarkSetup {
         else { Write-Host '[4/4] Проверка компонентов и установка сервера.' }
         $result = Invoke-ClarkBundle @options
         if ($result -contains 'Deferred') { return 'Deferred' }
-        if (!$CheckOnly -and $settings) {
+        if (!$CheckOnly) {
             foreach ($product in 'GUI','Server') {
-                try { Set-ClarkSchedule $root $bundle $settings $product }
+                try { Set-ClarkSchedule $drive $bundle $settings $product }
                 catch { Write-Warning "Проверьте расписание CLARK $product. $($_.Exception.Message)" }
             }
         }
