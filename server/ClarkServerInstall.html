@@ -928,7 +928,7 @@ external:'<path d="M14 4h6v6m0-6-10 10M9 5H4v15h15v-5"/>',hand:'<path d="M8 13V4
 const ico=k=>`<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${icons[k]}</svg>`;
 document.querySelectorAll('i[data-icon]').forEach(x=>x.outerHTML=ico(x.dataset.icon));
 const release='https://github.com/y26084670-blip/clark-editor/releases/download/server-current/';
-const nav=['Папка установки','Файлы поставки','Подготовка сервера','Установка CLARK','Проверка сервера','Рабочие места','Установка доверия на клиентском ПК','Пробный расчёт'];
+const nav=['Папка установки','Файлы поставки','Подготовка сервера','Установка сервера','Проверка сервера','Рабочие места','Установка доверия на клиентском ПК','Пробный расчёт'];
 const defaults=()=>({page:0,checked:{},host:'AMD',room:'A101',lesson:'L01',local:'SERVER',peers:''});
 let disk='D',off=false,state,canSave=true,toastTimer,bookItems=[],stepRows=[],fileRun=0;
 const key='clark.setup.1.5.0',priorKey='clark.setup.1.4.0',legacyKey='clark.setup.1.3.0.rev1';
