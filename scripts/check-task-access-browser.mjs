@@ -51,10 +51,12 @@ try {
   check('only one modal and focus inside access panel', await page.locator('dialog[open]').count() === 1 && await access.evaluate(el => el.contains(document.activeElement)));
   check('startup dialog has only local access controls and catalog count starts at zero',
     await access.locator('select, :scope > p:not([role="status"])').count() === 0
-    && await access.locator('.task-access-location').textContent() === 'Выбрано каталогов: 0');
+    && await access.locator('.task-access-location').textContent() === 'Выбрано каталогов: 0'
+    && await button('Продолжить').isDisabled());
   for (const mode of ['cancel', 'denied']) {
     await page.evaluate(value => accessFixture.mode(value), mode); await pick();
-    check(`${mode} keeps the picker available for retry`, await button('Выбрать диск с проектами').isEnabled());
+    check(`${mode} keeps the picker available for retry without granting access`,
+      await button('Выбрать диск с проектами').isEnabled() && await button('Продолжить').isDisabled());
   }
   await page.evaluate(() => accessFixture.mode('disk'));
   await pick();
@@ -105,9 +107,17 @@ try {
   await enter('Продолжить');
   check('no server and no local installation disable the task queue', await page.locator('.task-launch-open-button').isDisabled());
   await reloadAccess(); await page.evaluate(() => accessFixture.mode('empty')); await pick();
-  check('empty disk clears catalog and project lists', await page.locator('#projectCatalog option:not([value=""]):not([value^="cloud:"])').count() === 0 && await button('Продолжить').isDisabled() && await page.locator('#listProject option').count() === 1);
+  check('empty disk clears local catalog and project lists',
+    await page.locator('#projectCatalog option:not([value=""]):not([value^="cloud:"])').count() === 0
+    && await page.locator('#listProject option').count() === 1);
   check('completed empty-disk selection also disables picker', await button('Выбрать диск с проектами').isDisabled());
-  check('empty disk focuses the available close action', await focused('Закрыть'));
+  check('empty disk allows continuing without binding', await button('Продолжить').isEnabled()
+    && await button('Связать с Решателем на этом ПК').isDisabled());
+  const emptyHint = await access.innerText();
+  check('empty disk explains how to save the first cloud example',
+    ['Продолжить', '☁', 'Загрузить на локальный диск', 'Применить', 'clark.projects'].every(label => emptyHint.includes(label)));
+  await enter('Продолжить');
+  await access.waitFor({ state: 'hidden' });
   await reloadAccess(); await pick();
   await mkdir('/tmp/clark-disk-browser', { recursive: true });
   for (const width of [1100, 1440]) {
