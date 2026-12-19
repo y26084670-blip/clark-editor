@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { rememberTaskCatalog } from "../src/services/savedInputService.js";
 import { DIRECTORIES, TABS } from "../src/services/schemas/common/constants.js";
 
 const tasksUrl = new URL("../src/tabs/Tasks.jsx", import.meta.url);
@@ -14,7 +15,7 @@ function taskFunctions(startMarker, endMarker) {
 }
 // Execute the actual selection, load and confirmation paths without JSX.
 const createTaskLoading = new Function("dependencies", `
-    const { batch, clearLoadedTaskState, selectionService, props, TABS, DIRECTORIES,
+    const { batch, clearLoadedTaskState, selectionService, rememberTaskCatalog, props, TABS, DIRECTORIES,
         setSelectedTask, selectedTask, setTaskInfo, setTaskResultsText, EMPTY_TASK_INFO,
         readTaskSummary, readTaskResultsSummary, loadedTaskHandle, unsavedChangesService,
         setPendingTaskLoad, pendingTaskLoad, unsavedDialog, returnToEditingButton,
@@ -36,6 +37,7 @@ function taskLoadingRuntime() {
         om: { dirty: false, busy: false }, omRequest: null, isDemo: false };
     const api = createTaskLoading({
         batch: callback => callback(),
+        rememberTaskCatalog,
         clearLoadedTaskState: () => { state.loaded = null; state.path = ""; },
         selectionService: {
             setLoadedTaskIsDemo(value) { state.isDemo = value; }, loadedTaskIsDemo: () => state.isDemo,

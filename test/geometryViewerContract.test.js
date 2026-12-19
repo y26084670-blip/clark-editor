@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import test from "node:test";
+import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import * as THREE from "three";
+import { createServer } from "vite";
+import solid from "vite-plugin-solid";
+import { geometryHitInstance } from "../src/services/visualization/geometryPicking.js";
 
 const windowUrl = new URL(
   "../src/components/geometry/GeometryViewerWindow.jsx",
@@ -14,6 +19,25 @@ const stylesUrl = new URL(
   "../src/components/geometry/GeometryViewerWindow.css",
   import.meta.url,
 );
+
+// Exercise the viewport's own geometry builders without mounting a WebGL canvas.
+const server = await createServer({
+  configFile: false,
+  plugins: [solid({ ssr: true })],
+  root: fileURLToPath(new URL("..", import.meta.url)),
+  server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+});
+after(() => server.close());
+const { createGeometryObjects, createPrescribedSourceVectors } =
+  await server.ssrLoadModule("/src/components/geometry/ThreeGeometryViewport.jsx");
+
+function viewportHandler(source, name) {
+  const start = source.indexOf("const " + name + " =");
+  assert.notEqual(start, -1, "Missing viewport handler " + name);
+  const end = source.indexOf("\n  };", start);
+  assert.notEqual(end, -1, "Missing end of viewport handler " + name);
+  return source.slice(start, end);
+}
 
 function assertAppearsAfter(source, later, earlier) {
   const laterIndex = source.indexOf(later);
@@ -166,11 +190,37 @@ test("Three viewport loads lazily and releases WebGL resources", async () => {
   assert.match(source, /new ResizeObserver\(resizeRenderer\)/u);
   assert.match(source, /requestAnimationFrame/u);
   assert.doesNotMatch(source, /setAnimationLoop/u);
-  assert.doesNotMatch(source, /new THREE\.InstancedMesh/u);
+  assert.match(source, /helperRoot\.add\(prescribedSourceRoot\)/u);
+  assert.match(source, /onCleanup\([\s\S]*?disposeObject\(helperRoot\)/u);
   assert.match(source, /controls\?\.dispose\(\)/u);
   assert.match(source, /renderer\?\.dispose\?\.\(\)/u);
   assert.match(source, /renderer\?\.forceContextLoss\?\.\(\)/u);
   assert.match(source, /geometry\?\.dispose\?\.\(\)/u);
+
+  // Switching away from solid arrows must also free their instance buffers.
+  const vector = {
+    source: { recordIndex: 0 }, instance: {}, kind: "current",
+    origin: [0, 0, 0], vector: [1, 0, 0], magnitude: 1, characteristicSize: 1,
+  };
+  const arrows = (style, root) => createPrescribedSourceVectors(
+    THREE, [vector], new Set(["0:0:0:0:0:0"]), 1, style, { current: 1 }, null, root,
+  );
+  const root = arrows("solid");
+  assert.equal(root.children.length, 2);
+  const disposals = new Map();
+  for (const mesh of root.children) {
+    assert.ok(mesh.isInstancedMesh);
+    for (const resource of [mesh, mesh.geometry, mesh.material]) {
+      disposals.set(resource, 0);
+      resource.addEventListener("dispose", () => disposals.set(resource, disposals.get(resource) + 1));
+    }
+  }
+  arrows("thin", root);
+  for (const count of disposals.values()) assert.equal(count, 1);
+  for (const line of root.children) {
+    line.geometry.dispose();
+    line.material.dispose();
+  }
 });
 
 test("Three viewport switches orthographic and perspective cameras", async () => {
@@ -183,20 +233,26 @@ test("Three viewport switches orthographic and perspective cameras", async () =>
   assert.match(source, /controls\.object = camera/u);
   assert.match(source, /const preservedTarget = controls\.target\.clone\(\)/u);
   assert.match(source, /switchProjection\(projection\)/u);
-  assert.match(source, /fitCameraToBounds\(THREE, camera, controls, currentBounds\)/u);
+  assert.match(
+    viewportHandler(source, "switchProjection"),
+    /fitCameraToVisibleObjects\(\s*THREE,\s*camera,\s*controls,\s*\[geometryRoot\],\s*\{\s*target:\s*preservedTarget\s*\}/u,
+  );
 });
 
-test("Three viewport uses tight framing and supports persistent preview fitting", async () => {
+test("Three viewport delegates framing on resize, geometry changes and explicit fit", async () => {
   const source = await readFile(viewportUrl, "utf8");
 
-  assert.match(source, /CAMERA_FRAME_PADDING = 1\.08/u);
-  assert.match(source, /const padding = normalizeFramePadding\(framePadding\)/u);
-  assert.match(source, /props\.fitAllPadding/u);
-  assert.match(
-    source,
-    /props\.autoFit === true[\s\S]*?fitCameraToBounds\(THREE, camera, controls, currentBounds\);/u,
-  );
-  assert.match(source, /!hasFramedGeometry \|\| props\.autoFit === true/u);
+  assert.match(source, /import\s*\{\s*fitCameraToVisibleObjects,?\s*\}\s*from\s*".*\/geometryCameraFit\.js"/u);
+  const fitGeometry = /fitCameraToVisibleObjects\(\s*THREE,\s*camera,\s*controls,\s*\[geometryRoot\b/u;
+  for (const handler of ["applyRendererSize", "updateMovingGeometry", "replaceGeometry"]) {
+    const body = viewportHandler(source, handler);
+    assert.match(body, fitGeometry, handler);
+    assert.match(body, /props\.autoFit === true[^{]*\{\s*fitCameraToVisibleObjects\(/u, handler);
+  }
+  assert.match(viewportHandler(source, "replaceGeometry"), /!hasFramedGeometry \|\| props\.autoFit === true/u);
+  const fitAll = viewportHandler(source, "fitAll");
+  assert.match(fitAll, fitGeometry);
+  assert.match(fitAll, /padding:\s*props\.fitAllPadding/u);
 });
 
 test("Three viewport applies repeatable fixed camera-view requests", async () => {
@@ -271,7 +327,7 @@ test("vertices and geometry expose hover picking metadata", async () => {
   assert.match(source, /class="geometry-viewport-tooltip"/u);
 });
 
-test("degenerate geometry falls back to pickable topology lines or points", async () => {
+test("surfaces and their degenerate line and point fallbacks remain pickable", async () => {
   const source = await readFile(viewportUrl, "utf8");
 
   assert.match(source, /function primitiveRenderShape\(/u);
@@ -287,10 +343,32 @@ test("degenerate geometry falls back to pickable topology lines or points", asyn
   assert.match(source, /pickKind = "points"/u);
   assert.match(source, /pickKind = "lines"/u);
   assert.match(source, /renderShape,/u);
-  assert.match(
-    source,
-    /if \(sphere\.radius === 0\) distance = Math\.max\(distance, 1\)/u,
-  );
+  assert.match(source, /geometryPickTargets\.push\(object\)/u);
+  assert.match(source, /raycaster\.intersectObjects\(geometryPickTargets,\s*false\)/u);
+
+  const ray = new THREE.Raycaster(new THREE.Vector3(0, 0, 2), new THREE.Vector3(0, 0, -1));
+  ray.params.Line.threshold = ray.params.Points.threshold = 0.01;
+  for (const [shape, vertices] of [
+    ["surface", [-1, -1, 0, 1, -1, 0, 0, 1, 0]],
+    ["line", [-1, 0, 0, 1, 0, 0, 0, 0, 0]],
+    ["point", [0, 0, 0, 0, 0, 0, 0, 0, 0]],
+  ]) {
+    const instances = [4, 0].map(x => ({ matrix: new THREE.Matrix4().makeTranslation(x, 0, 0).elements }));
+    const primitive = {
+      kind: "element-volume", source: { schemaId: "elements", recordIndex: 0 },
+      vertices, indices: [0, 1, 2], edgeIndices: [0, 1, 1, 2, 2, 0], instances,
+    };
+    const targets = [];
+    createGeometryObjects(THREE, { primitives: [primitive] }, {}, "solid", false,
+      undefined, object => targets.push(object));
+    const [hit] = ray.intersectObjects(targets, false);
+    assert.equal(hit?.object.userData.renderShape, shape);
+    assert.equal(geometryHitInstance(hit), instances[1], shape);
+    for (const object of targets) {
+      object.geometry.dispose();
+      object.material.dispose();
+    }
+  }
 });
 
 test("discretization helpers are lazy, complete and point-pickable", async () => {

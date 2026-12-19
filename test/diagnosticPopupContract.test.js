@@ -136,9 +136,10 @@ test("diagnostic fields use visible schema labels", async () => {
 });
 
 test("App and DataEditor contain no diagnostic navigation state", async () => {
-    const [app, editor] = await Promise.all([
+    const [app, editor, popup] = await Promise.all([
         readFile(appUrl, "utf8"),
         readFile(editorUrl, "utf8"),
+        readFile(popupUrl, "utf8"),
     ]);
 
     assert.doesNotMatch(
@@ -150,5 +151,9 @@ test("App and DataEditor contain no diagnostic navigation state", async () => {
         editor,
         /diagnosticTarget|DiagnosticNavigation|navigateToDiagnosticTarget/u,
     );
-    assert.doesNotMatch(editor, /scrollToRow|scrollToColumn/u);
+    // DataEditor also scrolls to elements requested by the separate MED panel.
+    const rows = popup.slice(popup.indexOf('class="diagnostic-list"'), popup.lastIndexOf("</For>"));
+    assert.match(rows, /class="diagnostic-item"/u);
+    assert.doesNotMatch(rows, /<(?:button|a)\b|on(?:Click|DblClick|KeyDown)\s*=/u);
+    assert.doesNotMatch(popup, /scrollToRow|scrollToColumn|medNavigation/u);
 });

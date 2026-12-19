@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
+import { NEWS_CATEGORIES } from "../src/services/changeNotifications.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const output = process.env.CHECK_OUTPUT || "/tmp/clark-editor-header-check";
@@ -99,13 +100,13 @@ async function check(label) {
     return document.elementFromPoint(rect.right - 1, rect.top + rect.height / 2)?.closest(".menu-button") === el;
   }), "the fixed menu remains accessible when Folder scrolls left");
   near(rects.docs.right, rects.settings.right, "Documentation/Settings right");
-  near(rects.news.right, rects.hts.right, "What's new/HTS right");
+  // Only the active task-selection tab insets these four actions.
+  const inset = await page.locator(selectors.tasks).evaluate(el => el.classList.contains("active") ? 6 : 0);
   assert.ok(rects.about.left >= rects.docs.left && rects.about.top >= rects.docs.top && rects.about.bottom <= rects.docs.bottom,
     "About fits entirely inside Documentation's bounds");
-  near(rects.quick.right, rects.fmm.right, "Quick start/FMM right");
-  near(rects.validate.right, rects.sources.right, "Validate/Sources right");
   for (const [button, tab] of [["news", "hts"], ["quick", "fmm"], ["validate", "sources"]]) {
-    assert.ok(rects[button].left >= rects[tab].left + 7.9, `${button}: narrower than its tab`);
+    near(rects[button].right, rects[tab].right - inset, `${button}: right edge`);
+    assert.ok(rects[button].left >= rects[tab].left + 7.9 - inset, `${button}: narrower than its tab`);
     near(rects[button].width, Math.min(145, rects[tab].width - 8), `${button}: compact width`);
   }
   for (const [buttonName, labelName, accessoryName] of [
@@ -119,7 +120,7 @@ async function check(label) {
       near(leftGap, button.right - accessory.right, `${buttonName}: left and right gaps match`);
     } else near(leftGap, button.right - text.right, `${buttonName}: label centered without an accessory`);
   }
-  near(rects.save.right, rects.trajectory.right, "Save/Trajectory right");
+  near(rects.save.right, rects.trajectory.right - inset, "Save/Trajectory right");
   near(rects.save.left - rects.geometry.right, 6, "3D/Save gap");
   near(rects.geometry.top, rects.save.top, "3D/Save vertical alignment");
   near(rects.save.width, 32, "Save icon width");
@@ -186,9 +187,10 @@ try {
     await page.setViewportSize({ width, height: 900 });
     await page.locator(".whats-new-count").evaluate(el => { el.textContent = "123"; });
     await check(`three-digit news badge keeps equal gaps at ${width}px`);
-    await page.locator(".whats-new-count").evaluate((el, count) => { el.textContent = count; }, originalCount);
+    await page.locator(".whats-new-count").evaluate(el => { el.textContent = "1"; });
     await check(`single-digit news badge restores equal gaps at ${width}px`);
   }
+  await page.locator(".whats-new-count").evaluate((el, count) => { el.textContent = count; }, originalCount);
   await page.setViewportSize({ width: 1100, height: 900 });
   const boldLabels = await page.addStyleTag({ content: ".tabs-header .tab-label { font-weight: 700; }" });
   await page.locator(".tab-change-indicator").evaluateAll(indicators => indicators.forEach(indicator => indicator.classList.add("dirty")));
@@ -246,10 +248,10 @@ try {
     return el.matches(":focus-visible") && parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth) <= 0;
   }), "the keyboard focus outline stays inside the aligned news button");
   await page.locator(".whats-new-button").click();
-  await page.getByRole("tab", { name: /^Интерфейс/ }).click();
-  await page.getByRole("button", { name: "Отметить раздел прочитанным" }).click();
-  await page.getByRole("tab", { name: /^Алгоритмы/ }).click();
-  await page.getByRole("button", { name: "Отметить раздел прочитанным" }).click();
+  for (const name of Object.values(NEWS_CATEGORIES)) {
+    await page.getByRole("tab", { name }).click();
+    await page.getByRole("button", { name: "Отметить раздел прочитанным" }).click();
+  }
   await page.keyboard.press("Escape");
   assert.equal(await page.locator(".whats-new-count").count(), 0);
   await check("news edges stay aligned when its unread badge disappears");

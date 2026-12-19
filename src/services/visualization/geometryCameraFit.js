@@ -95,6 +95,15 @@ export function fitCameraToVisibleObjects(THREE, camera, controls, roots, option
   });
   if (!Number.isFinite(minZ)) return false;
 
+  const worldPosition = (x, y, z) => origin.clone().addScaledVector(right, x)
+    .addScaledVector(up, y).addScaledVector(backward, z);
+  // A point has a fixed pixel size and no extent to fit. A microscopic
+  // frustum magnifies float32 round-off in the GPU view transform, while
+  // CPU picking still sees the point at the center. Only for coincident
+  // vertices, scale the view and clipping distances with the world position.
+  const minHalfSize = minX === maxX && minY === maxY && minZ === maxZ
+    ? Math.max(1, worldPosition(minX, minY, minZ).length())
+    : MIN_HALF_SIZE;
   const fixedTarget = !!options.target;
   const centerZ = fixedTarget ? 0 : (minZ + maxZ) / 2;
   let centerX, centerY, cameraZ;
@@ -102,26 +111,26 @@ export function fitCameraToVisibleObjects(THREE, camera, controls, roots, option
     centerX = fixedTarget ? 0 : (minX + maxX) / 2;
     centerY = fixedTarget ? 0 : (minY + maxY) / 2;
     const halfWidth = Math.max(Math.abs(maxX - centerX), Math.abs(minX - centerX));
-    const halfHeight = padding * Math.max(MIN_HALF_SIZE,
+    const halfHeight = padding * Math.max(minHalfSize,
       Math.abs(maxY - centerY), Math.abs(minY - centerY), halfWidth / aspect);
     camera.left = -halfHeight * aspect;
     camera.right = halfHeight * aspect;
     camera.top = halfHeight;
     camera.bottom = -halfHeight;
     camera.zoom = 1;
-    cameraZ = maxZ + Math.max(halfHeight, (maxZ - minZ) * 0.01, MIN_HALF_SIZE);
+    cameraZ = maxZ + Math.max(halfHeight, (maxZ - minZ) * 0.01, minHalfSize);
   } else {
     // Each vertex imposes cx >= x + z*tanX - cameraZ*tanX and
     // cx <= x - z*tanX + cameraZ*tanX (likewise for y). Intersecting
     // these intervals gives the closest camera that contains the projection.
     centerX = fixedTarget ? 0 : (left + rightEdge) / 2;
     centerY = fixedTarget ? 0 : (bottom + top) / 2;
-    const clearance = Math.max(MIN_HALF_SIZE, Math.abs(maxZ) * Number.EPSILON * 16);
+    const clearance = Math.max(minHalfSize, Math.abs(maxZ) * Number.EPSILON * 16);
     cameraZ = Math.max(maxZ + clearance, fixedTarget ? fixedTargetDistance :
       Math.max((rightEdge - left) / (2 * tanX), (top - bottom) / (2 * tanY)));
   }
-  cameraZ = Math.max(cameraZ, centerZ + MIN_HALF_SIZE);
-  const radius = Math.max(MIN_HALF_SIZE, Math.hypot(
+  cameraZ = Math.max(cameraZ, centerZ + minHalfSize);
+  const radius = Math.max(minHalfSize, Math.hypot(
     Math.max(Math.abs(minX - centerX), Math.abs(maxX - centerX)),
     Math.max(Math.abs(minY - centerY), Math.abs(maxY - centerY)),
     Math.max(Math.abs(minZ - centerZ), Math.abs(maxZ - centerZ)),
@@ -129,14 +138,13 @@ export function fitCameraToVisibleObjects(THREE, camera, controls, roots, option
   // Orthographic distance does not change the projected scale. Keep all
   // geometry in front of the camera while the user subsequently orbits it.
   if (orthographic) cameraZ = Math.max(cameraZ, centerZ + radius * 2);
-  const target = origin.clone().addScaledVector(right, centerX)
-    .addScaledVector(up, centerY).addScaledVector(backward, centerZ);
+  const target = worldPosition(centerX, centerY, centerZ);
   controls.target.copy(target);
   camera.position.copy(target).addScaledVector(backward, cameraZ - centerZ);
   const nearest = cameraZ - maxZ;
   const farthest = cameraZ - minZ;
   camera.near = Math.max(Math.min(nearest * 0.5, radius / 10000), 1e-9);
-  camera.far = Math.max(farthest + Math.max(farthest * 0.01, MIN_HALF_SIZE),
+  camera.far = Math.max(farthest + Math.max(farthest * 0.01, minHalfSize),
     cameraZ - centerZ + radius * 2, camera.near * 2);
   camera.updateProjectionMatrix();
   controls.update();

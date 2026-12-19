@@ -28,24 +28,34 @@ test("App hosts one global modeless geometry viewer", async () => {
 });
 
 test("task bar opens geometry viewer only for a loaded task", async () => {
-    const [source, styles] = await Promise.all([
+    const [app, source, styles] = await Promise.all([
+        readFile(appUrl, "utf8"),
         readFile(taskInfoBarUrl, "utf8"),
         readFile(taskInfoBarStylesUrl, "utf8"),
     ]);
 
-    assert.match(source, /class="geometry-button"/u);
-    assert.match(source, /disabled=\{!props\.path\}/u);
-    assert.match(source, /onClick=\{props\.onGeometryViewerToggle\}/u);
-    assert.match(source, /aria-pressed=\{props\.geometryViewerOpen\}/u);
-    assert.match(source, /Закрыть 3D-просмотр геометрии/u);
-    assert.match(
-        styles,
-        /\.geometry-button\s*\{[^}]*height:\s*26px;[^}]*color:\s*#fff;[^}]*background:\s*#2563eb;[^}]*font-weight:\s*700;/su,
-    );
-    assert.match(
-        styles,
-        /\.geometry-button:hover:not\(:disabled\),\s*\.geometry-button\[aria-pressed="true"\]\s*\{[^}]*background:\s*#1d4ed8;/su,
-    );
+    assert.match(app, /path=\{selectionService\.loadedTaskPath\(\)\}/u);
+    const button = source.match(/<button\b[^>]*class="geometry-button"[^>]*>/u)?.[0] ?? "";
+    assert.match(button, /disabled=\{!props\.path\}/u);
+    assert.match(button, /onClick=\{props\.onGeometryViewerToggle\}/u);
+    assert.match(button, /aria-pressed=\{props\.geometryViewerOpen\}/u);
+    assert.match(button, /Закрыть 3D-просмотр геометрии/u);
+    assert.match(button, /Открыть 3D-просмотр геометрии/u);
+
+    // Test the shared toolbar rules, which override the standalone 3D button.
+    const toolbarRules = [...styles.matchAll(/([^{}]+)\{([^{}]*)\}/gu)]
+        .filter(([, selectors]) => selectors.includes(".validation-controls") && selectors.includes(".geometry-button"));
+    const rulesFor = pattern => toolbarRules
+        .filter(([, selectors]) => pattern.test(selectors))
+        .map(([, , body]) => body).join("\n");
+    const normal = rulesFor(/:is\([^)]*\.geometry-button\b[^)]*\)\s*$/u);
+    assert.match(normal, /height:\s*26px;/u);
+    assert.match(normal, /\scolor:\s*[^;]+;/u);
+    assert.match(normal, /font-weight:\s*700;/u);
+    const backgrounds = [normal, rulesFor(/:hover:not\(:disabled\)/u), rulesFor(/\[aria-pressed="true"\]/u)]
+        .map(css => css.match(/\bbackground:\s*([^;]+);/u)?.[1].trim());
+    assert.ok(backgrounds.every(Boolean), "3D needs normal, hover and pressed backgrounds");
+    assert.equal(new Set(backgrounds).size, 3);
     assert.match(
         styles,
         /\.task-info-path\s*\{[^}]*font-size:\s*15px;/su,
@@ -77,7 +87,10 @@ test("task bar exposes an always available modal about dialog", async () => {
     assert.match(source, /class="about-dialog"/u);
     assert.match(source, /aboutDialog\.showModal\(\)/u);
     assert.match(source, /aboutButton\?\.focus\(\)/u);
-    assert.match(source, /onClick=\{\(\) => setAboutOpen\(false\)\}/u);
+    assert.match(source, /class="about-close-button"[^>]*onClick=\{closeAbout\}/u);
+    assert.match(source, /class="about-dialog"[^<]*onCancel=\{[^}]*closeAbout\(\)/u);
+    assert.match(source, /function closeAbout\(\)\s*\{[^}]*horseScene\?\.stop\([^}]*setAboutOpen\(false\)/u);
+    assert.match(source, /aboutDialog\.close\(\)/u);
     assert.match(source, /<h2[^>]*>О программе E3D<\/h2>/u);
     assert.match(source, /<span>Программа предназначена для подготовки,<\/span>/u);
     assert.match(source, /<span>проверки, сохранения и визуализации<\/span>/u);
@@ -125,6 +138,7 @@ test("task bar exposes an always available modal about dialog", async () => {
     );
     assert.match(
         styles,
-        /\.about-close-button\s*\{[^}]*width:\s*100%;[^}]*margin-top:\s*8px;[^}]*color:\s*#f0f4f7;[^}]*background:\s*#3a4650;/su,
+        /\.about-close-button\s*\{[^}]*margin-top:[^;]*var\(--about-close-height\)[^;]*;[^}]*color:\s*#f0f4f7;[^}]*background:\s*#3a4650;/u,
     );
+    assert.match(styles, /\.about-content\s*>\s*\.about-close-button\s*\{[^}]*align-self:\s*center;/u);
 });

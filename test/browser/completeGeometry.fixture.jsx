@@ -25,6 +25,13 @@ function Fixture() {
   }; } };
   window.geometryCheck = {
     setOpen,
+    setPoint(point) {
+      setModel(m => ({ ...m, elements: [], regions: [{
+        name: "Одна точка", geoType: 2, geo: [point, point, [0,0,0], [0,0,0]],
+        dp: vector([1,5]), dr: vector([0,0,0]), symVi: vector([0,0,0]),
+        symR0: vector([0,0,0]), symYl: 0, symLs: 1,
+      }] }));
+    },
     resizeGrid(n) { setModel(m => ({ ...m, elements: [{ ...element, dp: vector([n,2,1]) }] })); },
     replaceTask() { setKey({}); },
     startPreview() { batch(() => { setPreviewOn(true); setPreviewHandle(handle); }); },

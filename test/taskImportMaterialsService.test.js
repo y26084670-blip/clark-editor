@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createHash, webcrypto } from "node:crypto";
+import { BASE_LEGACY_FMM_LIBRARY_SHA256 } from "../src/services/materialImport/legacyFmmLibraryFingerprint.js";
 import { collectUsedFmmNames, importUsedTaskMaterials, importUsedFmmMaterials } from "../src/services/taskImportMaterialsService.js";
 import { createDefaultLibraryService } from "../src/services/defaultLibraryService.js";
 import { createTaskMaterialLibraryService, MaterialBatchWriteError } from "../src/services/taskMaterialLibraryService.js";
@@ -199,11 +200,13 @@ test("смена контекста до записи и небезопасны�
  const r=await importUsedTaskMaterials(f.root,[enabled("Project/../Task")]);assert.equal(r.messages[0].level,"error");
 });
 
-test("обычная стандартная XAP.lib также допускается для автопереноса",async()=>{
- const standard=readFileSync(new URL("../public/examples/clark.projects/2026 Тесты 204/COMSOL 3D тест силы, mu const/XAP.lib",import.meta.url));
- const {parseXapLibrary}=await import("../src/services/materialImport/xapLibImporter.js");
- const records=parseXapLibrary(standard);const f=await fixture({library:standard,kvs:[{model:0,xapName:records[0].name}]});
- assert.equal((await run(f)).imported,1);
+test("обычная стандартная XAP.lib также допускается для автопереноса", async () => {
+    const standard = readFileSync(new URL("./fixtures/XAP.lib", import.meta.url));
+    assert.equal(createHash("sha256").update(standard).digest("hex"), BASE_LEGACY_FMM_LIBRARY_SHA256);
+    const f = await fixture({ library: standard, kvs: [{ model: 0, xapName: "18BA300" }] });
+    assert.equal((await run(f)).imported, 1);
+    const lib = await f.input.getDirectoryHandle("xapLibFMM");
+    assert.deepEqual([...lib.files.keys()], ["18BA300.txt"]);
 });
 
 

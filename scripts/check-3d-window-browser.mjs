@@ -3,6 +3,23 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { chooseProjectDisk } from "./browser-project-access.mjs";
 
+// Picking uses doubles and can succeed even when the GPU draws the point
+// elsewhere. Check the displayed pixels and the tooltip at the same position.
+async function checkCenteredPoint(page, panel, description) {
+  const canvas = panel.locator("canvas");
+  await canvas.waitFor();
+  await page.waitForFunction(el => el.pointDrawn, await canvas.elementHandle());
+  const box = await canvas.boundingBox();
+  const x = Math.floor(box.x + box.width / 2);
+  const y = Math.floor(box.y + box.height / 2);
+  await page.mouse.move(x, y);
+  await panel.getByRole("tooltip").filter({ hasText: "Область №1 — Одна точка" }).waitFor();
+  const sample = dx => page.screenshot({ clip: { x: x + dx - 2, y: y - 2, width: 4, height: 4 } });
+  const center = await sample(0);
+  const background = await sample(-24);
+  assert.ok(!center.equals(background), description + ": no visible point at the pick position");
+}
+
 async function checkPreviewCamera(page) {
   const preview = page.locator(".task-geometry-preview");
   const canvas = preview.locator("canvas"), tooltip = preview.getByRole("tooltip");
@@ -96,6 +113,7 @@ try {
       stats.draws++;
       if (mode === this.LINES) { stats.lines = Math.max(stats.lines, count / 2); this.canvas.edgeCounts?.push(count); }
       if (mode === this.POINTS) { stats.points = Math.max(stats.points, count); stats.pointSizes.push(count); }
+      if (mode === this.POINTS && count === 1) this.canvas.pointDrawn = true;
       if (mode === this.LINE_STRIP && count === 3) stats.strips++;
       if (mode === this.LINE_LOOP && count === 3) stats.loops++;
       if (mode === this.LINE_STRIP || mode === this.LINE_LOOP) stats.lineSizes.push(count);
@@ -153,6 +171,25 @@ try {
   console.log("PASS returning to the selected task preview keeps its canvas with zero extra directory reads");
   await checkPreviewCamera(page);
   console.log("PASS task preview keeps mouse navigation and geometry hover with camera keys and axes help off");
+
+  // Start with the normal display settings, without the grid and node overlays.
+  await page.reload();
+  await page.waitForFunction(() => window.geometryCheck);
+  await call("setPoint", [20, 40, 60]);
+  await call("startPreview");
+  await checkCenteredPoint(page, page.locator(".task-geometry-preview"), "preview");
+  await call("setPreviewOn", false);
+  await call("setOpen", true);
+  await checkCenteredPoint(page, win, "orthographic");
+  const options = win.getByRole("button", { name: "Общие опции отображения" });
+  await options.click();
+  await win.locator("canvas").evaluate(el => { el.pointDrawn = false; });
+  await win.getByLabel("Ортогональный вид").uncheck();
+  await options.click();
+  await frames();
+  await checkCenteredPoint(page, win, "perspective");
+  assert.deepEqual(errors, []);
+  console.log("PASS off-origin point is drawn and picked at the center in preview and both 3D projections");
 
   await page.goto("http://127.0.0.1:" + server.httpServer.address().port + appRoute);
   await page.waitForFunction(() => window.editorFixture?.ready);

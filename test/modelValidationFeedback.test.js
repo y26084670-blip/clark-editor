@@ -373,16 +373,31 @@ test("validation shares save animations and retains static feedback with reduced
     assert.equal(rule(styles, validationSelector), rule(styles, saveSelector));
     assert.ok(rule(styles, validationSelector).includes(`animation: ${animation};`));
   }
-  assert.match(rule(styles, ".validation-button-confirmation"), /color:\s*#ffd600;/u);
-  assert.match(rule(styles, ".validation-button-success .validation-button-label"), /visibility:\s*hidden;/u);
+  const successMark = rule(styles, ".validation-button-confirmation");
+  const errorMark = rule(styles, ".validation-button-error .validation-button-confirmation");
+  assert.equal(errorMark, rule(styles, ".save-button-error .save-button-confirmation"));
+  const [successColor, errorColor] = [successMark, errorMark].map(css => {
+    const color = css.match(/(?:^|;)\s*color:\s*([^;]+);/u)?.[1].trim();
+    assert.ok(color && color !== "transparent", "both result marks need visible colors");
+    return color;
+  });
+  assert.notEqual(successColor, errorColor);
   const reducedMotion = [...styles.matchAll(/@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n\}/gu)]
     .map(match => match[1]).find(block => block.includes(".validation-button-running"));
   assert.ok(reducedMotion, "reduced motion must cover validation feedback");
   for (const selector of [".validation-button-running", ".validation-button-success", ".validation-button-error", ".validation-button-confirmation"]) {
     assert.match(rule(reducedMotion, selector), /animation:\s*none;/u);
   }
-  assert.match(rule(reducedMotion, ".validation-button-success"), /box-shadow:\s*0 0 0 3px #ffd600;/u);
-  assert.match(rule(reducedMotion, ".validation-button-error"), /box-shadow:\s*0 0 0 3px #dc2626;/u);
+  const resultRings = ["success", "error"].map(status => {
+    const selector = `.validation-button-${status}`;
+    assert.match(rule(styles, `${selector} .validation-button-label`), /visibility:\s*hidden;/u);
+    const feedback = rule(reducedMotion, selector);
+    assert.equal(feedback, rule(reducedMotion, `.save-button-${status}`));
+    const ring = feedback.match(/box-shadow:\s*0 0 0 3px ([^;]+);/u)?.[1].trim();
+    assert.ok(ring && ring !== "transparent", `${status} must retain a visible ring without animation`);
+    return ring;
+  });
+  assert.notEqual(resultRings[0], resultRings[1]);
 });
 
 
