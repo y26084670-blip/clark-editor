@@ -248,7 +248,7 @@ try {
     return marker.workspaceId;
   });
   await page.reload(); await page.waitForFunction(() => window.queueFixture?.ready);
-  await access.getByRole("button", { name: "task-queue-test", exact: true }).click();
+  await access.getByRole("button", { name: "Диск 1", exact: true }).click();
   await access.getByRole("button", { name: "Продолжить", exact: true }).click();
   await page.locator("#projectCatalog").selectOption("CLARK.Tests");
   await page.getByRole("button", { name: "Формирование списка заданий и запуск приложений", exact: true }).click();

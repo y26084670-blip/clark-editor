@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? 'playwright');
-const server = await createServer({ root, server: { host: '127.0.0.1', port: 0 }, plugins: [{ name: 'task-access-fixture', configureServer(server) {
+const server = await createServer({ root, server: { host: '127.0.0.1', port: 0, hmr: false }, plugins: [{ name: 'task-access-fixture', configureServer(server) {
   server.middlewares.use(async (req, res, next) => {
     if (!req.url?.startsWith('/__task-access')) return next();
     res.setHeader('Content-Type', 'text/html');
@@ -21,12 +21,17 @@ const browser = await chromium.launchPersistentContext(profile, { executablePath
   args: ['--no-sandbox', '--disable-dev-shm-usage', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const page = await browser.newPage();
 page.setDefaultTimeout(15000);
-const errors = []; page.on('pageerror', error => errors.push(error.message));
+const errors = []; page.on('pageerror', error => { errors.push(error.message); console.error(error); });
 let checks = 0;
 const check = (message, value) => { assert.ok(value, message); checks++; console.log('PASS', message); };
 const access = page.locator('.task-access-dialog'), help = page.locator('.general-information-dialog');
+const recent = access.locator('.task-access-disks button[data-disk-number]');
 const button = name => access.getByRole('button', { name, exact: true });
-const focused = name => button(name).evaluate(el => el === document.activeElement);
+const focused = name => button(name).evaluate(el => {
+  const style = getComputedStyle(el);
+  return el === document.activeElement && !el.disabled
+    && style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0;
+});
 const enter = async name => {
   check(`Enter targets «${name}»`, await focused(name));
   await page.keyboard.press('Enter');
@@ -41,8 +46,26 @@ const reloadAccess = async () => {
   await page.reload(); await page.waitForFunction(() => window.accessFixture?.ready);
   await access.waitFor({ state: 'visible' });
 };
+const nextBindingRequest = previousId => page.evaluate(async old => {
+  for (let attempt = 0; attempt < 300; attempt++) {
+    const item = await accessFixture.read('clark.catalogs-request.json').catch(() => null);
+    if (item?.requestId && item.requestId !== old) return item;
+    await new Promise(resolve => setTimeout(resolve, 40));
+  }
+  throw new Error('Нет нового запроса привязки. ' + document.querySelector('.task-access-notice').innerText);
+}, previousId);
 const bound = () => page.waitForFunction(() => document.querySelector('.task-access-bind--bound'));
 try {
+  // Windows can return the same root name for different physical drives. Keep real
+  // OPFS handles so IndexedDB, isSameEntry and permission checks still run normally.
+  await page.addInitScript(() => {
+    const prototype = FileSystemHandle.prototype;
+    const original = Object.getOwnPropertyDescriptor(prototype, 'name');
+    Object.defineProperty(prototype, 'name', { ...original, get() {
+      const name = original.get.call(this);
+      return name === 'Диск Д' || name === 'Только проекты' ? '\\' : name;
+    } });
+  });
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__task-access`);
   await page.waitForFunction(() => window.accessFixture?.ready);
   await page.waitForLoadState("networkidle");
@@ -74,8 +97,7 @@ try {
   await button('Выбрать диск с проектами').evaluate(el => el.click());
   check('disabled picker cannot open another selection', await page.evaluate(() => accessFixture.calls.length) === picks);
   await enter('Связать с Решателем на этом ПК');
-  await page.waitForFunction(async () => { try { return !!(await accessFixture.read('clark.catalogs-request.json')).requestId; } catch { return false; } });
-  const request = await page.evaluate(() => accessFixture.read('clark.catalogs-request.json'));
+  const request = await nextBindingRequest();
   check('single request covers both catalogs', request.catalogs.length === 2 && new Set(request.catalogs.map(x => x.workspaceId)).size === 2);
   check('preparation preserves existing child markers', await page.evaluate(async () => { try { await accessFixture.marker('clark.projects'); return false; } catch (e) { return e.name === 'NotFoundError'; } }));
   await page.evaluate(() => accessFixture.ack('bound', true));
@@ -99,9 +121,10 @@ try {
     };
   }));
   await reloadAccess();
-  await button('Диск Д').waitFor();
+  await button('Диск 1').waitFor();
   check('F5 restores a disk saved by an earlier release without opening the picker',
-    await button('Другой диск…').isEnabled() && await page.evaluate(() => accessFixture.calls.length === 0));
+    await focused('Диск 1') && await button('Другой диск…').isEnabled()
+    && await page.evaluate(() => accessFixture.calls.length === 0));
   await page.evaluate(() => {
     const request = FileSystemHandle.prototype.requestPermission;
     FileSystemHandle.prototype.requestPermission = function () {
@@ -109,21 +132,21 @@ try {
       return Promise.resolve('denied');
     };
   });
-  await pick('Диск Д');
+  await pick('Диск 1');
   check('refused access allows retry or a new selection',
     (await access.innerText()).includes('Доступ к диску не разрешён')
     && await button('Другой диск…').isEnabled() && await button('Продолжить').isDisabled());
-  await pick('Диск Д');
+  await pick('Диск 1');
   check('reopening a saved disk does not show the Windows picker', await page.evaluate(() => accessFixture.calls.length === 0));
   check('new disk selection after F5 resets confirmation', await button('Связать с Решателем на этом ПК').evaluate(el => !el.classList.contains('task-access-bind--bound')));
   await enter('Связать с Решателем на этом ПК');
-  await page.waitForFunction(old => accessFixture.read('clark.catalogs-request.json').then(r => r.requestId !== old).catch(() => false), request.requestId);
+  await nextBindingRequest(request.requestId);
   await page.evaluate(() => accessFixture.ack('error'));
   await page.waitForFunction(() => document.querySelector('.task-access-notice')?.textContent.includes('1 из 2'));
   check('partial error remains yellow and retry is enabled', await button('Связать с Решателем на этом ПК').isEnabled() && await button('Связать с Решателем на этом ПК').evaluate(el => getComputedStyle(el).backgroundColor === 'rgb(255, 223, 85)'));
   const partialRequest = await page.evaluate(() => accessFixture.read('clark.catalogs-request.json'));
   await enter('Связать с Решателем на этом ПК');
-  await page.waitForFunction(old => accessFixture.read('clark.catalogs-request.json').then(r => r.requestId !== old).catch(() => false), partialRequest.requestId);
+  await nextBindingRequest(partialRequest.requestId);
   await page.evaluate(() => accessFixture.ack()); await bound();
   await enter('Продолжить');
   await access.waitFor({ state: 'hidden' });
@@ -133,6 +156,16 @@ try {
     && (await access.innerText()).includes('Решатель на данном ПК не установлен'));
   await enter('Продолжить');
   check('no server and no local installation disable the task queue', await page.locator('.task-launch-open-button').isDisabled());
+  await reloadAccess();
+  await button('Диск 2').waitFor();
+  check('different Windows roots with identical names have distinct numbers',
+    (await recent.allTextContents()).join('|') === 'Диск 2|Диск 1');
+  await pick('Диск 2');
+  check('Enter reopens the second root without mixing it up with the solver disk',
+    await focused('Продолжить') && await button('Связать с Решателем на этом ПК').isDisabled()
+    && (await access.locator('.task-access-location').innerText()).includes('Выбрано каталогов: 1')
+    && await page.evaluate(() => accessFixture.calls.length === 0));
+  await enter('Продолжить');
   await reloadAccess(); await page.evaluate(() => accessFixture.mode('empty')); await pick('Другой диск…');
   check('empty disk clears local catalog and project lists',
     await page.locator('#projectCatalog option:not([value=""]):not([value^="cloud:"])').count() === 0
@@ -146,19 +179,19 @@ try {
   await enter('Продолжить');
   await access.waitFor({ state: 'hidden' });
   await reloadAccess();
-  await button('Пустой диск').waitFor();
-  const recent = access.locator('.task-access-recent button');
+  await button('Диск 3').waitFor();
   check('saved disks are unique and most recent first',
-    (await recent.allTextContents()).join('|') === 'Пустой диск|Только проекты|Диск Д');
+    (await recent.allTextContents()).join('|') === 'Диск 3|Диск 2|Диск 1');
   await page.evaluate(() => accessFixture.mode('cancel'));
   await pick('Другой диск…');
   check('cancelling another disk retains the list', await recent.count() === 3 && await button('Продолжить').isDisabled());
   await mkdir('/tmp/clark-disk-browser', { recursive: true });
   await page.screenshot({ path: '/tmp/clark-disk-browser/recent.png' });
-  await button('Диск Д').click();
+  await button('Диск 1').click();
   await button('Связать с Решателем на этом ПК').waitFor();
   await page.waitForFunction(() => !document.querySelector('.task-access-bind').disabled);
   check('a previous disk is restored without a second picker call', await page.evaluate(() => accessFixture.calls.length === 1));
+  check('clicking the saved solver disk visibly focuses binding', await focused('Связать с Решателем на этом ПК'));
   for (const width of [1100, 1440]) {
     await page.setViewportSize({ width, height: width === 1100 ? 600 : 900 });
     check(`dialog fits ${width}px`, await access.evaluate(el => { const r = el.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; }));
@@ -244,9 +277,42 @@ try {
   await page.reload(); await page.waitForFunction(() => window.accessFixture?.ready);
   await access.waitFor({ state: 'visible' });
   check('F5 opens access panel again', !await help.isVisible() && await page.evaluate(() => accessFixture.calls.length === 0));
-  await button('Диск Д').waitFor();
-  check('reopening moves a disk to the front without duplicating it',
-    (await recent.allTextContents()).join('|') === 'Диск Д|Пустой диск|Только проекты');
+  await button('Диск 1').waitFor();
+  check('reopening moves a disk to the front without renumbering or duplicating it',
+    (await recent.allTextContents()).join('|') === 'Диск 1|Диск 3|Диск 2' && await focused('Диск 1'));
+
+  // Binding remains available for import on the server, even with local runs disabled.
+  let solverVersion = '2.01.01';
+  await page.route('**/clark-deployment.json', route => route.fulfill({ json: { deployment: 'lan' } }));
+  await page.route('**/api/capabilities', route => route.fulfill({ json: {
+    deployment: 'lan', accessMode: 'workstation', isServerHost: true,
+    solverInstalled: true, solverAvailable: true, solverVersion,
+  } }));
+  await reloadAccess();
+  const serverStatus = access.locator('.task-access-server');
+  await serverStatus.filter({ hasText: solverVersion }).waitFor();
+  await button('Диск 1').waitFor();
+  check('F5 on the server visibly focuses the most recently selected disk', await focused('Диск 1'));
+  await button('Диск 1').click();
+  await access.locator('.task-access-bind:enabled').waitFor();
+  check('clicking the saved disk on the server visibly focuses the binding action',
+    await focused('Связать с Решателем на этом ПК') && await page.evaluate(() => accessFixture.calls.length === 0));
+  await page.keyboard.press('Tab');
+  check('Tab can skip optional binding on the server', await focused('Продолжить'));
+  solverVersion = '2.01.02';
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await serverStatus.filter({ hasText: solverVersion }).waitFor();
+  check('a capabilities refresh preserves manual keyboard focus', await focused('Продолжить'));
+  await page.keyboard.press('Shift+Tab');
+  const beforeBinding = await page.evaluate(() => accessFixture.read('clark.catalogs-request.json'));
+  await enter('Связать с Решателем на этом ПК');
+  await nextBindingRequest(beforeBinding.requestId);
+  await page.evaluate(() => accessFixture.ack()); await bound();
+  await enter('Продолжить');
+  await access.waitFor({ state: 'hidden' });
+  await page.unroute('**/api/capabilities');
+  await page.unroute('**/clark-deployment.json');
+
   await page.addInitScript(() => Object.defineProperty(window, 'indexedDB', {
     get() { throw new DOMException('Storage disabled', 'SecurityError'); },
   }));

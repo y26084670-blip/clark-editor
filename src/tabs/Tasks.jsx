@@ -50,7 +50,7 @@ import { TaskAccessDialog } from "../components/tasks/TaskAccessDialog.jsx";
 import { pickProjectDisk, prepareCatalogBinding, readCatalogBindingResult } from "../services/taskAccessService.js";
 import { inspectLocalSolver, canOpenTaskList, canSubmitToServer, localLaunchRestriction } from "../services/solverAvailability.js";
 import { serverJobsTitle } from "../services/serverCapabilities.js";
-import { saveProjectDisk, saveTaskQueueCatalog } from "../services/projectDiskAccessService.js";
+import { diskLabel, findProjectDisk, readRecentProjectDisks, saveProjectDisk, saveTaskQueueCatalog } from "../services/projectDiskAccessService.js";
 
 import { installTaskPanelResize } from "../services/taskPanelResize.js";
 
@@ -550,7 +550,9 @@ export function Tasks(props) {
     setBindingBusy(true);
     try {
       if (bindingRequest()) { openBindingUri(bindingRequest().uri); return; }
-      const prepared = await prepareCatalogBinding(disk, catalogs());
+      const item = await findProjectDisk(await readRecentProjectDisks().catch(() => []), disk);
+      if (!bindingIsCurrent(disk, revision)) return;
+      const prepared = await prepareCatalogBinding(disk, catalogs(), diskLabel(item));
       if (!bindingIsCurrent(disk, revision)) return;
       setBindingRequest(prepared);
       if (navigator.userActivation && !navigator.userActivation.isActive) {

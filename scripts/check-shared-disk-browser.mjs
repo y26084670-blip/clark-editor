@@ -49,6 +49,15 @@ async function assertAlignedCaptions(page) {
 const waitCatalog = (page, name) => page.waitForFunction(name => document.querySelector("#projectCatalog")?.value === name, name);
 const viewerPage = await makePage(), editor = await makePage();
 const access = editor.locator(".task-access-dialog");
+const viewerAccess = viewerPage.locator(".task-disk-dialog");
+const button = (parent, name) => parent.getByRole("button", { name, exact: true });
+async function rename(parent, source, value) {
+  await button(parent, source).click();
+  const dialog = parent.locator(".project-disk-name");
+  await dialog.getByRole("textbox").fill(value);
+  await dialog.getByRole("textbox").press("Enter");
+  await dialog.waitFor({ state: "hidden" });
+}
 let viewerLoadedPath = "clark.projects/Project/Задание";
 const closeViewerAccess = async page => {
   const dialog = page.locator('.task-disk-dialog');
@@ -82,6 +91,19 @@ try {
   assert.equal(await viewerPage.evaluate(() => diskFixture.calls.length), 0);
   assert.deepEqual(await viewerPage.evaluate(() => diskFixture.queries), [{ mode: "readwrite" }]);
   pass("Editor publishes a real directory handle; open Viewer receives it through IndexedDB and notification without a picker");
+  await button(viewerAccess, "Диск 1").waitFor();
+  await rename(access, "Переименовать", "D:");
+  await button(viewerAccess, "D:").waitFor();
+  await viewerPage.reload();
+  await waitCatalog(viewerPage, "clark.projects");
+  await button(viewerAccess, "D:").waitFor();
+  await rename(viewerAccess, "Переименовать «D:»", "Работа");
+  await access.locator(".task-access-location b").filter({ hasText: "Работа" }).waitFor();
+  await rename(viewerAccess, "Переименовать «Работа»", "");
+  await access.locator(".task-access-location b").filter({ hasText: "Диск 1" }).waitFor();
+  assert.equal(await viewerPage.evaluate(() => diskFixture.calls.length), 0);
+  assert.equal(await editor.evaluate(() => accessFixture.calls.length), 1);
+  pass("Editor and Viewer share custom labels live, across F5, and after resetting a label to its stable number");
   await access.getByRole("button", { name: "Продолжить", exact: true }).click();
   await editor.locator("#listProject").selectOption("Project");
   await editor.locator("#listTask .task-status-label").filter({ hasText: /^Задание$/ }).dblclick();
@@ -125,7 +147,7 @@ try {
   await editor.waitForFunction(() => document.querySelector("#listProject")?.value === "Другой проект"
     && document.querySelector("#listTask .selected")?.textContent.includes("Задание"));
   assert.equal(await editor.evaluate(() => accessFixture.path()), "clark.projects/Project/Задание");
-  assert.ok(await editor.locator("#listTask .selected").isVisible());
+  await editor.locator("#listTask .selected").waitFor({ state: "visible" });
   await assertAlignedCaptions(editor);
   pass("Viewer selects all three levels in Editor while preserving the loaded model");
   await editor.locator("#projectCatalog").selectOption("clark.projects");
@@ -135,7 +157,7 @@ try {
   // F5 opens disk access; the receiving Viewer independently selects another disk.
   await viewerPage.reload(); await viewerPage.waitForFunction(() => window.diskFixture?.ready);
   viewerLoadedPath = "";
-  await viewerPage.getByRole("button", { name: "Выбрать диск с проектами", exact: true }).click();
+  await button(viewerAccess, "Другой диск…").click();
   await waitCatalog(viewerPage, "clark.viewer");
   await closeViewerAccess(viewerPage);
   await editor.getByRole("button", { name: "Выбрать в Viewer", exact: true }).click();
@@ -252,6 +274,18 @@ try {
   pass("the selected local task exposes both its README and HTML document");
 
   await reloadEditorAccess();
+  await button(access, "Диск 2").waitFor();
+  await button(access, "Переименовать «Диск 2»").click();
+  const renameDialog = access.locator(".project-disk-name");
+  await renameDialog.getByRole("textbox").fill("Диск 1");
+  await renameDialog.getByRole("textbox").press("Enter");
+  await renameDialog.getByRole("alert").waitFor();
+  await renameDialog.getByRole("textbox").press("Escape");
+  await renameDialog.waitFor({ state: "hidden" });
+  assert.equal(await access.isVisible(), true);
+  assert.equal(await button(access, "Диск 2").isEnabled(), true);
+  assert.equal(await editor.evaluate(() => accessFixture.calls.length), 0);
+  pass("a disk added by Viewer appears in Editor and duplicate labels are rejected without changing the selection");
   await editor.evaluate(() => accessFixture.mode("empty")); await pickEditor();
   assert.equal(await viewerPage.locator("#projectCatalog").inputValue(), "CLARK.Tests");
   assert.equal(await viewerPage.evaluate(() => diskFixture.path()), viewerLoadedPath);
@@ -261,7 +295,7 @@ try {
   assert.equal(await viewerPage.evaluate(() => diskFixture.calls.length), 0);
   pass("Viewer restores the saved disk after the Editor tab is closed and Viewer is reloaded");
   await viewerPage.goto(`${origin}/__shared-disk/viewer?permission=prompt`);
-  const allow = viewerPage.getByRole("button", { name: /Разрешить доступ к диску/ });
+  const allow = button(viewerAccess, "Диск 1");
   await allow.waitFor();
   assert.equal(await viewerPage.evaluate(() => diskFixture.requests.length), 0);
   assert.equal(await viewerPage.locator('#projectCatalog option:not([value=""]):not([value^="cloud:"])').count(), 0);
@@ -278,20 +312,23 @@ try {
     { mode: "readwrite", active: true }, { mode: "readwrite", active: true },
   ]);
   pass("restoration never prompts automatically; denial and user-activated permission retry work");
+  await viewerPage.goto(`${origin}/__shared-disk/viewer`);
+  await waitCatalog(viewerPage, "clark.projects");
+  await button(viewerAccess, "Другой диск…").waitFor();
   for (const mode of ["cancel", "denied"]) {
     await viewerPage.evaluate(value => diskFixture.mode(value), mode);
-    await viewerPage.getByRole("button", { name: "Выбрать диск с проектами", exact: true }).click();
+    await button(viewerAccess, "Другой диск…").click();
     await waitCatalog(viewerPage, "clark.projects");
     await viewerPage.waitForFunction(() => !document.querySelector('.task-disk-dialog-actions button:last-child').disabled);
-    assert.equal(await viewerPage.getByRole("button", { name: "Выбрать диск с проектами", exact: true }).isEnabled(), true);
+    assert.equal(await button(viewerAccess, "Другой диск…").isEnabled(), true);
   }
   pass("cancelled and denied disk pickers preserve the current catalog");
   await viewerPage.goto(`${origin}/__shared-disk/viewer?permission=delay`);
   await viewerPage.waitForFunction(() => window.diskFixture?.queries.length === 1);
-  await viewerPage.getByRole("button", { name: "Выбрать диск с проектами", exact: true }).click();
+  await button(viewerAccess, "Другой диск…").click();
   await waitCatalog(viewerPage, "clark.viewer");
   await viewerPage.waitForFunction(() => !document.querySelector('.task-disk-dialog-actions button:last-child').disabled);
-  assert.equal(await viewerPage.getByRole("button", { name: "Выбрать диск с проектами", exact: true }).isDisabled(), true);
+  assert.equal(await button(viewerAccess, "Выбрать диск с проектами").isDisabled(), true);
   assert.equal(await viewerPage.locator('.task-disk-dialog-row p').textContent(), 'Выбрано каталогов: 1');
   await viewerPage.evaluate(() => diskFixture.release());
   await viewerPage.waitForLoadState("networkidle");
@@ -303,7 +340,7 @@ try {
   await viewerPage.reload();
   await waitCatalog(viewerPage, "clark.viewer");
   await viewerPage.waitForFunction(() => !document.querySelector('.task-disk-dialog-actions button:last-child').disabled);
-  assert.equal(await viewerPage.getByRole("button", { name: "Выбрать диск с проектами", exact: true }).isEnabled(), true);
+  assert.equal(await button(viewerAccess, "Другой диск…").isEnabled(), true);
   pass("Viewer selection stays disabled after success; F5 restores access to the picker");
   await closeViewerAccess(viewerPage);
   for (const [width, height] of [[900, 500], [1100, 600], [1440, 900]]) {

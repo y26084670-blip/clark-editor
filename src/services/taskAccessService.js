@@ -20,7 +20,7 @@ export async function pickProjectDisk(browser = window, saved = null) {
   return { handle, catalogs, localSolver };
 }
 
-export async function prepareCatalogBinding(disk, catalogs) {
+export async function prepareCatalogBinding(disk, catalogs, label = disk.name) {
   if (!catalogs.length || catalogs.length > 1000) throw new Error("Для связывания выберите диск с каталогами clark.* (не более 1000).");
   const names = new Set();
   for (const { name } of catalogs) {
@@ -33,7 +33,8 @@ export async function prepareCatalogBinding(disk, catalogs) {
   const stream = await file.createWritable();
   try { await stream.write(JSON.stringify(request, null, 2) + "\n"); await stream.close(); }
   catch (error) { try { await stream.abort(); } catch { /* Поток уже закрыт. */ } throw error; }
-  return { ...request, uri: `clark://bind-catalogs?request=${request.requestId}&name=${encodeURIComponent(disk.name || "Диск с проектами")}` };
+  const displayName = label && !/^[\\/]+$/.test(label) ? label : "Диск с проектами";
+  return { ...request, uri: `clark://bind-catalogs?request=${request.requestId}&name=${encodeURIComponent(displayName)}` };
 }
 
 export async function readCatalogBindingResult(disk, request) {

@@ -74,6 +74,14 @@ test("one request requires the selected disk's app and never rewrites child mark
   assert.notEqual(again.requestId, request.requestId);
   for (const bad of [[], [{ name: "clark.app" }], [{ name: "clark.a" }, { name: "CLARK.A" }]]) await assert.rejects(prepareCatalogBinding(root, bad));
 });
+test("binding displays the saved label instead of the Windows root separator", async () => {
+  const root = { ...disk(), name: "\\" };
+  const display = async label => new URL((await prepareCatalogBinding(root, catalogs, label)).uri).searchParams.get("name");
+  assert.equal(await display(), "Диск с проектами");
+  assert.equal(await display("Диск 2"), "Диск 2");
+  assert.equal(await display("D: & работа"), "D: & работа");
+});
+
 test("confirmation matches the request, validates every catalog and reports partial errors", async () => {
   const root = disk(), request = await prepareCatalogBinding(root, catalogs);
   const put = result => root.files.set(CATALOG_RESULT_FILE, JSON.stringify(result));

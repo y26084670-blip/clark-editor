@@ -27,20 +27,35 @@
 .task-access-dialog p { margin: 0 0 12px; line-height: 1.4; }
 .task-access-dialog button { padding: 8px 12px; border-radius: 5px; cursor: pointer; }
 .task-access-dialog button:disabled { cursor: default; opacity: .55; }
-.task-access-recent { margin-bottom: 14px; }
+.task-access-dialog button:enabled:focus { outline: 2px solid #a8d7ff; outline-offset: 2px; }
+.task-access-recent { width: 100%; margin-bottom: 14px; }
 .task-access-disks { display: flex; flex-wrap: wrap; gap: 8px; max-height: 132px; overflow: auto; padding: 4px; margin: 4px -4px 0; }
-.task-access-disks button {
-  min-width: 76px;
-  max-width: 100%;
+.project-disk-pair { display: inline-flex; max-width: 100%; align-items: stretch; }
+.project-disk-pair button {
   overflow-wrap: anywhere;
   background: #304558;
   color: #e6edf3;
   border: 1px solid #637589;
   font-weight: 600;
 }
-.task-access-disks button:enabled:hover { background: #405d75; }
-.task-access-disks button:focus { outline: 2px solid #a8d7ff; outline-offset: 2px; }
+.project-disk-pair button[data-disk-number] { min-width: 76px; border-radius: 5px 0 0 5px; }
+.project-disk-pair button.project-disk-edit { display: grid; place-items: center; padding: 8px; border-radius: 0 5px 5px 0; border-left: none; }
+.project-disk-pair button:enabled:hover { background: #405d75; }
+.project-disk-pair button:focus { z-index: 1; }
 .task-access-hint { color: #c1d2e2; font-size: 14px; }
+.task-access-location { min-width: 0; overflow-wrap: anywhere; }
+.task-access-location p { margin: 0; }
+.task-access-location button.project-disk-rename { padding: 3px 4px; color: #b6dfff; border: 0; background: transparent; text-decoration: underline; }
+.project-disk-name { box-sizing: border-box; width: min(390px, calc(100vw - 32px)); padding: 18px; border: 1px solid #637589; border-radius: 8px; background: #202c38; color: #eef3f7; }
+.project-disk-name::backdrop { background: rgb(0 0 0 / 55%); }
+.project-disk-name form { display: grid; gap: 12px; }
+.project-disk-name label { font-weight: 600; }
+.project-disk-name input { min-width: 0; font: inherit; padding: 7px; color: #152431; background: #fff; border-radius: 4px; border: 1px solid #8da6b8; }
+.project-disk-name p { margin: 0; text-align: left; font-size: 14px; }
+.project-disk-name p[role="alert"] { color: #ffb6ad; }
+.project-disk-name form > div { display: flex; justify-content: flex-end; gap: 12px; }
+.project-disk-name button { color: #eef3f7; background: #304558; border: 1px solid #637589; }
+.project-disk-name button[type="submit"] { background: #b6dfff; color: #142635; }
 .task-access-row { display: grid; grid-template-columns: 250px minmax(0, 1fr); align-items: center; gap: 16px; margin-bottom: 12px; }
 .task-access-row > button { width: 100%; box-sizing: border-box; }
 .task-access-row > p { margin: 0; overflow-wrap: anywhere; }
