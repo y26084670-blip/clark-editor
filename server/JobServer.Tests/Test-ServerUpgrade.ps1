@@ -470,7 +470,22 @@ try {
     $jobs = Join-Path $base 'jobs'
     $database = Join-Path $jobs 'queue.sqlite'
     $windowsAcl = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
-    if ($windowsAcl) { Test-ExistingRoot $base }
+    if ($windowsAcl) {
+        Test-ExistingRoot $base
+        $keys = Join-Path $work 'private-key-test'
+        [void] [IO.Directory]::CreateDirectory($keys)
+        $sid = [Security.Principal.SecurityIdentifier]::new('S-1-5-19')
+        New-WorkstationAdminKey $keys $sid
+        $keyFile = Join-Path $keys 'workstation-admin.key'
+        $acl = Get-Acl -LiteralPath $keyFile
+        $rules = $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+        $allowed = @('S-1-5-18','S-1-5-32-544',$sid.Value,[Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+        Check ((ReadText $keyFile) -cmatch '^[0-9A-F]{64}$' -and $acl.AreAccessRulesProtected -and
+            !($rules | Where-Object { $_.IsInherited -or $_.IdentityReference.Value -notin $allowed }) -and
+            ($rules | Where-Object { $_.IdentityReference.Value -eq $sid.Value -and
+                ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::ReadData) })) 'admin key private ACL and API read grant'
+        Reject { New-WorkstationAdminKey $keys $sid } 'never overwrite an existing key in staging'
+    }
     else { function Copy-ServerAccess($Root, $Next) {} }
     $fixtures = @('web/appsettings.json','worker/appsettings.json','caddy/server.pem','caddy/server.key',
                   'caddy/Caddyfile','web/workstations.json')
@@ -479,6 +494,7 @@ try {
     Put (Join-Path $base 'www/index.html') 'old'
     Put (Join-Path $base 'Update-ClarkGui.ps1') 'old'
     Put $database 'jobs'
+    Put (Join-Path $jobs 'registrations.sqlite') 'profiles'
     Put (Join-Path $jobs 'queue.sqlite-wal') 'wal'
     Put (Join-Path $jobs 'result.txt') 'calculation'
     Put (Join-Path $base 'maintenance/admin') 'private'
@@ -521,6 +537,7 @@ try {
     Check ((ReadText (Join-Path $base 'web/new')) -eq '1.2.0' -and
         (ReadText (Join-Path $base 'www/index.html')) -eq 'new') 'upgraded binaries and website'
     if ($windowsAcl) { Check-TestAccess $base $initialAccess 'upgrade' }
+    Check ((ReadText (Join-Path $jobs 'registrations.sqlite')) -eq 'profiles') 'keep registrations across upgrade and rollback'
     Check ((ReadText $database) -eq 'jobs' -and (ReadText (Join-Path $jobs 'queue.sqlite-wal')) -eq 'wal' -and
         (ReadText (Join-Path $jobs 'result.txt')) -eq 'calculation') 'preserve jobs, WAL and results'
     Check ((ReadText (Join-Path $base 'web/workstations.json')) -eq 'web/workstations.json' -and

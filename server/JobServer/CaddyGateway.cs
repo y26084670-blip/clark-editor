@@ -16,6 +16,7 @@ public sealed class CaddyGateway : IJobIdentity
     private readonly bool automatic;
 
     private readonly WorkstationDirectory? stations;
+    internal BrowserRegistration? Registration { get; }
     public string AccessMode { get; }
 
     // On Windows a Go socket may identify a link by its localized adapter name.
@@ -39,7 +40,8 @@ public sealed class CaddyGateway : IJobIdentity
             ? address : null;
     }
 
-    public CaddyGateway(JobServerOptions options, IConfiguration config, WorkstationDirectory? directory = null)
+    public CaddyGateway(JobServerOptions options, IConfiguration config, WorkstationDirectory? directory = null,
+        RegistrationStore? store = null, string? adminKeyPath = null)
     {
         this.options = options;
         var hosts = (config["AllowedHosts"] ?? "").Split(';');
@@ -60,7 +62,12 @@ public sealed class CaddyGateway : IJobIdentity
         else if (certificateMode != "external" || hosts.Length != 1)
             throw new InvalidOperationException("External HTTPS requires one configured host.");
         if (AccessMode == "workstation")
+        {
             stations = directory ?? new WorkstationDirectory(Path.Combine(AppContext.BaseDirectory, "workstations.json"));
+            if (store != null)
+                Registration = new BrowserRegistration(stations, store,
+                    adminKeyPath ?? Path.Combine(AppContext.BaseDirectory, "workstation-admin.key"));
+        }
         else if (AccessMode != "domain" || !Regex.IsMatch(rootSha256, @"\A[0-9A-Fa-f]{64}\z"))
             throw new InvalidOperationException("Set Caddy access mode and the domain client CA SHA-256 if applicable.");
         string key = config["Caddy:ProxySecret"] ?? "";
@@ -101,8 +108,8 @@ public sealed class CaddyGateway : IJobIdentity
                 context.Response.StatusCode = StatusCodes.Status403Forbidden;
                 return;
             }
-            if (peer != null)
-                context.Items[typeof(WorkstationMatch)] = await stations.ResolvePeerAsync(peer, context.RequestAborted, zone);
+            if (Registration != null)
+                Registration.Identify(context, peer, zone);
         }
         await next(context);
     }

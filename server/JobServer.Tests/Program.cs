@@ -41,6 +41,7 @@ try
 {
     DomainCertificateTests.Run();
     await WorkstationDirectoryTests.Run();
+    BrowserRegistrationTests.VerifyStore(root.FullName, Check);
     await OmCalculationTests.RunAsync(root);
     var options = new JobServerOptions { Deployment = "lan", ServerCalculationEnabled = true };
     var workspace = new JobWorkspace(Path.Combine(root.FullName, "clark.jobs"));
@@ -174,6 +175,7 @@ try
     async Task<bool> CanSubmit() =>
         (await first.GetFromJsonAsync<JsonElement>("/api/capabilities")).GetProperty("canSubmit").GetBoolean();
     Check(!await CanSubmit(), "A stopped worker prevents submission");
+    await Rejected(first.GetAsync("/api/registration/list"), "No workstation administration on an IIS/domain host");
     repository.Heartbeat();
     Check(await CanSubmit(), "LAN with a live worker accepts jobs");
     Check(!(await first.GetFromJsonAsync<JsonElement>("/api/capabilities")).GetProperty("isServerHost").GetBoolean(),
@@ -397,11 +399,12 @@ try
         WorkstationDirectory.LinkAddress[] links = [
             new(IPAddress.Parse("fe80::4%17"), "Класс 1", "adapter-A"),
             new(IPAddress.Parse("fe80::4%19"), "Ethernet", "adapter-B")];
-        var directory = new WorkstationDirectory(file, (name, token) =>
-            Task.FromResult(new[] { IPAddress.Parse("192.0.2.1"), IPAddress.Parse("fe80::a%17"),
-                IPAddress.Parse("2001:db8::a") }), () => Environment.TickCount64,
-            () => [IPAddress.Parse("192.0.2.4")], () => links);
-        var proxy = new CaddyGateway(options, config, directory);
+        var directory = new WorkstationDirectory(file, () => [IPAddress.Parse("192.0.2.4")], () => links);
+        var registrations = new RegistrationStore(Path.Combine(root.FullName, $"registrations-{automatic}.sqlite"));
+        var adminKey = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        var keyFile = Path.Combine(root.FullName, "workstation-admin.key");
+        File.WriteAllText(keyFile, adminKey);
+        var proxy = new CaddyGateway(options, config, directory, registrations, keyFile);
         var host = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = root.FullName });
         host.Configuration["AllowedHosts"] = config["AllowedHosts"];
         host.WebHost.UseUrls("http://127.0.0.1:0");
@@ -422,6 +425,8 @@ try
         {
             var client = new HttpClient(new SocketsHttpHandler
             {
+                // This host simulates Caddy over HTTP. Send Secure cookies explicitly.
+                UseCookies = false,
                 RequestHeaderEncodingSelector = (name, _) => CaddyGateway.HeaderEncoding(name)
             }) { BaseAddress = new Uri(api.Urls.Single()) };
             var h = client.DefaultRequestHeaders;
@@ -448,14 +453,26 @@ try
         await Rejected(untrusted.GetAsync("/api/capabilities"), "Peer address alone never replaces gateway validation");
         using var untrustedV6 = Station("fe80::a%17", false);
         await Rejected(untrustedV6.GetAsync("/api/capabilities"), "A scoped address still requires a trusted gateway");
+        using var admin = automatic ? Station("::1", hostname: "localhost") : Station("192.0.2.4");
+        var enrollment = new BrowserRegistrationTests(admin, adminKey, Check);
+        using var pc = Station("192.0.2.1");
+        using var other = Station("192.0.2.2");
+        await enrollment.VerifyAccess(pc, other);
+        var primary = await enrollment.Enroll(pc, "PC01");
+        await enrollment.Enroll(other, "PC02");
+
         using var scoped = Station("fe80::a%17");
         using var namedLink = Station("fe80::a%Класс 1");
         using var globalV6 = Station("2001:db8::a");
+        using var alternateLink = Station("fe80::a%Ethernet");
+        foreach (var profile in new[] { scoped, namedLink, globalV6, alternateLink })
+            profile.DefaultRequestHeaders.Add("Cookie", primary.Cookie);
         var scopedInfo = await Caps(scoped);
         var scopedTag = Bind(scoped, scopedInfo);
         Check(scopedInfo.GetProperty("canSubmit").GetBoolean() && !scopedInfo.GetProperty("isServerHost").GetBoolean()
-            && scopedTag == Bind(namedLink, await Caps(namedLink)) && scopedTag == Bind(globalV6, await Caps(globalV6)),
-            "Numeric and UTF-8 adapter zones identify the same user as routed IPv6");
+            && scopedTag == Bind(namedLink, await Caps(namedLink)) && scopedTag == Bind(globalV6, await Caps(globalV6))
+            && scopedTag == Bind(alternateLink, await Caps(alternateLink)),
+            "Cookie retains one station across active interfaces, UTF-8 adapter names and routed IPv6");
         var secondAdapter = links[1];
         links[1] = secondAdapter with { Name = "17" };
         Check(!(await Caps(scoped)).GetProperty("authorized").GetBoolean(),
@@ -464,24 +481,32 @@ try
         Check(!(await Caps(namedLink)).GetProperty("authorized").GetBoolean(),
             "An ambiguous interface name grants no workstation");
         links[1] = secondAdapter;
-        foreach (var invalidLink in new[] { "fe80::a", "fe80::a%0", "fe80::a%7", "fe80::a%Ethernet",
+        foreach (var invalidLink in new[] { "fe80::a", "fe80::a%0", "fe80::a%7",
             "fe80::a%unknown", "fe80::a%17%19", "fe80::a%17,fe80::a%19", "2001:db8::a%17", "192.0.2.1%17" })
         {
             using var unknownLink = Station(invalidLink);
+            unknownLink.DefaultRequestHeaders.Add("Cookie", primary.Cookie);
             var unavailable = await Caps(unknownLink);
             Check(!unavailable.GetProperty("authorized").GetBoolean() && !unavailable.GetProperty("canSubmit").GetBoolean()
                 && unavailable.GetProperty("station").ValueKind == JsonValueKind.Null,
-                "Unverified or different link cannot select the DNS station: " + invalidLink);
+                "An unverified link cannot claim a station even with a cookie: " + invalidLink);
             await Rejected(unknownLink.GetAsync("/api/jobs"), "No job history for an unverified link");
         }
         using var loopback = Station("127.0.0.1", hostname: "localhost");
         if (automatic)
         {
-            var stations = new object[] { new { name = "PC03", local = true }, new { name = "PC02", ip = "192.0.2.2" } };
+            var stations = new object[] { new { name = "PC03", local = true }, new { name = "PC02" } };
             JobWorkspace.WriteJson(file, new { schemaVersion = 1, rooms = new[] { new { room = "A101", stations } } });
             using var v6 = Station("::1", hostname: "localhost");
             using var named = Station("192.0.2.4");
             using var remote = Station("192.0.2.2");
+            remote.DefaultRequestHeaders.Add("Cookie", other.DefaultRequestHeaders.GetValues("Cookie").Single());
+            named.DefaultRequestHeaders.Add("Cookie", primary.Cookie);
+            Check(!(await Caps(pc)).GetProperty("authorized").GetBoolean(),
+                "Removing a seat from the live table suspends its registered profile");
+            var list = await admin.GetFromJsonAsync<JsonElement>("/api/registration/list");
+            Check(list.GetProperty("stations").EnumerateArray().Single().GetProperty("name").GetString() == "PC02",
+                "Only remote seats are offered for approval, including seats without DNS or IP");
             var localInfo = await Caps(loopback);
             var namedInfo = await Caps(named);
             var remoteInfo = await Caps(remote);
@@ -532,8 +557,9 @@ try
 
             File.WriteAllText(file, File.ReadAllText(file).Replace("192.0.2.2", "192.0.2.4"));
             var conflict = await Caps(named);
-            Check(conflict.GetProperty("isServerHost").GetBoolean() && !conflict.GetProperty("authorized").GetBoolean()
-                && !conflict.GetProperty("canSubmit").GetBoolean(), "Overlapping IP cannot grant another station or direct launch");
+            Check(conflict.GetProperty("isServerHost").GetBoolean() && conflict.GetProperty("authorized").GetBoolean()
+                && Bind(named, conflict) == implicitTag,
+                "A legacy IP label and a classroom cookie cannot change the local server identity");
             File.WriteAllText(file, "{}");
             var broken = await Caps(loopback);
             Check(broken.GetProperty("isServerHost").GetBoolean() && !broken.GetProperty("authorized").GetBoolean()
@@ -549,25 +575,23 @@ try
         {
             using var unknown = Station(address);
             var unbound = await Caps(unknown);
-            Check(!unbound.GetProperty("authorized").GetBoolean() && !unbound.GetProperty("isServerHost").GetBoolean() &&
+            Check(!unbound.GetProperty("authorized").GetBoolean() && unbound.GetProperty("isServerHost").ValueKind != JsonValueKind.True &&
                 unbound.GetProperty("station").ValueKind == JsonValueKind.Null &&
                 unbound.GetProperty("accessMode").GetString() == "workstation",
                 "Unrecognized peers have public capabilities only");
             await Rejected(unknown.GetAsync("/api/jobs"), "No job list without a matched workstation");
         }
 
-        using var pc = Station("192.0.2.1");
-        using var other = Station("192.0.2.2");
         var info = await Caps(pc);
         var seat = info.GetProperty("station");
         Check(info.GetProperty("canSubmit").GetBoolean() && seat.GetProperty("name").GetString() == "PC01" &&
               seat.GetProperty("room").GetString() == "A101" && seat.GetProperty("lesson").GetString() == "L01" &&
               !seat.TryGetProperty("group", out _) && !seat.TryGetProperty("details", out _),
-              "DNS station recognized without exposing administrator notes");
+              "Approved station recognized without exposing administrator notes");
         Check((await pc.PostAsync("/api/jobs", Upload())).StatusCode == HttpStatusCode.Conflict,
             "An unbound client cannot submit for a workstation");
         var original = Bind(pc, info);
-        Check(original.Length == 64 && original != Bind(other, await Caps(other)), "Distinct fixed IP workstation");
+        Check(original.Length == 64 && original != Bind(other, await Caps(other)), "Distinct approved profiles for different workstations");
         var attempt = Guid.NewGuid().ToString();
         var id = await Submit(pc, attempt);
         Check(await Submit(pc, attempt) == id, "Safe retry in the same lesson");
@@ -617,6 +641,34 @@ try
               "Station metadata remains outside delivery");
         Check((await pc.PostAsync($"/api/jobs/{id}/receipt", null)).IsSuccessStatusCode,
               "Original station can confirm receipt");
+        using var edge = Station("192.0.2.1");
+        edge.DefaultRequestHeaders.UserAgent.ParseAdd("Chrome/130.0 Edg/130.0");
+        var secondary = await enrollment.Enroll(edge, "PC01");
+        var profiles = await admin.GetFromJsonAsync<JsonElement>("/api/registration/list");
+        Check(profiles.GetProperty("registrations").EnumerateArray()
+            .Single(p => p.GetProperty("id").GetString() == secondary.Id).GetProperty("browser").GetString() == "Microsoft Edge",
+            "The administrator can distinguish Edge and Chrome on the same station");
+        Check(primary.Id != secondary.Id && Bind(edge, await Caps(edge)) == original &&
+            await edge.GetStringAsync($"/api/jobs/{id}/manifest") == delivery,
+            "Two independently approved profiles share the station's delivered results");
+        await enrollment.Revoke(primary.Id);
+        Check((await Caps(pc)).GetProperty("registrationState").GetString() == "revoked" &&
+            (await pc.GetAsync("/api/jobs")).StatusCode == HttpStatusCode.Forbidden &&
+            (await scoped.PostAsync("/api/jobs", Upload())).StatusCode == HttpStatusCode.Forbidden &&
+            (await globalV6.GetAsync($"/api/jobs/{id}/manifest")).StatusCode == HttpStatusCode.Forbidden &&
+            (await namedLink.GetAsync($"/api/jobs/{id}/files/0")).StatusCode == HttpStatusCode.Forbidden &&
+            (await pc.PostAsync($"/api/jobs/{id}/receipt", null)).StatusCode == HttpStatusCode.Forbidden,
+            "Revocation blocks subsequent operations in every tab, including delivery and receipts");
+        Check(await edge.GetStringAsync($"/api/jobs/{id}/manifest") == delivery,
+            "Revocation is per profile and does not erase the station history");
+        var replacement = await enrollment.Enroll(pc, "PC01");
+        Check(replacement.Id != primary.Id && replacement.Cookie != primary.Cookie &&
+            (await scoped.GetAsync("/api/jobs")).StatusCode == HttpStatusCode.Forbidden,
+            "A new registration cannot resurrect a revoked cookie");
+        File.Delete(keyFile);
+        Check((await admin.GetAsync("/api/registration/list")).StatusCode == HttpStatusCode.Forbidden &&
+            (await Caps(pc)).GetProperty("authorized").GetBoolean(),
+            "A missing administration key blocks management without breaking registered workstations");
         File.WriteAllText(file, "{}");
         Check(!(await Caps(pc)).GetProperty("authorized").GetBoolean() &&
               (await pc.GetAsync("/api/jobs")).StatusCode == HttpStatusCode.Forbidden,

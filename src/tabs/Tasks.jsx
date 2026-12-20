@@ -49,7 +49,7 @@ import {
 import { TaskAccessDialog } from "../components/tasks/TaskAccessDialog.jsx";
 import { pickProjectDisk, prepareCatalogBinding, readCatalogBindingResult } from "../services/taskAccessService.js";
 import { inspectLocalSolver, canOpenTaskList, canSubmitToServer, localLaunchRestriction } from "../services/solverAvailability.js";
-import { serverJobsTitle } from "../services/serverCapabilities.js";
+import { registrationPrompt, serverJobsTitle } from "../services/serverCapabilities.js";
 import { diskLabel, findProjectDisk, readRecentProjectDisks, saveProjectDisk, saveTaskQueueCatalog } from "../services/projectDiskAccessService.js";
 
 import { installTaskPanelResize } from "../services/taskPanelResize.js";
@@ -68,6 +68,7 @@ export function Tasks(props) {
   const localReady = () => localSolver()?.state === "ready";
   const server = () => typeof props.onServerSubmit === "function" ? props.serverCapabilities : undefined;
   const workstation = () => props.serverCapabilities?.accessMode === "workstation";
+  const registration = () => props.onOpenServerJobs && registrationPrompt(props.serverCapabilities);
   let diskProbeRevision = 0;
   function selectProjectDisk(disk, installation = null) {
     const revision = ++diskProbeRevision;
@@ -116,6 +117,9 @@ export function Tasks(props) {
   const [taskResultsText, setTaskResultsText] = createSignal("");
   const [demoLoading, setDemoLoading] = createSignal(false);
   const [taskLaunchOpen, setTaskLaunchOpen] = createSignal(false);
+  // The focus handler also reads this prop outside Solid's render context
+  // when the user returns from registration. Keep the condition in an accessor.
+  const taskLaunchVisible = () => taskLaunchOpen() && props.active !== false;
   const [launchStation, setLaunchStation] = createSignal();
   // null means the list was opened before identification. Pin the first confirmed
   // context, including undefined for a domain user, until this list is reopened.
@@ -1238,7 +1242,13 @@ export function Tasks(props) {
             disabled={operationsBlocked()}
             title="Данные OM-модели и конфигурация обмена для загруженного в редактор задания"
             onClick={openOMClient}>Клиентская модель…</button>
-          <Show when={props.serverCapabilities?.deployment === "lan" && props.onOpenServerJobs}>
+          <Show when={registration()}>
+            {action => <a href={action().href} target="_blank" rel="noopener noreferrer" title={action().notice}
+              style={{ "grid-column": "1 / -1", color: "#a8d7ff", "text-align": "center", padding: "8px 0" }}>
+              {action().label}
+            </a>}
+          </Show>
+          <Show when={props.serverCapabilities?.deployment === "lan" && props.onOpenServerJobs && !registration()}>
             <button type="button" class="task-server-jobs-button" style={{ "grid-column": "1 / -1" }}
               disabled={navigationBlocked() || !props.serverCapabilities.authorized}
               title={props.serverCapabilities.authorized ? undefined : !props.serverCapabilities.apiAvailable
@@ -1290,7 +1300,7 @@ export function Tasks(props) {
         resultsSummary={taskResultsText()} />
 
       <TaskLaunchWindow
-        open={taskLaunchOpen() && props.active !== false}
+        open={taskLaunchVisible()}
         rootHandle={taskLaunchRoot()}
         diskHandle={diskHandle()} catalogs={catalogs()} draggedTask={draggedTask()}
         initialRect={taskLaunchRect()}

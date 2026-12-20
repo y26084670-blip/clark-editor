@@ -15,32 +15,24 @@ public sealed record StationInfo(string Room, string Name, string Lesson, string
 // A null role means that the network interfaces could not be inspected.
 internal readonly record struct WorkstationMatch(bool? IsServerHost, StationInfo? Station);
 
-// Only the administrator supplies host names. Neither the browser nor reverse DNS selects an owner.
+// Address checks are only for recognizing the server. Remote profiles are
+// assigned by an administrator. A live table always determines the lesson.
 public sealed class WorkstationDirectory
 {
-    private sealed record Entry(StationInfo Station, string? Dns, IPAddress? Ip, bool Local = false);
+    private sealed record Entry(StationInfo Station, bool Local = false);
     public readonly record struct LinkAddress(IPAddress Address, string Name, string InterfaceId);
-    private sealed record Snapshot(byte[] Table, long Start, Dictionary<IPAddress, StationInfo?> Map,
-        StationInfo Local, LinkAddress[]? Links);
+    private sealed record Snapshot(byte[] Table, StationInfo Local, StationInfo[] Seats);
 
     private readonly string path;
-    private readonly Func<string, CancellationToken, Task<IPAddress[]>> lookup;
-    private readonly Func<long> milliseconds;
     private readonly Func<IEnumerable<IPAddress>> localAddresses;
     private readonly Func<IEnumerable<LinkAddress>> linkAddresses;
-    private readonly SemaphoreSlim refresh = new(1, 1);
+    private readonly Lock refresh = new();
     private Snapshot? current;
 
-    public WorkstationDirectory(string path)
-        : this(path, Dns.GetHostAddressesAsync, () => Environment.TickCount64) { }
-
-    public WorkstationDirectory(string path, Func<string, CancellationToken, Task<IPAddress[]>> lookup,
-        Func<long> milliseconds, Func<IEnumerable<IPAddress>>? localAddresses = null,
+    public WorkstationDirectory(string path, Func<IEnumerable<IPAddress>>? localAddresses = null,
         Func<IEnumerable<LinkAddress>>? linkAddresses = null)
     {
         this.path = Path.GetFullPath(path);
-        this.lookup = lookup;
-        this.milliseconds = milliseconds;
         this.localAddresses = localAddresses ?? ActiveAddresses;
         this.linkAddresses = linkAddresses ?? ActiveLinks;
     }
@@ -59,76 +51,53 @@ public sealed class WorkstationDirectory
         return bytes;
     }
 
-    public async Task<StationInfo?> ResolveAsync(IPAddress peer, CancellationToken token) =>
-        (await ResolvePeerAsync(peer, token)).Station;
-
-    internal async Task<WorkstationMatch> ResolvePeerAsync(IPAddress peer, CancellationToken token, string? zone = null)
+    // Check device interfaces independently of table validity so a bad table
+    // cannot allow a direct local solver launch on the server.
+    internal bool? IsServer(IPAddress peer, string? zone = null)
     {
         var ip = Normalize(peer);
-        LinkAddress[]? links = null;
-        // Check interfaces on every request, independently of table validity and DNS caching.
-        // A server with a broken table still must not launch a local calculation in Editor.
+        if (IsLocalLoopback(ip)) return true;
+        if (!IsUnicast(ip) || IPAddress.IsLoopback(ip)) return null;
         try
         {
             if (ip.IsIPv6LinkLocal)
             {
-                links = linkAddresses().ToArray();
+                var links = linkAddresses().ToArray();
                 var scoped = OnServerLink(ip, zone, links);
-                if (scoped == null) return default;
-                ip = scoped;
+                return scoped == null ? null : links.Any(link => scoped.Equals(link.Address));
             }
-            var snapshot = await ReadSnapshotAsync(token, links);
-            bool isServer = links != null ? links.Any(link => ip.Equals(link.Address)) :
-                IsLocalLoopback(ip) || (IsUnicast(ip) && localAddresses().Any(address => ip.Equals(Normalize(address))));
-            if (snapshot == null) return new(isServer, null);
-            if (isServer) return new(true, snapshot.Map.ContainsKey(ip) ? null : snapshot.Local);
-            return new(false, snapshot.Map.GetValueOrDefault(ip));
+            return localAddresses().Any(address => ip.Equals(Normalize(address)));
         }
         catch (Exception ex) when (ex is IOException or NetworkInformationException or SocketException
             or PlatformNotSupportedException or UnauthorizedAccessException or System.Security.SecurityException)
         {
-            // An unknown interface assignment cannot be trusted as a classroom station.
-            return default;
+            return null;
         }
     }
 
-    // Re-read the local table even on a DNS cache hit. A replaced, missing, or invalid table
-    // must not authorize requests under the previous lesson. A single refresh serves all peers.
-    private async Task<Snapshot?> ReadSnapshotAsync(CancellationToken token, LinkAddress[]? links)
+    // Always check the contents, including a same-size, same-timestamp replacement.
+    // Never serve an old assignment if the live table disappears or becomes invalid.
+    private Snapshot ReadSnapshot()
     {
-        await refresh.WaitAsync(token);
-        try
+        lock (refresh)
         {
             var bytes = ReadTable(path);
-            long now = milliseconds();
-            // Interface indices can be reused. A cached DNS answer for one
-            // adapter must never be reused after it has been replaced.
-            if (current == null || !bytes.AsSpan().SequenceEqual(current.Table) ||
-                (links != null && (current.Links == null || !links.SequenceEqual(current.Links))) ||
-                now - current.Start is < 0 or >= 30_000)
-            {
-                current = null;
-                var entries = Parse(bytes);
-                var map = await ResolveNamesAsync(entries);
-                if (links != null && !links.SequenceEqual(linkAddresses())) return null;
-                if (!bytes.AsSpan().SequenceEqual(ReadTable(path))) return null;
-                // Older classroom tables can omit the server. Use the first room and its
-                // current lesson without modifying the file or reusing a client's identity.
-                var local = entries.SingleOrDefault(e => e.Local)?.Station
-                    ?? (entries[0].Station with { Name = "SERVER", IsImplicitServer = true });
-                current = new(bytes, now, map, local, links);
-            }
-            token.ThrowIfCancellationRequested();
-            return current;
+            if (current != null && bytes.AsSpan().SequenceEqual(current.Table)) return current;
+            var entries = Parse(bytes);
+            var local = entries.SingleOrDefault(e => e.Local)?.Station
+                ?? (entries[0].Station with { Name = "SERVER", IsImplicitServer = true });
+            return current = new(bytes, local, entries.Where(e => !e.Local).Select(e => e.Station).ToArray());
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
-            or System.Security.SecurityException or NetworkInformationException or SocketException
-            or PlatformNotSupportedException)
-        {
-            current = null;
-            return null;
-        }
-        finally { refresh.Release(); }
+    }
+
+    internal IReadOnlyList<StationInfo> RemoteSeats() => ReadSnapshot().Seats;
+
+    internal StationInfo? Resolve(bool server, string? room, string? name)
+    {
+        var snapshot = ReadSnapshot();
+        if (server) return snapshot.Local;
+        return Array.Find(snapshot.Seats, s => s.Room.Equals(room, StringComparison.OrdinalIgnoreCase)
+            && s.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
     }
 
     private static IPAddress Normalize(IPAddress address) =>
@@ -190,44 +159,6 @@ public sealed class WorkstationDirectory
     private static bool IsUnicast(IPAddress ip) => ip.AddressFamily == AddressFamily.InterNetwork
         ? ip.GetAddressBytes()[0] is > 0 and < 224
         : !ip.Equals(IPAddress.IPv6Any) && !ip.IsIPv6Multicast && (ip.ScopeId == 0 || ip.IsIPv6LinkLocal);
-
-    private async Task<Dictionary<IPAddress, StationInfo?>> ResolveNamesAsync(List<Entry> entries)
-    {
-        var map = new Dictionary<IPAddress, StationInfo?>();
-        void Add(IPAddress address, StationInfo station)
-        {
-            // A collision remains denied even if a third station resolves to that address.
-            if (!map.TryAdd(address, station) && map[address] != station) map[address] = null;
-        }
-
-        foreach (var e in entries)
-            if (e.Ip != null) Add(e.Ip, e.Station);
-        using var batch = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-        await Parallel.ForEachAsync(entries.Where(e => e.Dns != null),
-            new ParallelOptions { MaxDegreeOfParallelism = 32 }, async (e, _) =>
-        {
-            if (batch.IsCancellationRequested) return;
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(batch.Token);
-            timeout.CancelAfter(TimeSpan.FromMilliseconds(1500));
-            try
-            {
-                var addresses = await lookup(e.Dns!, timeout.Token).WaitAsync(timeout.Token);
-                lock (map)
-                    foreach (var ip in addresses.Select(Normalize).Where(IsUnicast))
-                    {
-                        // IPAddress equality includes ScopeId. Never turn a bare
-                        // link-local result into a wildcard across different LANs.
-                        if (!ip.IsIPv6LinkLocal || ip.ScopeId != 0) Add(ip, e.Station);
-                    }
-            }
-            catch (Exception ex) when (ex is SocketException or OperationCanceledException or ArgumentException
-                or TimeoutException or IOException)
-            {
-                // A failed lookup grants no address. Never carry DNS answers over from a previous map.
-            }
-        });
-        return map;
-    }
 
     private static readonly Regex Code = new(@"\A[A-Za-z0-9][A-Za-z0-9_-]{0,31}\z");
     private static readonly Regex Label = new(@"\A[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\z");
@@ -303,21 +234,21 @@ public sealed class WorkstationDirectory
                             throw new InvalidDataException($"Для {id} допустимо только local=true без dns и ip.");
                         if (hasLocal)
                             throw new InvalidDataException("В таблице допускается только одно рабочее место с local=true.");
-                        result.Add(new(station, null, null, true));
+                        result.Add(new(station, true));
                         hasLocal = true;
                         continue;
                     }
-                    if ((dns == null) == (ip == null))
-                        throw new InvalidDataException($"Для {id} укажите один вариант — dns, ip или local=true.");
+                    // Older tables may carry one legacy address. Validate its format but never authorize by it.
+                    if (dns != null && ip != null)
+                        throw new InvalidDataException($"Для {id} нельзя одновременно указывать dns и ip.");
                     if (dns != null)
                     {
                         string host = dns.EndsWith('.') ? dns[..^1] : dns;
                         if (!IsDnsName(host))
                             throw new InvalidDataException($"Недопустимое DNS-имя для {id}.");
                         if (!hosts.Add(host)) throw new InvalidDataException($"Повторяется DNS-имя для {id}.");
-                        result.Add(new(station, dns, null));
                     }
-                    else
+                    else if (ip != null)
                     {
                         if (!IPAddress.TryParse(ip, out var address) || ip!.Contains('%') || ip.Contains('[') ||
                             (address.AddressFamily == AddressFamily.InterNetwork && ip != address.ToString()) ||
@@ -325,8 +256,8 @@ public sealed class WorkstationDirectory
                             throw new InvalidDataException($"Недопустимый IP-адрес для {id}.");
                         address = Normalize(address);
                         if (!addresses.Add(address)) throw new InvalidDataException($"Повторяется IP-адрес для {id}.");
-                        result.Add(new(station, null, address));
                     }
+                    result.Add(new(station));
                 }
             }
             return result;

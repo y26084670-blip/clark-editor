@@ -11,6 +11,7 @@ public static class JobApi
         var options = app.Services.GetRequiredService<JobServerOptions>();
         var solver = app.Services.GetRequiredService<SolverDiscovery>();
         var identity = app.Services.GetRequiredService<IJobIdentity>();
+        if (identity is CaddyGateway gateway) gateway.Registration?.Map(app);
         var api = app.MapGroup("/api");
         static IResult Error(int status, string message) => Results.Json(new { message }, statusCode: status);
         api.AddEndpointFilter(async (context, next) =>
@@ -71,6 +72,7 @@ public static class JobApi
             return Results.Json(new
             {
                 accessMode = identity.AccessMode,
+                registrationState = BrowserRegistration.State(http),
                 isServerHost = http.Items[typeof(WorkstationMatch)] is WorkstationMatch peer ? peer.IsServerHost : false,
                 station = owner?.Station is { } place
                     ? new { place.Room, place.Name, place.Lesson, context = owner.Context } : null,

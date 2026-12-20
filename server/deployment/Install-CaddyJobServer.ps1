@@ -1005,6 +1005,32 @@ function Copy-ServerAccess([string] $Root, [string] $Next) {
     }
 }
 
+# Separate from the Caddy proxy secret. Create the file with a private ACL
+# before writing any key bytes, even on a volume with permissive inheritance.
+# A successful binary switch rotates this key, not the approved browser profiles.
+function New-WorkstationAdminKey([string] $Folder, $ApiSid) {
+    $file = Join-Path $Folder 'workstation-admin.key'
+    $acl = [Security.AccessControl.FileSecurity]::new()
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($id in 'S-1-5-18','S-1-5-32-544') {
+        $sid = [Security.Principal.SecurityIdentifier]::new($id)
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', 'Allow'))
+    }
+    # The installer account can select this one file from a non-elevated browser.
+    $operator = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    foreach ($sid in $ApiSid, $operator) {
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid, 'Read', 'Allow'))
+    }
+    $bytes = [byte[]]::new(32)
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+    $key = [Text.Encoding]::ASCII.GetBytes([BitConverter]::ToString($bytes).Replace('-', ''))
+    $stream = [IO.FileStream]::new($file, [IO.FileMode]::CreateNew,
+        [Security.AccessControl.FileSystemRights]::Write, [IO.FileShare]::None, 4096,
+        [IO.FileOptions]::None, $acl)
+    try { $stream.Write($key, 0, $key.Length) } finally { $stream.Dispose() }
+}
+
 function Set-ServerPermissions([string] $Next) {
     $setup = !$installed -or $Repair
     if ($setup) {
@@ -1036,6 +1062,7 @@ function Set-ServerPermissions([string] $Next) {
         }
         $code = if ($name -eq 'ClarkJobApi') { "$Next\web" } else { "$Next\worker" }
         Grant-DirectoryRead $code $sid
+        if ($byStation -and $name -eq 'ClarkJobApi') { New-WorkstationAdminKey $code $sid }
         if ($setup) {
             Add-DirectoryRule $jobsAcl $sid 'Modify'
             Add-DirectoryRule $solverAcl $sid 'ReadAndExecute'
@@ -1248,4 +1275,10 @@ if ($autoTls) {
 Write-Host "Editor: https://$DnsName/clark-editor/"
 Write-Host "Viewer: https://$DnsName/clark-viewer/"
 Write-Host "Очередь и результаты: $jobs"
-if ($byStation) { Write-Host "Действующая таблица рабочих мест: $web\workstations.json" }
+if ($byStation) {
+    Write-Host "Действующая таблица рабочих мест: $web\workstations.json"
+    $adminHost = if ($autoTls) { 'localhost' } else { $DnsName }
+    Write-Host "Управление рабочими местами на этом ПК: https://$adminHost/api/registration/admin"
+    Write-Host "Ключ администратора: $web\workstation-admin.key. Не передавайте его на учебные ПК."
+    if ($DnsName -ine 'localhost') { Write-Host "Регистрация браузера после установки доверия: https://$DnsName/api/registration" }
+}

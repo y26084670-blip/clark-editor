@@ -29,6 +29,21 @@ export function serverJobsTitle(workstation) {
   return workstation ? "Расчёты рабочего места" : "Мои серверные расчёты";
 }
 
+// Only offer enrollment when the LAN API explicitly supports it. A public
+// Editor, an older server or an unknown machine role must never initiate it.
+export function registrationPrompt(server) {
+  if (server?.deployment !== "lan" || server.accessMode !== "workstation" || !server.apiAvailable ||
+      server.isServerHost !== false || server.authorized !== false) return null;
+  const action = { href: "/api/registration", label: "Зарегистрировать рабочее место" };
+  switch (server.registrationState) {
+    case "pending": return { ...action, label: "Проверить заявку", notice: "Заявка ожидает подтверждения администратора." };
+    case "revoked": return { ...action, notice: "Администратор отозвал регистрацию или отклонил заявку." };
+    case "expired": return { ...action, notice: "Срок действия заявки или регистрации истёк." };
+    case "unregistered": return { ...action, notice: "Для серверных расчётов зарегистрируйте этот профиль браузера." };
+    default: return null;
+  }
+}
+
 export async function readDeployment(request = fetch, base = import.meta.env?.BASE_URL ?? "/") {
   try {
     const profile = await readJson(base + "clark-deployment.json", request);
@@ -53,11 +68,15 @@ export async function readServerCapabilities(deployment, request = fetch, previo
       // The API sees local interface addresses even when Editor is opened by DNS name.
       // A legacy API has no role flag. Only loopback URLs identify its host unambiguously.
       if (typeof reply.isServerHost === "boolean") isServerHost = reply.isServerHost;
-      else if (reply.isServerHost === undefined) {
+      else if (reply.isServerHost === undefined && reply.registrationState == null) {
         isServerHost = previousHost ?? /^(localhost\.?|127\.\d+\.\d+\.\d+|\[::1\])$/iu.test(globalThis.location?.hostname);
       } else return unavailable;
     }
-    const station = accessMode === "workstation" && reply.authorized === true ? readStation(reply.station) : null;
+    // Older workstation APIs do not report a registration state. New APIs
+    // must confirm both the profile's role and the current station context.
+    const registrationState = accessMode === "workstation" ? reply.registrationState ?? null : null;
+    const confirmed = registrationState === null || registrationState === (isServerHost ? "server" : "registered");
+    const station = accessMode === "workstation" && confirmed && reply.authorized === true ? readStation(reply.station) : null;
     const authorized = accessMode === "domain" ? reply.authorized === true : station !== null;
     // Older servers only understand ordinary calculations. Never infer OM from solver availability.
     const omModels = authorized && reply.omAvailable === true && Array.isArray(reply.omModels)
@@ -68,6 +87,7 @@ export async function readServerCapabilities(deployment, request = fetch, previo
       apiAvailable: true,
       accessMode,
       isServerHost,
+      registrationState,
       station,
       solverInstalled: reply.solverInstalled,
       solverVersion: typeof reply.solverVersion === "string" ? reply.solverVersion : null,

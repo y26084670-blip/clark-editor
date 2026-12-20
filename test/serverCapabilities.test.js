@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readDeployment, readServerCapabilities, serverJobsTitle, stationLabel } from "../src/services/serverCapabilities.js";
-import { canOpenTaskList, canSubmitToServer, localLaunchRestriction } from "../src/services/solverAvailability.js";
+import { readDeployment, readServerCapabilities, registrationPrompt, serverJobsTitle, stationLabel } from "../src/services/serverCapabilities.js";
+import { canOpenTaskList, canSubmitToServer, localLaunchRestriction, serverSubmissionBlock } from "../src/services/solverAvailability.js";
 
 test("Internet builds cannot enable remote jobs even with the solver installed", async () => {
   let count = 0;
@@ -46,6 +46,53 @@ test("an API outage retains the machine role but never grants queue access", asy
     assert.equal(canSubmitToServer(reply), false);
     assert.equal(reply.authorized, false);
   }
+});
+
+test("registration is only offered by a compatible LAN server to a remote workstation profile", async () => {
+  const remote = { deployment: "lan", accessMode: "workstation", isServerHost: false, authorized: false,
+    solverInstalled: true, registrationState: "unregistered" };
+  const read = overrides => readServerCapabilities("lan", async () => Response.json({ ...remote, ...overrides }));
+  for (const registrationState of ["unregistered", "pending", "expired", "revoked"]) {
+    const snapshot = await read({ registrationState });
+    const prompt = registrationPrompt(snapshot);
+    assert.equal(prompt.href, "/api/registration");
+    assert.equal(prompt.label, registrationState === "pending" ? "Проверить заявку" : "Зарегистрировать рабочее место");
+    assert.equal(serverSubmissionBlock(snapshot), prompt.notice);
+    assert.equal(canSubmitToServer(snapshot), false);
+    assert.equal(localLaunchRestriction(snapshot), "");
+  }
+  for (const change of [{ isServerHost: true }, { isServerHost: null }, { isServerHost: undefined }, { accessMode: "domain" },
+    { registrationState: undefined }, { registrationState: "unavailable" }, { registrationState: "other" }]) {
+    assert.equal(registrationPrompt(await read(change)), null);
+  }
+  assert.equal(registrationPrompt(await readServerCapabilities("internet")), null);
+  assert.equal(registrationPrompt(await readServerCapabilities("lan", async () => { throw Error("offline"); })), null);
+});
+
+test("only an active role and a valid workstation can grant access after registration", async () => {
+  const station = { room: "A101", name: "PC02", lesson: "L01", context: "B".repeat(64) };
+  const read = (registrationState, change) => readServerCapabilities("lan", async () => Response.json({
+    deployment: "lan", accessMode: "workstation", isServerHost: false, authorized: true, station,
+    solverInstalled: true, solverAvailable: true, serverCalculationEnabled: true, queueAvailable: true,
+    canSubmit: true, readyCount: 2, registrationState, ...change,
+  }));
+  const profile = await read("registered");
+  assert.equal(registrationPrompt(profile), null);
+  assert.equal(canSubmitToServer(profile), true);
+  assert.deepEqual(profile.station, station);
+  const host = await read("server", { isServerHost: true });
+  assert.equal(registrationPrompt(host), null);
+  assert.equal(canSubmitToServer(host), true);
+  assert.ok(localLaunchRestriction(host));
+  for (const state of ["pending", "expired", "revoked", "unregistered", "unavailable", "unknown", "server"]) {
+    const stale = await read(state);
+    assert.equal(stale.authorized, false);
+    assert.equal(stale.station, null);
+    assert.equal(stale.readyCount, 0);
+    assert.equal(canSubmitToServer(stale), false);
+  }
+  assert.equal((await read("registered", { authorized: false })).authorized, false);
+  assert.equal((await read("registered", { station: null })).authorized, false);
 });
 
 test("OM requires an explicit capability and an authorized list of installed models", async () => {

@@ -1,6 +1,7 @@
 import { createEffect, Show } from "solid-js";
 import { ProjectDiskChoices } from "./ProjectDiskChoices.jsx";
 import { localLaunchRestriction } from "../../services/solverAvailability.js";
+import { registrationPrompt } from "../../services/serverCapabilities.js";
 import "./TaskAccessDialog.css";
 
 function serverNotice(server) {
@@ -31,8 +32,13 @@ export function TaskAccessDialog(props) {
     <h2 id="task-access-title">Доступ к проектам
       <Show when={props.serverCapabilities?.accessMode === "workstation"}>
         <span class="task-access-station" role="status">
-          <Show keyed when={props.serverCapabilities.station} fallback="Рабочее место не определено">
-            {station => `Аудитория ${station.room} · Место ${station.name}`}
+          <Show when={registrationPrompt(props.serverCapabilities)} fallback={
+            <Show keyed when={props.serverCapabilities.station} fallback="Рабочее место не определено">
+              {station => `Аудитория ${station.room} · Место ${station.name}`}
+            </Show>
+          }>
+            {action => <a style={{ color: "inherit" }} href={action().href} target="_blank" rel="noopener noreferrer"
+              title={action().notice}>{action().label}</a>}
           </Show>
         </span>
       </Show>

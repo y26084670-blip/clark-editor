@@ -31,7 +31,7 @@ if (args.FirstOrDefault() == "--check-workstations")
     {
         if (args.Length != 2) throw new InvalidDataException("Укажите один файл таблицы рабочих мест.");
         WorkstationDirectory.ValidateFile(args[1]);
-        Console.WriteLine("Структура таблицы рабочих мест проверена. Адреса DNS проверяются при работе API.");
+        Console.WriteLine("Структура таблицы рабочих мест проверена. Профили браузеров регистрируются в мастере.");
     }
     catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
         or System.Text.Json.JsonException or ArgumentException or NotSupportedException)
@@ -88,7 +88,9 @@ if (worker)
 CaddyGateway? gateway = null;
 if (caddy)
 {
-    gateway = new CaddyGateway(options, builder.Configuration);
+    var registrations = builder.Configuration["Caddy:AccessMode"] == "workstation"
+        ? new RegistrationStore(Path.Combine(workspace.Root, "registrations.sqlite")) : null;
+    gateway = new CaddyGateway(options, builder.Configuration, store: registrations);
     builder.Services.AddSingleton<IJobIdentity>(gateway);
     builder.Services.AddWindowsService(s => s.ServiceName = "ClarkJobApi");
     builder.WebHost.ConfigureKestrel(server =>

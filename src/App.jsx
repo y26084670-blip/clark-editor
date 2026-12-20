@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Show, onCleanup, onMount } from "solid-js";
 
-import { watchServerCapabilities } from "./services/serverCapabilities.js";
+import { registrationPrompt, watchServerCapabilities } from "./services/serverCapabilities.js";
 import { submitServerJobs } from "./services/serverJobService.js";
 import { ServerJobsWindow } from "./components/tasks/ServerJobsWindow.jsx";
 import { Tasks } from "./tabs/Tasks.jsx";
@@ -67,7 +67,7 @@ export default function App() {
           (previous?.station?.context !== next.station?.context || (next.apiAvailable && !next.authorized))) {
         const message = !next.apiAvailable ? "Служба серверных расчётов недоступна."
           : next.authorized ? "Рабочее место или занятие изменилось. Откройте список заново."
-          : "Доступ к серверным расчётам закрыт. Обратитесь к администратору.";
+          : registrationPrompt(next)?.notice || "Доступ к серверным расчётам закрыт. Обратитесь к администратору.";
         session.abort(new Error(message));
         session = new AbortController();
         closeServerJobs(message);

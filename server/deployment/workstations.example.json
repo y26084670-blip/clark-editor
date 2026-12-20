@@ -12,12 +12,10 @@
           "local": true
         },
         {
-          "name": "PC01",
-          "dns": "pc01.class.example"
+          "name": "PC01"
         },
         {
-          "name": "PC02",
-          "ip": "192.0.2.12"
+          "name": "PC02"
         }
       ]
     }

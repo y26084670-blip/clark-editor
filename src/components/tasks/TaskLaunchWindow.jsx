@@ -17,7 +17,7 @@ import {
   parseMpiRanks, formatMpiRanks, readRuntimeSettings,
 } from "../../services/taskLaunchService.js";
 import { canSubmitToServer, localLaunchRestriction, serverSubmissionBlock } from "../../services/solverAvailability.js";
-import { stationLabel } from "../../services/serverCapabilities.js";
+import { registrationPrompt, stationLabel } from "../../services/serverCapabilities.js";
 import { changeTaskList } from "../../services/taskListFile.js";
 import { TASK_DRAG_TYPE, createTaskQueueEntry, describeTaskQueue } from "../../services/taskQueueService.js";
 import "./TaskLaunchWindow.css";
@@ -72,6 +72,7 @@ export function TaskLaunchWindow(props) {
   const serverChecked = () => host() || (serverRequested() ?? serverDefault());
   createEffect(on(() => props.diskHandle, () => setServerRequested(null), { defer: true }));
   const serverMode = () => serverChecked() && isCalculation(launchMode());
+  const registration = () => registrationPrompt(props.serverCapabilities);
   const nativeMode = () => !serverMode() && localReady() && !restriction(launchMode());
   function controlAvailable(mode) {
     if (mode === "server") return !host() && (serverChecked() || serverReady());
@@ -689,7 +690,12 @@ export function TaskLaunchWindow(props) {
         <Show when={notice()}><div class="task-launch-notice" role="status">{notice()}</div></Show>
         <Show when={selectedLaunchReason() && selectedLaunchReason() !== stationWarning && !locked() && enabledEntries().length && !error()
           && (!nativeMode() || !preparationError()) && !includedDirty()}>
-          <div class="task-launch-notice" role="status">{selectedLaunchReason()}</div>
+          <div class="task-launch-notice" role="status">{selectedLaunchReason()}
+            <Show when={selectedLaunchReason() === registration()?.notice && registration()}>
+              {action => <>{" "}<a href={action().href} target="_blank" rel="noopener noreferrer"
+                style={{ color: "#a8d7ff" }}>{action().label}</a></>}
+            </Show>
+          </div>
         </Show>
         <Show when={importMessages().length}>
           <details open>

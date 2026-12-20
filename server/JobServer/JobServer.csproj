@@ -3,7 +3,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>1.6.2</Version>
+    <Version>1.7.0</Version>
     <RootNamespace>Clark.JobServer</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
@@ -12,6 +12,7 @@
     <!-- Keep the autonomous Windows bundle flat for the installer. IIS uses the source project. -->
     <None Include="../deployment/Install-CaddyJobServer.ps1;../deployment/Install-ClarkTrust.ps1;../deployment/Update-ClarkGui.ps1;../deployment/Caddyfile;../deployment/Caddyfile.workstation;../deployment/Caddyfile.auto;../deployment/workstations.example.json"
           Link="%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+    <EmbeddedResource Include="Registration.html" LogicalName="Registration.html" />
     <EmbeddedResource Include="Database.sql" LogicalName="Database.sql" />
   </ItemGroup>
 </Project>

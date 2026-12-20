@@ -33,7 +33,7 @@ class ServerPackage(unittest.TestCase):
         for name in bundle.JOB_TEMPLATES:
             shutil.copyfile(bundle.SERVER / "deployment" / name, self.job / name)
         shutil.copyfile(bundle.SERVER / "JobServer/appsettings.json", self.job / "appsettings.json")
-        (self.job / "JobServer.deps.json").write_text('{"libraries":{"JobServer/1.6.2":{}}}')
+        (self.job / "JobServer.deps.json").write_text('{"libraries":{"JobServer/1.7.0":{}}}')
         with ZipFile(self.root / "caddy.zip", "w") as z:
             z.writestr("caddy.exe", "fixture")
             z.writestr("LICENSE", "notice")
@@ -279,6 +279,24 @@ class ServerPackage(unittest.TestCase):
         subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command", check],
                        input=json.dumps(commands).encode(), check=True, timeout=30)
 
+    def test_wizard_launches_registration_on_the_trusted_server_only(self):
+        html = (bundle.SERVER / bundle.WIZARD).read_text(encoding="utf-8")
+        admin = html[html.index(" ['manage',0,"):html.index(" ['live',0,")]
+        client = html[html.index(" ['register',0,"):html.index(" ['student',2,")]
+        self.assertIn("Управление рабочими местами", html)
+        self.assertIn('href="https://localhost/api/registration/admin"', admin)
+        self.assertIn("server()+'/api/registration/admin'", admin)
+        self.assertIn("workstation-admin.key", admin)
+        self.assertNotIn('type="file"', admin)
+        self.assertNotIn('X-Clark-Admin', html)
+        self.assertIn('href="https://${h}/api/registration"', client)
+        self.assertIn("Зарегистрировать рабочее место", client)
+        self.assertNotIn('workstation-admin.key', client)
+        for block in (client, admin):
+            self.assertIn('target="_blank" rel="noopener noreferrer"', block)
+        self.assertIn("h=clientServer()", html)
+        self.assertIn('PowerShell на учебном ПК не использует Cookie', html)
+
     def test_wizard_explains_both_queue_actions(self):
         html = (bundle.SERVER / bundle.WIZARD).read_text(encoding="utf-8")
         steps = html[html.index(" ['send',0,"):html.index(" ['maintain',0,")]
@@ -286,14 +304,15 @@ class ServerPackage(unittest.TestCase):
                       "calculationType", "modelica", "omModels", "outputOM", "results.json"):
             self.assertIn(label, steps)
         self.assertNotIn("«серверный расчёт»", steps)
-        self.assertIn("CLARK Server 1.6.2", html)
+        self.assertIn("CLARK Server 1.7.0", html)
 
     @unittest.skipUnless(shutil.which("node"), "Requires Node.js")
     def test_wizard_server_is_always_first(self):
         html = (bundle.SERVER / bundle.WIZARD).read_text(encoding="utf-8")
         self.assertNotIn('id="allowLocal"', html)
         example = json.loads((bundle.SERVER / "deployment/workstations.example.json").read_bytes())
-        self.assertEqual(example["rooms"][0]["stations"][0], {"name": "SERVER", "local": True})
+        self.assertEqual(example["rooms"][0]["stations"], [
+            {"name": "SERVER", "local": True}, {"name": "PC01"}, {"name": "PC02"}])
         functions = html[html.index("const defaults="):html.index("let disk=")]
         functions += html[html.index("const isDns="):html.index("function settings(")]
         js = functions + """
@@ -302,6 +321,12 @@ class ServerPackage(unittest.TestCase):
             const stations = () => stationData().rooms[0].stations;
             const serverPC = {name:'SERVER', local:true};
             assert.deepEqual(stations(), [serverPC]);
+            state.peers = 'PC01\\nPC02';
+            assert.deepEqual(stations(), [serverPC, {name:'PC01'}, {name:'PC02'}]);
+            for (const bad of ['server', 'PC02\\npc02', 'PC01\\npc01 legacy', 'PC.02', 'a b c']) {
+                state.peers = bad;
+                assert.throws(stations);
+            }
             state.local = 'PC01';
             state.peers = 'PC1 labpc7';
             assert.deepEqual(stations(), [{name:'PC01', local:true}, {name:'PC1', dns:'labpc7'}]);
@@ -344,6 +369,11 @@ class ServerPackage(unittest.TestCase):
             const raw = JSON.stringify(sample);
             const opened = readTableData(raw);
             assert.deepEqual(JSON.parse(prepareTable(opened).data),sample);
+            opened.drafts[0].peers = 'PC2\nPC3 old.example';
+            const mixed = prepareTable(opened).data;
+            assert.deepEqual(JSON.parse(mixed).rooms[0].stations, [local,{name:'PC2'},{name:'PC3',dns:'old.example'}]);
+            assert.equal(prepareTable(readTableData(mixed)).data,mixed);
+            assert.throws(()=>readTableData(raw.replace('"local":true','"local":true,"ip":"192.0.2.27"')));
             opened.drafts[0].peers = 'PC1 labpc7';
             const result = JSON.parse(prepareTable(opened).data);
             assert.deepEqual(result.rooms[0].stations,[local,{name:'PC1',dns:'labpc7'}]);
@@ -714,7 +744,7 @@ class ServerPackage(unittest.TestCase):
                     self.assertIn(bundle.DOWNLOAD + "/" + name, help_text)
                 self.assertIn(r"D:\ClarkServerInstall", help_text)
             metadata = json.loads(z.read("server-bundle.json"))
-            self.assertEqual(metadata["jobServer"], "1.6.2")
+            self.assertEqual(metadata["jobServer"], "1.7.0")
             self.assertEqual(metadata["tag"], "server-current")
             self.assertEqual(metadata["commit"], "a" * 40)
             self.assertTrue(metadata["builtAt"].endswith("+00:00"))

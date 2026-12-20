@@ -1,3 +1,5 @@
+import { registrationPrompt } from "./serverCapabilities.js";
+
 // Проверяется только выбранный диск. Наличие файлов и привязка текущего
 // пользователя Windows через clark:// — независимые условия запуска.
 async function readMetadata(folder, name) {
@@ -42,9 +44,11 @@ export async function inspectLocalSolver(disk) {
 export function serverSubmissionBlock(server) {
   if (server?.deployment !== "lan") return "Для отправки в очередь сервера откройте Editor на сайте класса.";
   if (server.apiAvailable === false) return "Служба серверных расчётов недоступна.";
-  if (server.authorized === false) return server.accessMode === "workstation"
-    ? "Рабочее место не определено. Обратитесь к администратору."
-    : "Нет доступа к очереди. Проверьте права доменной учётной записи.";
+  if (server.authorized === false) {
+    if (server.accessMode !== "workstation") return "Нет доступа к очереди. Проверьте права доменной учётной записи.";
+    if (server.registrationState === "unavailable") return "Регистрация рабочих мест недоступна. Обратитесь к администратору.";
+    return registrationPrompt(server)?.notice || "Рабочее место не определено. Обратитесь к администратору.";
+  }
   if (server.serverCalculationEnabled !== true) return "Приём заданий на сервере отключён.";
   if (server.solverInstalled === false) return "Решатель на сервере не установлен.";
   if (server.solverInstalled !== true || server.solverAvailable !== true) return "Решатель на сервере недоступен.";
