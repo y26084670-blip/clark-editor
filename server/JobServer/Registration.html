@@ -162,6 +162,8 @@ li select{width:100%;min-width:0}
     if (payload) headers['Content-Type'] = 'application/json';
     const response = await fetch(root + endpoint, {
       method: payload ? 'POST' : 'GET', headers, body: payload && JSON.stringify(payload),
+      // Keep Origin on local POSTs even though the page uses no-referrer.
+      referrerPolicy:'same-origin',
       mode:'same-origin', credentials:'same-origin', cache:'no-store', redirect:'error',
       signal:AbortSignal.timeout(12000)
     });

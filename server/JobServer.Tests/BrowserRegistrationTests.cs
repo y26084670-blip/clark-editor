@@ -103,6 +103,8 @@ internal sealed class BrowserRegistrationTests(HttpClient admin, string key, Act
             (await admin.GetAsync(Api + "/admin")).IsSuccessStatusCode &&
             (await pc.GetAsync(Api + "/admin")).StatusCode == HttpStatusCode.Forbidden,
             "Client page is accessible and administration is local only");
+        if (admin.DefaultRequestHeaders.Host == "localhost")
+            await RegistrationBrowserSmoke.Run(await admin.GetStringAsync(Api + "/admin"), check);
         check((await Status(admin)).GetProperty("state").GetString() == "server" &&
             (await Post(admin, "request")).StatusCode == HttpStatusCode.Forbidden,
             "A server cannot enroll its profile as a classroom client");
@@ -141,6 +143,9 @@ internal sealed class BrowserRegistrationTests(HttpClient admin, string key, Act
             !list.GetRawText().Contains(pending.Cookie[Cookie.Length..]) && !list.GetRawText().Contains(key),
             "Local administrator sees the public request identifier and selectable seats without credentials");
         var approval = new { id = pending.Id, room = "A101", name = "PC01", lesson = "L01" };
+        check((await Post(admin, "approve", approval, "null")).StatusCode == HttpStatusCode.Forbidden &&
+            (await Status(pc)).GetProperty("state").GetString() == "pending",
+            "An opaque Origin cannot approve a pending request even with a valid administrator key");
         pc.DefaultRequestHeaders.Add("X-Clark-Admin", key);
         check((await pc.GetAsync(Api + "/list")).StatusCode == HttpStatusCode.Forbidden &&
             (await Post(pc, "approve", approval)).StatusCode == HttpStatusCode.Forbidden &&
