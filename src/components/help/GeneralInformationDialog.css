@@ -104,6 +104,21 @@
     margin: 0;
 }
 
+.general-information-content .general-information-server-links p {
+    text-align: left;
+}
+
+.general-information-server-links p + p {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid #799dc7;
+}
+
+.general-information-server-links span {
+    display: block;
+    margin-top: 2px;
+}
+
 .general-information-context ol {
     margin: 8px 0;
     padding-left: 1.6em;

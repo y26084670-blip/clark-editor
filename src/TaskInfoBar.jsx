@@ -329,6 +329,7 @@ export function TaskInfoBar(props) {
 
       <GeneralInformationDialog
         open={generalInformationOpen()}
+        serverCapabilities={props.serverCapabilities}
         openAtStartup={generalInformationOpenAtStartup()}
         onOpenAtStartupChange={(enabled) => {
           setGeneralInformationOpenAtStartup(enabled);

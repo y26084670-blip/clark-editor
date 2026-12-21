@@ -1,6 +1,7 @@
 import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
 import { commonContextUrl, geometryAsset } from "../../services/geometryPreparation.js";
 import { CONTEXT_CHAT_PROMPT } from "../../services/sketchRequestService.js";
+import { workstationShortcut } from "../../services/serverCapabilities.js";
 import projectSelectionUrl from "../../assets/help/project-selection.png";
 import taskSelectionUrl from "../../assets/help/task-selection.png";
 import serverWizardUrl from "../../../server/ClarkServerInstall.html?url";
@@ -132,6 +133,33 @@ export function GeneralInformationDialog(props) {
         </div>
         <section aria-labelledby="general-information-server">
           <h3 id="general-information-server">1. Серверные расчеты</h3>
+          <div class="general-information-context general-information-server-links">
+            <Show when={workstationShortcut(props.serverCapabilities)}>
+              {action => (
+                <p>
+                  <a href={action().href} target="_blank" rel="noopener noreferrer">{action().label}</a>
+                  <span>{action().notice}</span>
+                </p>
+              )}
+            </Show>
+            <Show when={props.serverCapabilities?.deployment === "internet"}>
+              <p>
+                Откройте Editor с сервера класса в Chrome или Edge. На учебном ПК здесь появится
+                ссылка на регистрацию, на сервере — на управление рабочими местами.
+              </p>
+            </Show>
+            <p>
+              <a href={serverWizardUrl} target="_blank" rel="noopener noreferrer"
+                title="Открыть мастер с сайта Editor. Для онлайн-версии нужен интернет, для локальной — доступ к серверу учебной сети. После обновления Решателя мастер можно открыть без сети через ярлык «Clark → Мастер установки сервера» на рабочем столе.">
+                Открыть мастер установки сервера
+              </a>{" · "}
+              <a href="https://github.com/y26084670-blip/clark-editor/releases/download/server-current/ClarkServerInstall.html"
+                target="_blank" rel="noopener noreferrer"
+                title="Для скачивания с GitHub нужен интернет. Сохранённый HTML-файл откроется без сети.">
+                Скачать мастер для автономной работы
+              </a>
+            </p>
+          </div>
           <p>
             В учебной сети один сервер выполняет задания всего класса по очереди.<br />
             Проверьте флажок «расчёт на сервере». На ПК без Решателя он установлен автоматически, его можно снять.<br />
@@ -139,17 +167,6 @@ export function GeneralInformationDialog(props) {
             Нажмите «Выполнить». Результаты заберите в окне «Расчёты рабочего места».<br />
             Обновлённый установщик Решателя добавляет ярлык «Clark → Мастер установки сервера».<br />
             Для установки офлайн выберите «Без интернета» и заранее подготовьте файлы поставки.
-          </p>
-          <p class="general-information-context">
-            <a href={serverWizardUrl} target="_blank" rel="noopener noreferrer"
-              title="Открыть мастер с сайта Editor. Для онлайн-версии нужен интернет, для локальной — доступ к серверу учебной сети. После обновления Решателя мастер можно открыть без сети через ярлык «Clark → Мастер установки сервера» на рабочем столе.">
-              Открыть мастер установки сервера
-            </a>{" · "}
-            <a href="https://github.com/y26084670-blip/clark-editor/releases/download/server-current/ClarkServerInstall.html"
-              target="_blank" rel="noopener noreferrer"
-              title="Для скачивания с GitHub нужен интернет. Сохранённый HTML-файл откроется без сети.">
-              Скачать мастер для автономной работы
-            </a>
           </p>
         </section>
 

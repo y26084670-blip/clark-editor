@@ -29,12 +29,17 @@ export function serverJobsTitle(workstation) {
   return workstation ? "Расчёты рабочего места" : "Мои серверные расчёты";
 }
 
+const registrationPath = "/api/registration";
+
+function hasWorkstationApi(server) {
+  return server?.deployment === "lan" && server.accessMode === "workstation" && server.apiAvailable === true;
+}
+
 // Only offer enrollment when the LAN API explicitly supports it. A public
 // Editor, an older server or an unknown machine role must never initiate it.
 export function registrationPrompt(server) {
-  if (server?.deployment !== "lan" || server.accessMode !== "workstation" || !server.apiAvailable ||
-      server.isServerHost !== false || server.authorized !== false) return null;
-  const action = { href: "/api/registration", label: "Зарегистрировать рабочее место" };
+  if (!hasWorkstationApi(server) || server.isServerHost !== false || server.authorized !== false) return null;
+  const action = { href: registrationPath, label: "Зарегистрировать рабочее место" };
   switch (server.registrationState) {
     case "pending": return { ...action, label: "Проверить заявку", notice: "Заявка ожидает подтверждения администратора." };
     case "revoked": return { ...action, notice: "Администратор отозвал регистрацию или отклонил заявку." };
@@ -42,6 +47,24 @@ export function registrationPrompt(server) {
     case "unregistered": return { ...action, notice: "Для серверных расчётов зарегистрируйте этот профиль браузера." };
     default: return null;
   }
+}
+
+// Quick Start also serves registered users and the administrator. Always stay
+// on the Editor's own host, including sites using an external certificate.
+export function workstationShortcut(server) {
+  if (!hasWorkstationApi(server)) return null;
+  if (server.isServerHost === true && server.registrationState === "server") {
+    return { href: registrationPath + "/admin", label: "Управление рабочими местами",
+      notice: "Выберите файл ключа на сервере и сверьте номер заявки с экраном учебного ПК." };
+  }
+  if (server.isServerHost === false && server.registrationState === "registered" && server.authorized && server.station) {
+    return { href: registrationPath, label: "Проверить регистрацию", notice: stationLabel(server.station) };
+  }
+  const prompt = registrationPrompt(server);
+  if (prompt && server.registrationState === "unregistered") {
+    return { ...prompt, notice: "Отправьте заявку и покажите её номер администратору." };
+  }
+  return prompt;
 }
 
 export async function readDeployment(request = fetch, base = import.meta.env?.BASE_URL ?? "/") {

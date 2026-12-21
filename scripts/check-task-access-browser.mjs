@@ -70,6 +70,9 @@ try {
   await page.waitForFunction(() => window.accessFixture?.ready);
   await page.waitForLoadState("networkidle");
   check('quick start precedes disk access on first load', await help.isVisible() && !await access.isVisible());
+  const shortcuts = help.locator('a[href^="/api/registration"]');
+  check('the public Editor explains how to reach the class site without linking to a local API',
+    await shortcuts.count() === 0 && await help.getByText(/Откройте Editor с сервера класса/).isVisible());
   await help.getByRole('button', { name: 'Закрыть', exact: true }).click();
   await access.waitFor({ state: 'visible' });
   check('only one modal and focus inside access panel', await page.locator('dialog[open]').count() === 1 && await access.evaluate(el => el.contains(document.activeElement)));
@@ -382,6 +385,35 @@ try {
   await onServer.check();
   check('reselecting the queue enables Execute without automatically posting another task',
     await execute.isEnabled() && uploads.length === 1);
+  // Quick Start uses the same live capabilities as the task list, including while the dialog is open.
+  await page.evaluate(() => localStorage.setItem('e3d.generalInformation.openAtStartup', 'true'));
+  client = { ...client, registrationState: 'unregistered', authorized: false, station: null };
+  await page.reload();
+  await help.waitFor();
+  const expectShortcut = async (label, path) => {
+    const link = help.getByRole('link', { name: label, exact: true });
+    await link.waitFor();
+    check('Quick Start offers only ' + label, await shortcuts.count() === 1
+      && await link.evaluate(a => a.href === location.origin + a.getAttribute('href')
+        && a.target === '_blank' && a.relList.contains('noopener') && a.relList.contains('noreferrer'))
+      && await link.getAttribute('href') === path);
+  };
+  await expectShortcut('Зарегистрировать рабочее место', '/api/registration');
+  client.registrationState = 'pending';
+  await refreshServer();
+  await expectShortcut('Проверить заявку', '/api/registration');
+  client = { ...client, registrationState: 'registered', authorized: true, station };
+  await refreshServer();
+  await expectShortcut('Проверить регистрацию', '/api/registration');
+  check('the registered profile sees the current seat and lesson', (await help.innerText()).includes('A101 · PC02 · Занятие L01'));
+  client = { ...client, isServerHost: true, registrationState: 'server' };
+  await refreshServer();
+  await expectShortcut('Управление рабочими местами', '/api/registration/admin');
+  client = null;
+  await refreshServer();
+  await shortcuts.waitFor({ state: 'detached' });
+  check('a lost API removes the admin shortcut but leaves the wizard', await help.getByRole('link',
+    { name: 'Открыть мастер установки сервера' }).isVisible());
   await page.unroute('**/api/jobs');
   await page.unroute('**/api/capabilities');
   await page.unroute('**/clark-deployment.json');

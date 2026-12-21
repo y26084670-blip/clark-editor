@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readDeployment, readServerCapabilities, registrationPrompt, serverJobsTitle, stationLabel } from "../src/services/serverCapabilities.js";
+import { readDeployment, readServerCapabilities, registrationPrompt, serverJobsTitle, stationLabel, workstationShortcut } from "../src/services/serverCapabilities.js";
 import { canOpenTaskList, canSubmitToServer, localLaunchRestriction, serverSubmissionBlock } from "../src/services/solverAvailability.js";
 
 test("Internet builds cannot enable remote jobs even with the solver installed", async () => {
@@ -57,6 +57,9 @@ test("registration is only offered by a compatible LAN server to a remote workst
     const prompt = registrationPrompt(snapshot);
     assert.equal(prompt.href, "/api/registration");
     assert.equal(prompt.label, registrationState === "pending" ? "Проверить заявку" : "Зарегистрировать рабочее место");
+    const shortcut = workstationShortcut(snapshot);
+    assert.equal(shortcut.href, prompt.href);
+    assert.equal(shortcut.label, prompt.label);
     assert.equal(serverSubmissionBlock(snapshot), prompt.notice);
     assert.equal(canSubmitToServer(snapshot), false);
     assert.equal(localLaunchRestriction(snapshot), "");
@@ -67,6 +70,30 @@ test("registration is only offered by a compatible LAN server to a remote workst
   }
   assert.equal(registrationPrompt(await readServerCapabilities("internet")), null);
   assert.equal(registrationPrompt(await readServerCapabilities("lan", async () => { throw Error("offline"); })), null);
+});
+
+test("Quick Start distinguishes station status from server administration and fails closed", async () => {
+  const station = { room: "A101", name: "PC02", lesson: "L01", context: "B".repeat(64) };
+  const read = overrides => readServerCapabilities("lan", async () => Response.json({
+    deployment: "lan", accessMode: "workstation", solverInstalled: false, authorized: true,
+    isServerHost: false, registrationState: "registered", station, ...overrides,
+  }));
+  const remote = await read({});
+  assert.deepEqual(workstationShortcut(remote), {
+    href: "/api/registration", label: "Проверить регистрацию", notice: stationLabel(station),
+  });
+  const host = await read({ isServerHost: true, registrationState: "server" });
+  assert.equal(workstationShortcut(host).href, "/api/registration/admin");
+  assert.equal(workstationShortcut(host).label, "Управление рабочими местами");
+  for (const change of [{ isServerHost: null }, { isServerHost: true }, { registrationState: "server" },
+    { registrationState: "unavailable" }, { registrationState: undefined }, { isServerHost: true, registrationState: undefined },
+    { accessMode: "domain" }, { station: null }, { authorized: false }]) {
+    assert.equal(workstationShortcut(await read(change)), null);
+  }
+  for (const server of [null, await readServerCapabilities("internet"), { ...host, deployment: "internet" },
+    { ...host, apiAvailable: false }, { ...remote, apiAvailable: false }]) {
+    assert.equal(workstationShortcut(server), null);
+  }
 });
 
 test("only an active role and a valid workstation can grant access after registration", async () => {

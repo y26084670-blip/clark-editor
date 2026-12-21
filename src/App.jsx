@@ -914,6 +914,7 @@ export default function App() {
       <TaskInfoBar
         barRef={element => { taskInfoBar = element; }}
         menuButtonRef={element => { menuButton = element; }}
+        serverCapabilities={serverCapabilities()}
         onGeneralInformationOpenChange={setGeneralInformationOpen}
         path={selectionService.loadedTaskPath()}
         browseTaskHandle={activeTab() === TABS.TASKS.id ? null : selectionService.loadedTaskHandle()}
