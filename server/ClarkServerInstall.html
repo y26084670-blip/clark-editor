@@ -25,7 +25,9 @@ input[type=checkbox]{width:19px;height:19px;accent-color:var(--blue);margin:2px 
 .brand{font-size:17px;font-weight:600;gap:14px}.logo{display:flex;align-items:center;gap:9px;font-size:22px;letter-spacing:1.1px;font-weight:800;color:#112745}
 .brand .divider{height:24px;width:1px;background:var(--rule);margin:0 3px}
 .bar .tools{flex-shrink:0}.tools .ghost{padding:9px}
-.top{display:flex;justify-content:space-between;align-items:center;gap:16px;margin:29px 0 23px}.top h1{flex-shrink:0;font-size:29px;letter-spacing:-.7px;line-height:1.25;font-weight:700}
+.top{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px 16px;margin:25px 0 21px}.top h1{font-size:29px;letter-spacing:-.7px;line-height:1.25;font-weight:700}
+.titleRow{display:flex;align-items:center;gap:10px 18px;flex-wrap:wrap}
+.top .cfg{grid-column:2;grid-row:1/3}
 .setupHint{font-size:13px;font-weight:700;line-height:1.45;text-wrap:balance;max-width:36em}
 .cfg{gap:14px;flex-shrink:0;flex-wrap:wrap;font-size:14px}.cfg>label{display:flex;gap:8px;align-items:center;color:var(--muted)}.cfg select{color:var(--ink);min-height:41px;width:78px}
 .seg{display:flex;gap:3px;background:#e6ecf4;padding:4px;border-radius:10px}
@@ -52,6 +54,14 @@ h2{font-size:25px;line-height:1.25;letter-spacing:-.4px;margin-bottom:8px}
 .task{padding:19px 0;border-bottom:1px solid #e8edf4}.task:last-child{border:0}.taskhead{display:flex;align-items:flex-start;gap:12px;cursor:pointer}
 .taskhead b{font-size:16px;font-weight:640;flex:1;line-height:1.42}.taskhead input:checked+b{color:var(--green)}.tag{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;white-space:nowrap;line-height:1.55;border-radius:6px;background:#edf2f8;color:#50657e;padding:2px 8px}.tag.ps{color:#245ab6;background:#ecf3ff}.tag.ok{color:#137256;background:#e5f6ef}.tag>.ico{width:14px;height:14px}
 .tbody{padding-left:31px;color:#425570;font-size:14.5px;overflow-wrap:anywhere}.tbody p{margin:6px 0 0}.tbody b,.tbody strong{color:var(--ink)}
+.updateSection,.installTitle{margin-top:20px;scroll-margin-top:16px}
+.updateSection{padding:18px 20px;background:var(--accent,var(--light));border:1px solid var(--rule);border-radius:12px}
+.updateSection h3,.installTitle{font-size:18px;line-height:1.35;color:var(--ink);break-after:avoid}
+.updateSection ol{margin:10px 0 0;padding-left:22px}
+.updateSection li+li{margin-top:5px}
+.updateSection li::marker{font-weight:700;color:var(--blue)}
+.updateSection .toolsRow{gap:10px 18px;margin-bottom:0}
+.updateSection .term{break-inside:avoid}
 code,kbd{font-family:var(--mono);font-size:.94em;overflow-wrap:anywhere}p code,li code,td code,.tbody>code{background:#edf2f8;border-radius:4px;padding:2px 4px;color:#223f63}
 pre{margin:0;font:13.5px/1.56 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;tab-size:3}pre code{font:inherit}
 .term{margin:13px 0 3px;background:#16283f;color:#f2f6ff;border-radius:10px;overflow:hidden}.term .barcode{display:flex;align-items:center;gap:8px;padding:8px 14px;border-bottom:1px solid #31445b;background:#1f334e;color:#b8cce6;font-size:12.5px;min-height:43px}.term .barcode>.ico{color:#8abaef}
@@ -96,11 +106,11 @@ dialog::backdrop{background:#0d213c75}#dialogHead{border-bottom:1px solid var(--
 .scrolltable{overflow:auto}#book pre{border:1px solid #dce5f4;background:#f5f8fe;padding:12px 15px;border-radius:8px;font-size:13px}#book .cp{float:right;margin:4px}.manualL #toc button.minor{padding-left:22px;color:#4a6686}.manualL #toc button.major{font-weight:600}.manualL #toc button.active{background:#e2edff;color:#154fb7}
 .wrap{flex-wrap:wrap}.printOnly{display:none}
 @media(min-width:1450px){.frame{max-width:1290px}.grid{grid-template-columns:290px minmax(0,1fr)}}
-@media(min-width:941px) and (max-width:1219px){.top{display:grid;grid-template-columns:1fr auto;gap:12px}.top h1{grid-column:1/-1}}
-@media(max-width:940px){.top{align-items:flex-start;flex-direction:column;gap:12px}.setupHint{max-width:min(100%,36em)}}
+@media(max-width:940px){.top{display:flex;align-items:flex-start;flex-direction:column;gap:12px}.setupHint{max-width:min(100%,36em)}}
 @media(max-width:980px){.frame{padding:0 19px}.grid{gap:16px;grid-template-columns:228px minmax(0,1fr)}.content{padding:22px 22px 0}#nav button{font-size:14px;gap:9px;padding:8px}.asideFoot{padding:8px 5px}.brand{font-size:16px}.top h1{font-size:25px}.cfg{gap:12px}.cfg .seg button{padding:7px 8px}.brand .divider{margin:0}.top{margin:22px 0 18px}}
 @media(max-width:790px){.grid{display:block}.bar{height:62px}.brand{gap:8px;font-size:14px}.brand .logo{font-size:18px;gap:6px}.logo svg{width:29px}.tools{gap:3px}.tools button{padding:9px;min-height:36px}.tools .bt{display:none}.top h1{font-size:24px}.cfg{width:100%;justify-content:space-between}aside{position:static;margin-bottom:14px}.tracker{padding:10px 15px;border:0;display:flex;align-items:center;gap:12px}.tracker .split{gap:6px}.tracker progress{margin:0;width:auto;flex:1}.tracker .split .strong{font-size:13px}#nav{display:flex;overflow-x:auto;padding:5px 10px 10px;gap:5px}#nav button{flex-shrink:0;min-height:37px;padding:5px 9px;background:#f6f8fc}.num{width:22px;height:22px}.asideFoot,.footnote{display:none}.manualLayout{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.manualL{padding:9px 13px;border:0;max-height:145px}.manualL input{margin-bottom:4px}.manualL #toc{display:flex;overflow:auto;gap:5px}.manualL #toc button{flex-shrink:0;max-width:230px;padding:6px;font-size:12px}#book{padding:15px}.mobileTools{display:flex!important}.endnote{flex-wrap:wrap}#pnum{font-size:13px}.top .cfg .seg button{font-size:13px}.top .cfg .seg .ico{width:15px}#dialogHead{padding:10px 12px}.manualLayout{height:calc(100% - 60px)}}
 @media(max-width:530px){.frame{padding:0 12px}.brand .subbrand{font-size:13px;line-height:1.18;max-width:110px}.tools .ghost{padding:6px}.cfg{gap:7px}.cfg select{width:61px;padding-right:6px;min-height:36px}.cfg>label{font-size:13px;gap:5px}.top .cfg .seg .ico{display:none}.seg{padding:3px;gap:2px}.top .cfg .seg button{font-size:12.5px;min-height:30px}.top{margin-top:14px}.content{padding:18px 15px 0}h2{font-size:22px}.lead{font-size:14px}.pathbox{padding:12px 10px;gap:9px}.pathbox>.ico{width:25px}.path{font-size:14px}.tbody{padding:0;font-size:14px}.taskhead{gap:8px;flex-wrap:wrap}.taskhead b{font-size:15px}.taskhead .tag{font-size:11px;padding:2px 5px}.task{padding:15px 0}.tag .ico{display:none}.bottom{padding:13px 14px}.bottom .count{display:none}.term .barcode{font-size:11.5px;padding:7px}.barcode button{font-size:12px;padding:4px 7px}.term pre{font-size:12px;padding:12px}.file{gap:6px}.file .filename{width:100%}.file strong{font-size:13px}#dialogHead strong{font-size:14px}}
+@media(max-width:530px){.titleRow{gap:8px}.updateSection{padding:14px 12px}.updateSection h3,.installTitle{font-size:16px}}
 @media(max-width:375px){.brand .divider,.brand .subbrand{display:none}}
 @media(max-width:360px){.cfg>label span{display:none}.top .cfg .seg button{padding:6px}.seg{max-width:100%}}
 @media screen{
@@ -161,7 +171,8 @@ dialog::backdrop{background:#0d213c75}#dialogHead{border-bottom:1px solid var(--
 <div class="tools"><button id="theme" class="ghost" type="button"></button><button id="help" title="Открыть руководство" aria-label="Руководство"><i data-icon="book"></i><span class="bt">Руководство</span></button><button id="print" class="ghost" title="Распечатать все этапы" aria-label="Печать"><i data-icon="print"></i><span class="bt">Печать</span></button></div></div></header>
 <noscript>Для работы мастера откройте файл в браузере с включённым JavaScript.</noscript>
 <main class="frame">
-<div class="top"><h1>Установка сервера</h1>
+<div class="top"><div class="titleRow"><h1>Установка сервера</h1>
+<button id="updateServer" class="primary" type="button" title="Перейти к инструкции по обновлению на этапе 4"><i data-icon="update"></i>Обновить сервер</button></div>
 <strong class="setupHint" id="setupHint">Предварительно выберите диск для размещения установщика, Решателя и сервера. Также укажите наличие доступа в интернет.</strong>
 <div class="cfg" role="group" aria-describedby="setupHint">
 <label for="drive"><span>Диск</span> <select id="drive" aria-label="Диск установки"></select></label>
@@ -172,14 +183,14 @@ dialog::backdrop{background:#0d213c75}#dialogHead{border-bottom:1px solid var(--
 <div class="asideFoot"><button class="ghost" data-guide="diagnostics"><i data-icon="activity"></i>Диагностика</button><button class="ghost" data-reset><i data-icon="reset"></i>Сбросить</button></div>
 </div><div class="footnote"><i data-icon="save"></i><span id="saved"></span></div></aside>
 <div id="pane" class="box"></div></div>
-<div class="split endnote"><span>CLARK Server 1.9.0 &nbsp;·&nbsp; Windows x64 &nbsp;·&nbsp; PowerShell 5.1</span><button class="link" data-guide="server-update">Обновление и восстановление</button>
+<div class="split endnote"><span>CLARK Server 1.9.1 &nbsp;·&nbsp; Windows x64 &nbsp;·&nbsp; PowerShell 5.1</span><button class="link" data-guide="server-update">Обновление и восстановление</button>
 <div class="mobileTools" style="display:none"><button class="ghost" data-guide="diagnostics">Диагностика</button><button data-reset class="ghost">Сбросить отметки</button></div></div>
 </main>
 <dialog id="manual" aria-label="Руководство CLARK Server"><div class="split" id="dialogHead"><strong>Руководство администратора</strong><button id="exitBook" aria-label="Закрыть" class="ghost"><i data-icon="close"></i></button></div><div class="manualLayout"><div class="manualL"><input type="search" id="filter" placeholder="Поиск по разделам" aria-label="Поиск по разделам"><div id="toc"></div></div><article id="book"></article></div></dialog>
 <div id="printPages" class="printOnly"></div><div class="floatnote" id="toasts" aria-live="polite" hidden></div>
 <template id="readme"><h1 id="clark-server-сборка-и-развёртывание-в-локальной-сети">CLARK Server. Сборка и развёртывание в локальной сети</h1>
 <p>Обновлено 20 декабря 2026 года.</p>
-<p><strong>Установка и обновление на Windows x64</strong> выполняются одной командой <code>.\Install-ClarkServer.ps1</code>. Для первой установки пройдите <a href="#download-server">шаги 1–4</a>. Для работающего сервера см. <a href="#server-update">повторный запуск</a>. В комплект входят Caddy, JobServer 1.9.0 с библиотеками .NET и SQLite, Editor и Viewer. Решатель администратор устанавливает отдельно.</p>
+<p><strong>Установка и обновление на Windows x64</strong> выполняются одной командой <code>.\Install-ClarkServer.ps1</code>. Для первой установки пройдите <a href="#download-server">шаги 1–4</a>. Для работающего сервера см. <a href="#server-update">повторный запуск</a>. В комплект входят Caddy, JobServer 1.9.1 с библиотеками .NET и SQLite, Editor и Viewer. Решатель администратор устанавливает отдельно.</p>
 <p><strong>После установки</strong> <a href="#first-job">проверьте сервер</a>, <a href="#classroom">подключите учебные ПК</a> и <a href="#test-calculation">выполните пробный расчёт</a>. При работе на одном ПК достаточно пунктов 4.1 и 4.4.</p>
 <p>В доверенной сети учебного класса администратор задаёт рабочие места на сервере. На учебных ПК после <a href="#trust">настройки доверия</a> и <a href="#registration">регистрации профиля</a> достаточно браузера и доступа к проектам. Домен Windows, персональные сертификаты, файлы идентификации и вход в CLARK для этого режима не требуются. Кому доступны результаты, зависит от рабочего места и занятия. Если нужна привязка к человеку, выберите <a href="#domain-caddy">доменный режим Caddy</a> или <a href="#install-iis">IIS</a>.</p>
 <p><a href="#workstations">Рабочие места и смена занятия</a> · <a href="#certificates">HTTPS</a> · <a href="#github-build">Сформировать архив на GitHub</a> · <a href="#schedule">Расписание</a> · <a href="#gui-update">Обновление GUI</a> · <a href="#unpacked">Из распакованного архива</a> · <a href="#build-job-server">Отдельные пакеты</a> · <a href="#diagnostics">Диагностика</a></p>
@@ -1050,6 +1061,7 @@ book:'<path d="M12 6C9 4 6 4 2 5v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-4-1-7-1-10 1Zm0
 print:'<path d="M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6ZM17 12h1"/>',
 copy:'<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16H3V4a1 1 0 0 1 1-1h12v2"/>',
 reset:'<path d="M3 11a9 9 0 1 1 2 7M3 4v7h7"/>',
+update:'<path d="M3 10a9 9 0 0 1 15-5l3 3m0-6v6h-6M21 14a9 9 0 0 1-15 5l-3-3m0 6v-6h6"/>',
 check:'<path d="m5 12 4 4L19 6"/>',activity:'<path d="M2 12h5l3-9 4 18 3-9h5"/>',
 ps:'<path d="m5 5 7 7-7 7M13 19h7"/>',right:'<path d="M4 12h16m-7-7 7 7-7 7"/>',left:'<path d="M20 12H4m7-7-7 7 7 7"/>',
 close:'<path d="m5 5 14 14m0-14L5 19"/>',down:'<path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/>',
@@ -1057,7 +1069,7 @@ external:'<path d="M14 4h6v6m0-6-10 10M9 5H4v15h15v-5"/>',hand:'<path d="M8 13V4
 const ico=k=>`<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${icons[k]}</svg>`;
 document.querySelectorAll('i[data-icon]').forEach(x=>x.outerHTML=ico(x.dataset.icon));
 const release='https://github.com/y26084670-blip/clark-editor/releases/download/server-current/';
-const nav=['Папка установки','Файлы поставки','Подготовка сервера','Установка сервера','Проверка сервера','Управление рабочими местами','Установка доверия и регистрация рабочего места','Пробный расчёт'];
+const nav=['Папка установки','Файлы поставки','Подготовка сервера','Установка и обновление сервера','Проверка сервера','Управление рабочими местами','Установка доверия и регистрация рабочего места','Пробный расчёт'];
 const defaults=()=>({page:0,checked:{},host:'AMD',room:'A101',lesson:'L01',local:'SERVER',peers:''});
 let disk='D',off=false,state,canSave=true,toastTimer,bookItems=[],stepRows=[],fileRun=0;
 const key='clark.setup.1.5.0',priorKey='clark.setup.1.4.0',legacyKey='clark.setup.1.3.0.rev1';
@@ -1810,16 +1822,31 @@ function createRows(){
  <p>При повторной установке сохраняется действующая таблица. Чтобы изменить её, перейдите к <button class="link" data-page="5">этапу 6</button>. Для нескольких аудиторий добавьте в массив <code>rooms</code> по объекту на каждую аудиторию.</p>`]
  ]],
 
- ['На сервере','Установите CLARK Server',`Готовая поставка Windows x64 включает Caddy, JobServer, Editor и Viewer. Выбран режим рабочих мест с автоматическим HTTPS.`,'',[
+ ['На сервере',nav[3],`Для обновления достаточно пункта 4.1. Для первой установки перейдите к <button class="link" data-first-install>пункту 4.2</button>.`,
+ `<div id="updateSection" class="updateSection tbody" tabindex="-1" role="region" aria-labelledby="updateTitle">
+ <h3 id="updateTitle">4.1. Обновление установленного сервера</h3>
+ <ol>
+ <li><button class="link" data-select-drive>Выберите диск</button> действующей установки. Проверьте путь к серверу <code>${root}</code>.</li>
+ <li>${off?`Перенесите в <code>${inst}</code> три файла одного выпуска с <button class="link" data-page="1">этапа 2</button> — <code>${installerName}</code>, <code>${zipName}</code> и <code>${sumName}</code>.`:`Если в <code>${inst}</code> нет <code>${installerName}</code>, <button class="link" data-page="1">скачайте установщик на этапе 2</button>. Он проверит локальный архив и при необходимости загрузит новый с GitHub.`}</li>
+ <li>Дождитесь освобождения очереди. Останавливать службы CLARK вручную не нужно.</li>
+ <li>Выполните команду в <b>Windows PowerShell 5.1 x64 от имени администратора</b>.</li>
+ </ol>
+ ${ps(launch)}
+ <p>Сохраняются настройки, таблица рабочих мест, регистрация браузеров, доверие к серверу и результаты расчётов. При замене комплекта ключ администратора создаётся заново.</p>
+ <p>После шага <b>[4/4]</b> проверьте версию в разделе «Состояние сервера». При коде 3 дождитесь освобождения очереди и повторите команду.</p>
+ <div class="toolsRow"><button class="primary" data-page="4">Проверить обновлённый сервер ${ico('right')}</button>${guide('server-update','Обновление и восстановление')}</div>
+ <details class="variants" id="firewallRetry"><summary>Как проверить результат повторного запуска</summary>
+ ${firewallInstructions('retry')}</details>
+ <details class="variants" id="serverRights"><summary>Ошибка «Посторонняя запись … разрешена» при обновлении</summary>
+ ${instructionBlock('update','rights')}</details>
+ </div>
+ <h3 id="firstInstall" tabindex="-1" class="installTitle">4.2. Первичная установка сервера</h3>
+ <p class="lead">Готовая поставка Windows x64 включает Caddy, JobServer, Editor и Viewer. Выбран режим рабочих мест с автоматическим HTTPS.</p>`,[
  ['config',0,off?'Подготовьте автономные настройки':'Выберите способ настройки',`<p>${off?'Сохраните подготовленный файл рядом с установщиком до запуска. В нём отключены обновления GUI и сервера. Ключ -Offline сам по себе расписание не отключает.':'При первой установке файл <code>server-install.json</code> можно не готовить заранее. Установщик запросит DNS-имя сервера, режим доступа и способ настройки HTTPS, затем сохранит ответы в этот файл.</p><p>Чтобы пропустить эти вопросы, заранее сохраните подготовленный ниже файл рядом с установщиком. В нём выбрана ежедневная проверка Editor и Viewer в 03:00. Обновление всего сервера отключено.'}</p>
  <div class="toolsRow">${cmdButton('settings','server-install.json','primary')}${guide('schedule','Расписание')}</div>
  ${ps(asJSON(settings()).trim(),false,'server-install.json')}<p>Имя задаётся на этапе 3. Значение <code>auto</code> подставляет имя компьютера. Если файл попал в «Загрузки», скопируйте его с правами администратора в <code>${inst}</code>. Не перезаписывайте действующие настройки при обычном обновлении.</p><p>Caddy сам выпускает сертификаты. Папка <code>tls</code> нужна только для ${guide('certificates','внешних сертификатов')}. Также доступны ${guide('domain-caddy','доменный режим')} и ${guide('install-iis','IIS')}.</p>`],
- ['install',1,'Запустите установщик от администратора',`<p>Выполните в Windows PowerShell 5.1 x64 на сервере. При переустановке оставьте службы CLARK запущенными. Если тот же комплект уже установлен, при обычном запуске установщик проверит службы без замены файлов. ${off?'Архив и сумма должны находиться рядом с установщиком.':'Установщик проверит локальную копию и при необходимости загрузит комплект с GitHub.'}</p>
+ ['install',1,'Запустите установщик от администратора',`<p>Выполните в Windows PowerShell 5.1 x64 на сервере. ${off?'Архив и сумма должны находиться рядом с установщиком.':'Установщик проверит локальную копию и при необходимости загрузит комплект с GitHub.'}</p>
  ${ps(launch)}
- <details class="variants" id="serverRights"><summary>Ошибка «Посторонняя запись … разрешена» при обновлении</summary>
- ${instructionBlock('update','rights')}</details>
- <details class="variants" id="firewallRetry"><summary>Сервер уже установлен. Как повторить запуск и проверить результат</summary>
- ${firewallInstructions('retry')}</details>
  <details class="variants"><summary>Предварительная проверка без установки</summary><p>Команда проверит комплект и сеть без изменения служб и правил брандмауэра. Затем выполните основную команду.</p>${ps(launch+' -CheckOnly')}</details>`],
  ['dialog',0,'Ответьте на вопросы, если они появились',`<p>Если <code>server-install.json</code> отсутствует, подтвердите имя ПК клавишей Enter или укажите выбранное имя DNS. Затем нажмите Enter для режима рабочих мест с автоматическим HTTPS. При наличии готовых настроек эти два вопроса пропускаются.</p>
  <p><b>Если PowerShell предложит выбрать сеть</b>, найдите адаптер и подсеть учебных ПК. Введите номер строки и нажмите Enter. Чтобы пропустить настройку брандмауэра, введите <code>0</code>. ${guide('firewall','Пример выбора сети')}</p>
@@ -2134,6 +2161,13 @@ function preparePrint(){
 }
 $('drive').innerHTML=Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ',c=>`<option value="${c}">${c}:</option>`).join('');
 $('drive').onchange=e=>switchProfile(e.target.value,off);
+$('updateServer').onclick=()=>{
+ move(3);
+ const panel=$('updateSection');
+ panel.focus({preventScroll:true});
+ // Keep the disk and network controls visible when the command already fits.
+ if(panel.querySelector('.term').getBoundingClientRect().bottom>window.innerHeight)panel.scrollIntoView({block:'start'});
+};
 $('online').onclick=()=>switchProfile(disk,false);$('offline').onclick=()=>switchProfile(disk,true);
 $('help').onclick=()=>showBook('');$('exitBook').onclick=()=>$('manual').close();
 $('filter').oninput=guideIndex;
@@ -2190,6 +2224,15 @@ document.addEventListener('click',e=>{
    move(4);
    const panel=$('maintenance');panel.open=true;
    panel.querySelector('summary').focus();panel.scrollIntoView({block:'start'});
+ }
+ else if('selectDrive'in d){
+   window.scrollTo(0,0);
+   $('drive').focus({preventScroll:true});
+ }
+ else if('firstInstall'in d){
+   const title=$('firstInstall');
+   title.focus({preventScroll:true});
+   title.scrollIntoView({block:'start'});
  }
  else if('page'in d)move(+d.page);
  else if('guide'in d)showBook(d.guide);

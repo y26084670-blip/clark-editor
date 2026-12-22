@@ -33,7 +33,7 @@ class ServerPackage(unittest.TestCase):
         for name in bundle.JOB_TEMPLATES:
             shutil.copyfile(bundle.SERVER / "deployment" / name, self.job / name)
         shutil.copyfile(bundle.SERVER / "JobServer/appsettings.json", self.job / "appsettings.json")
-        (self.job / "JobServer.deps.json").write_text('{"libraries":{"JobServer/1.9.0":{}}}')
+        (self.job / "JobServer.deps.json").write_text('{"libraries":{"JobServer/1.9.1":{}}}')
         with ZipFile(self.root / "caddy.zip", "w") as z:
             z.writestr("caddy.exe", "fixture")
             z.writestr("LICENSE", "notice")
@@ -84,6 +84,68 @@ class ServerPackage(unittest.TestCase):
             if name == "Install-ClarkServer.ps1":
                 self.assertEqual(constant("installerHashes"),
                                  [hashlib.sha256(data).hexdigest() for data in (published, lf)])
+
+    @unittest.skipUnless(shutil.which("node"), "Requires Node.js")
+    def test_wizard_update_shortcut_and_command(self):
+        html = (bundle.SERVER / bundle.WIZARD).read_text(encoding="utf-8")
+        header = html.split('<aside>', 1)[0]
+        self.assertRegex(header, r'<button\b[^>]*id="updateServer"[^>]*>(?:(?!</button>)[\s\S])*Обновить сервер')
+        script = html.split("<script>", 1)[1].split("</script>", 1)[0]
+        # Run the wizard itself. Stub only the browser shell and embedded guide fragments.
+        js = r"""
+            'use strict';
+            const assert = require('node:assert/strict');
+            const entries = new Map(), events = {}, location = {hash:''};
+            const window = {innerHeight:560, addEventListener(){}, scrollTo(){}};
+            const document = {
+                documentElement:{dataset:{}}, querySelectorAll:()=>[],
+                addEventListener(name, fn) { events[name]=fn; },
+                getElementById(id) {
+                    if (['stationmsg','tablePanel','hostmsg','rootReady'].includes(id)) return null;
+                    if (!entries.has(id)) entries.set(id, {
+                        id, dataset:{}, setAttribute(){}, focus(){document.activeElement=this;},
+                        getBoundingClientRect:()=>({bottom:700}), scrollIntoView(){document.scrolled=this;},
+                        querySelector() { return this; },
+                        content:{querySelector:()=>({cloneNode:()=>({querySelectorAll:()=>[],innerHTML:''})})}
+                    });
+                    return entries.get(id);
+                }
+            };
+        """ + script + r"""
+            assert.equal(nav[3], 'Установка и обновление сервера');
+            for (const [drive, offline] of [['D',false],['F',true]]) {
+                disk = drive;
+                off = offline;
+                state.checked = {install:true,installed:true};
+                for (let i=0; i<nav.length; ++i) {
+                    move(i);
+                    document.activeElement = document.scrolled = null;
+                    $('updateServer').onclick();
+                    assert.equal(document.activeElement?.id, 'updateSection');
+                    assert.equal(document.scrolled?.id, 'updateSection');
+                    assert.equal(state.page, 3);
+                    assert.deepEqual(state.checked, {install:true,installed:true});
+                }
+                const pane = $('pane').innerHTML;
+                const [update, install] = pane.split('4.2. Первичная установка сервера');
+                assert.ok(install?.includes('data-mark="install"'));
+                assert.ok(update.includes('id="updateSection"'));
+                assert.ok(update.includes('4.1. Обновление установленного сервера'));
+                assert.ok(update.includes('data-copycode'));
+                assert.equal(update.includes('CLARK-Server.zip.sha256'), offline);
+                assert.match(update, /<button\b[^>]*data-page="4"[^>]*>[^<]*Проверить обновлённый сервер/);
+                const launch = "& '" + drive + ":\\ClarkServerInstall\\Install-ClarkServer.ps1'" +
+                    (offline ? ' -Offline' : '');
+                for (const block of [update,install]) assert.ok(block.includes('>' + esc(launch) + '</pre>'));
+                assert.doesNotMatch(update, /-ApplyConfig|-Repair|Stop-Service/);
+                const click = dataset => events.click({target:{closest(){return this;},matches:()=>false,dataset}});
+                click({firstInstall:''});
+                assert.equal(document.activeElement?.id, 'firstInstall');
+                click({page:'4'});
+                assert.equal(state.page, 4);
+            }
+        """
+        subprocess.run(["node"], input=js.encode(), check=True, timeout=10)
 
     def test_wizard_preserves_server_rights_and_checks_update_paths(self):
         html = (bundle.SERVER / bundle.WIZARD).read_text(encoding="utf-8")
@@ -334,7 +396,7 @@ class ServerPackage(unittest.TestCase):
                       "calculationType", "modelica", "omModels", "outputOM", "results.json"):
             self.assertIn(label, steps)
         self.assertNotIn("«серверный расчёт»", steps)
-        self.assertIn("CLARK Server 1.9.0", html)
+        self.assertIn("CLARK Server 1.9.1", html)
 
     @unittest.skipUnless(shutil.which("node"), "Requires Node.js")
     def test_wizard_server_is_always_first(self):
@@ -774,7 +836,7 @@ class ServerPackage(unittest.TestCase):
                     self.assertIn(bundle.DOWNLOAD + "/" + name, help_text)
                 self.assertIn(r"D:\ClarkServerInstall", help_text)
             metadata = json.loads(z.read("server-bundle.json"))
-            self.assertEqual(metadata["jobServer"], "1.9.0")
+            self.assertEqual(metadata["jobServer"], "1.9.1")
             self.assertEqual(metadata["tag"], "server-current")
             self.assertEqual(metadata["commit"], "a" * 40)
             self.assertTrue(metadata["builtAt"].endswith("+00:00"))
