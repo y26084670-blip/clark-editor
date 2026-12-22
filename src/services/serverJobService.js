@@ -54,11 +54,15 @@ export async function listMonitoredJobs({ offset = 0, limit = 50, ...options }) 
   return monitorRequest("?" + new URLSearchParams({ offset, limit }), options);
 }
 
-export async function readMonitorLog({ id, offset, ...options }) {
+async function readMonitorOutput(source, { id, offset, ...options }) {
   if (!/^[0-9a-f]{32}$/u.test(id)) throw new Error("Неверный номер задания.");
+  if (offset != null && (!Number.isSafeInteger(offset) || offset < 0)) throw new Error("Неверная позиция в журнале.");
   const query = offset == null ? "" : "?" + new URLSearchParams({ offset });
-  return monitorRequest("/" + id + "/log" + query, options);
+  return monitorRequest("/" + id + "/" + source + query, options);
 }
+
+export const readMonitorLog = options => readMonitorOutput("log", options);
+export const readMonitorIterations = options => readMonitorOutput("iterations", options);
 
 export async function deleteMonitoredJobs({ ids, ...options }) {
   if (!Array.isArray(ids) || !ids.length || ids.length > 100 || ids.some(id => !/^[0-9a-f]{32}$/u.test(id)) ||

@@ -152,6 +152,7 @@
 .server-monitor-bar time { font: bold 15px Consolas, monospace; }
 .server-monitor input[type=checkbox] { margin: 0; width: 15px; height: 15px; accent-color: #83c6ff; vertical-align: middle; }
 .server-monitor .is-running { color: #95ecbe; }
+.server-monitor-hint { color: #c9dbeb; font-size: 13px; }
 .server-monitor-output {
     flex: 1 1 36%;
     min-height: 110px;

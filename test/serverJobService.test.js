@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { deleteMonitoredJobs, listMonitoredJobs, listServerJobs, readMonitorLog,
+import { deleteMonitoredJobs, listMonitoredJobs, listServerJobs, readMonitorIterations, readMonitorLog,
   serverRequest, submitServerJobs } from "../src/services/serverJobService.js";
 
 function task(name, data = "1", extra = {}) {
@@ -54,13 +54,39 @@ test("privileged requests use a separate header and carry only IDs, never paths"
   await listMonitoredJobs(options);
   await readMonitorLog({ ...options, id });
   await readMonitorLog({ ...options, id, offset: 0 });
+  await readMonitorIterations({ ...options, id, path: "../other", source: "log" });
+  await readMonitorIterations({ ...options, id, offset: 123 });
   await deleteMonitoredJobs({ ...options, ids: [id] });
   await listServerJobs(options);
   await assert.rejects(listMonitoredJobs({ ...options, adminKey: "bad" }));
   await assert.rejects(readMonitorLog({ ...options, id: "../other" }));
+  await assert.rejects(readMonitorIterations({ ...options, id: "../other" }));
+  await assert.rejects(readMonitorIterations({ ...options, id, adminKey: "" }));
+  await assert.rejects(readMonitorIterations({ ...options, id, stationContext: null }));
+  await assert.rejects(readMonitorIterations({ ...options, id, offset: -1 }));
+  await assert.rejects(readMonitorLog({ ...options, id, offset: 1.5 }));
   await assert.rejects(deleteMonitoredJobs({ ...options, ids: [id, id] }));
   assert.deepEqual(paths, ["/api/jobs/monitor?offset=0&limit=50", "/api/jobs/monitor/" + id + "/log",
-    "/api/jobs/monitor/" + id + "/log?offset=0", "/api/jobs/monitor/delete", "/api/jobs?limit=100&offset=0"]);
+    "/api/jobs/monitor/" + id + "/log?offset=0", "/api/jobs/monitor/" + id + "/iterations",
+    "/api/jobs/monitor/" + id + "/iterations?offset=123", "/api/jobs/monitor/delete", "/api/jobs?limit=100&offset=0"]);
+});
+
+test("iteration byte cursor and mixed-language log stay independent", async t => {
+  const options = { adminKey: "E".repeat(64), stationContext: "D".repeat(64), id: "c".repeat(32) };
+  const protocol = "Итерация 1\n", consoleText = "Решатель REAL32\r\n";
+  const size = Buffer.byteLength(protocol);
+  const requests = [];
+  server(t, async path => {
+    requests.push(path);
+    if (path.endsWith("/log")) return Response.json({ text: consoleText, next: Buffer.byteLength(consoleText) });
+    if (path.endsWith("/iterations")) return Response.json({ text: protocol, next: size });
+    return Response.json({ text: "Итерация 100\n", next: size + Buffer.byteLength("Итерация 100\n") });
+  });
+  const start = await readMonitorIterations(options);
+  assert.equal(start.text, protocol);
+  assert.equal((await readMonitorLog(options)).text, consoleText);
+  assert.equal((await readMonitorIterations({ ...options, offset: start.next })).text, "Итерация 100\n");
+  assert.equal(requests[2], "/api/jobs/monitor/" + options.id + "/iterations?offset=" + size);
 });
 
 test("a rejected key locks the monitor but does not invalidate the user's workstation", async t => {

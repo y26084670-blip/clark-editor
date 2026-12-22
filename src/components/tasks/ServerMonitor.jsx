@@ -1,6 +1,8 @@
 import { For, Show, batch, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
-import { deleteMonitoredJobs, listMonitoredJobs, readMonitorLog } from "../../services/serverJobService.js";
+import {
+  deleteMonitoredJobs, listMonitoredJobs, readMonitorIterations, readMonitorLog,
+} from "../../services/serverJobService.js";
 
 const pageSize = 50;
 const maxLogChars = 192 * 1024;
@@ -37,6 +39,7 @@ export function ServerMonitor(props) {
   const [running, setRunning] = createSignal(null);
   const [now, setNow] = createSignal(Date.now());
   const [logJob, setLogJob] = createSignal(null);
+  const [iterations, setIterations] = createSignal(false);
   const [text, setText] = createSignal("");
   const [truncated, setTruncated] = createSignal(false);
   const [follow, setFollow] = createSignal(true);
@@ -55,14 +58,22 @@ export function ServerMonitor(props) {
     confirmation?.close();
   }
 
-  function showLog(job) {
+  function showLog(job, progress = false) {
     cursor = undefined;
     needsLog = !!job;
+    setIterations(progress);
     setLogJob(job);
     setText("");
     setTruncated(false);
     setFollow(true);
     if (!job) setExpanded(false);
+  }
+
+  function switchOutput(progress) {
+    if (!logJob() || iterations() === progress || deleting() || pending().length) return;
+    // Discard the previous source's bytes. refresh() cancels its in-flight request.
+    showLog(logJob(), progress);
+    void refresh();
   }
 
   function lock(message = "") {
@@ -94,14 +105,14 @@ export function ServerMonitor(props) {
     queueMicrotask(() => { if (follow() && output?.isConnected) output.scrollTop = output.scrollHeight; });
   }
 
-  // The byte cursor belongs to one run only. A finished job gets one final read,
+  // The byte cursor belongs to one file of one run. A finished job gets one final read,
   // including output written between the last poll and process exit.
   async function updateLog(options, job) {
-    if (logJob()?.id !== job.id) showLog(job);
+    const read = iterations() ? readMonitorIterations : readMonitorLog;
     needsLog = true;
     // Bound a single poll so verbose jobs cannot starve the queue refresh.
     for (let part = 0; part < 4; part++) {
-      const data = await readMonitorLog({ ...options, id: job.id, offset: cursor });
+      const data = await read({ ...options, id: job.id, offset: cursor });
       if (options.signal.aborted) return;
       const start = data.reset ? "" : text();
       const content = start + data.text;
@@ -155,12 +166,20 @@ export function ServerMonitor(props) {
       const last = picked || previous || (needsLog && logJob());
       const job = current || (last && (page.jobs.find(item => item.id === last.id) ?? { ...last, status: null }));
       if (job) {
+        if (job.id !== logJob()?.id) showLog(job, !!current && job.calculationType !== "modelica");
+        else if (picked && !current) showLog(job);
         try { await updateLog(options, job); }
         catch (reason) {
           if (controller.signal.aborted) return;
           if (reason.status !== 404) throw reason;
-          showLog(null);
-          setError("Листинг этого задания недоступен.");
+          if (iterations()) {
+            // An older API can serve the log without supporting the iteration protocol.
+            showLog(job);
+            setError("Протокол итераций недоступен. Открывается листинг Решателя.");
+          } else {
+            showLog(null);
+            setError("Листинг этого задания недоступен.");
+          }
         }
       }
     } catch (reason) {
@@ -264,22 +283,35 @@ export function ServerMonitor(props) {
       </div>
       <Show when={logJob()}>{job => <>
         <div class="server-monitor-bar">
-          <h3>{job().calculationType === "modelica" ? "Вывод OM-клиента" : "Вывод Решателя"}</h3>
-          <Show when={truncated()}><small>Показана последняя часть журнала</small></Show>
+          <Show when={job().calculationType !== "modelica"} fallback={<h3>Вывод OM-клиента</h3>}>
+            <div class="server-jobs-tabs" role="group" aria-label="Вывод Решателя">
+              <button type="button" aria-pressed={iterations()} onClick={() => switchOutput(true)}>Ход расчёта</button>
+              <button type="button" aria-pressed={!iterations()} onClick={() => switchOutput(false)}>Листинг Решателя</button>
+            </div>
+          </Show>
+          <Show when={truncated()}><small>
+            {iterations() ? "Показана последняя часть протокола" : "Показана последняя часть журнала"}
+          </small></Show>
           <Show when={!running()}><span class="server-monitor-name" title={job().id}>
             {place(job())} · {job().name} · {states[job().status] || "Завершённый расчёт"}
           </span></Show>
           <label><input type="checkbox" checked={follow()}
             onChange={event => { setFollow(event.currentTarget.checked); scrollToEnd(); }} />Автопрокрутка</label>
           <button type="button" onClick={() => { setExpanded(!expanded()); scrollToEnd(); }}>
-            {expanded() ? "Свернуть листинг" : "Развернуть листинг"}
+            {expanded() ? "Свернуть" : "Развернуть"} {iterations() ? "протокол" : "листинг"}
           </button>
         </div>
-        <pre class="server-monitor-output" ref={output} tabIndex={0} aria-label="Листинг расчёта"
+        <Show when={iterations()}>
+          <p class="server-monitor-hint">idtk — номер шага по времени. Решатель выводит невязки на первой итерации, затем на каждой сотой и на последней.</p>
+        </Show>
+        <pre class="server-monitor-output" ref={output} tabIndex={0}
+          aria-label={iterations() ? "Протокол итераций" : "Листинг расчёта"}
           onScroll={event => {
             const element = event.currentTarget;
             if (element.scrollTop + element.clientHeight < element.scrollHeight - 4) setFollow(false);
-          }}>{text() || (running() ? "Ожидание вывода…" : "Нет записей в журнале.")}</pre>
+          }}>{text() || (iterations()
+            ? running() ? "Ожидание первой записи в prot-iter.txt…" : "В протоколе итераций нет записей."
+            : running() ? "Ожидание вывода…" : "Нет записей в журнале.")}</pre>
       </>}</Show>
       <Show when={!expanded()}>
         <div class="server-monitor-bar">

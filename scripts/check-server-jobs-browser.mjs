@@ -63,7 +63,8 @@ try {
     status: "RUNNING", receivedAt: null, exitCode: null };
   const pending = { ...active, id: "4".repeat(32), status: "QUEUED", name: "Задача в очереди", position: 1 };
   let running = active, jobs = [active, pending, second, first];
-  let log = "Шаг 1\n", polls = 0;
+  const reads = [];
+  let iterations = "", log = "Решатель REAL32\nШаг 1\n", polls = 0;
   const validKey = "C".repeat(64);
   const payload = ["input", "STATUS = COMPLETED"];
   const files = ["input3XX/general.txt", "output3XX/_summary_out.txt"].map((path, i) => ({
@@ -77,12 +78,17 @@ try {
     if (path.startsWith("/api/jobs/monitor")) {
       assert.ok(!req.url().includes(validKey));
       if (headers["x-clark-admin"] !== validKey) return json({ code: "monitor_denied" }, 403);
-      if (path.endsWith("/log")) {
-        if (path.endsWith("/" + first.id + "/log")) {
+      const channel = /^\/api\/jobs\/monitor\/([a-f0-9]{32})\/(iterations|log)$/u.exec(path);
+      if (channel) {
+        const [, id, source] = channel;
+        const offset = Number(url.searchParams.get("offset") || 0);
+        reads.push({ id, source, offset });
+        if (id === first.id && source === "log") {
           return json({ text: "Конец длинного журнала", next: 70000, more: false, reset: false, truncated: true });
         }
-        const offset = Number(url.searchParams.get("offset") || 0);
-        return json({ text: log.slice(offset), next: log.length, more: false, reset: false });
+        const data = source === "iterations" ? iterations : log;
+        const bytes = Buffer.from(data, "utf8");
+        return json({ text: bytes.subarray(offset).toString("utf8"), next: bytes.length, more: false, reset: false });
       }
       if (path.endsWith("/delete")) {
         const { ids } = req.postDataJSON();
@@ -91,7 +97,7 @@ try {
         return json({ deleted: ids, failed: [] });
       }
       polls++;
-      return json({ jobs, running, queuedCount: 1, hasNext: false });
+      return json({ jobs, running, queuedCount: jobs.filter(j => j.status === "QUEUED").length, hasNext: false });
     }
     assert.equal(headers["x-clark-admin"], undefined);
     if (path === "/api/jobs") return json([second, first]);
@@ -153,12 +159,34 @@ try {
   await unlock("A".repeat(64));
   await page.getByRole("alert").waitFor();
   assert.equal(polls, 0);
+  assert.equal(reads.length, 0);
+  const initial = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/" + active.id + "/iterations"));
   await unlock(validKey);
+  await initial;
   const consoleText = page.locator("pre.server-monitor-output");
+  const progress = button("Ход расчёта"), listing = button("Листинг Решателя");
+  await consoleText.filter({ hasText: "Ожидание первой записи в prot-iter.txt" }).waitFor();
+  assert.equal(await progress.getAttribute("aria-pressed"), "true");
+  assert.ok(reads.every(r => r.source === "iterations"));
+  iterations = "idtk = 0 (10)\nНормальное состояние (воздух)\n1\t0.25\n";
+  await consoleText.filter({ hasText: "воздух" }).waitFor();
+  const byteCount = Buffer.byteLength(iterations);
+  iterations += "100\t0.018\n";
+  await consoleText.filter({ hasText: "0.018" }).waitFor();
+  assert.equal(await consoleText.textContent(), iterations);
+  assert.ok(reads.some(r => r.source === "iterations" && r.offset === byteCount));
+  await screenshot("iterations");
+  await listing.click();
   await consoleText.filter({ hasText: "Шаг 1" }).waitFor();
+  const iterationRequests = reads.filter(r => r.source === "iterations").length;
+  const logBytes = Buffer.byteLength(log);
+  iterations += "200\t0.007\n";
   log += "Шаг 2. Невязка 0,001\n";
   await consoleText.filter({ hasText: "Шаг 2" }).waitFor();
   assert.equal(await consoleText.textContent(), log);
+  assert.ok(reads.some(r => r.source === "log" && r.offset === logBytes));
+  assert.equal(reads.filter(r => r.source === "iterations").length, iterationRequests);
+  assert.equal(await listing.getAttribute("aria-pressed"), "true");
   await screenshot("monitor");
   await button("Развернуть листинг").click();
   assert.ok(!await row(active).count());
@@ -169,6 +197,10 @@ try {
   Object.assign(active, { status: "COMPLETED", finishedAt: now, exitCode: 0 });
   log += "Конец\n";
   await consoleText.filter({ hasText: "Конец" }).waitFor();
+  assert.equal(await consoleText.textContent(), log);
+  await progress.click();
+  await consoleText.filter({ hasText: "0.007" }).waitFor();
+  assert.equal(await consoleText.textContent(), iterations);
   await row(first).getByRole("button", { name: "Листинг" }).click();
   await page.getByText("Показана последняя часть журнала").waitFor();
   assert.equal(await consoleText.textContent(), "Конец длинного журнала");
@@ -192,6 +224,27 @@ try {
   assert.equal(polls, previous);
   await button("Общая очередь").click();
   await row(pending).waitFor();
+  await row(second).getByRole("button", { name: "Листинг" }).click();
+  await consoleText.filter({ hasText: "Шаг 1" }).waitFor();
+  // A new run must replace the historical listing with its own progress, starting at its own byte zero.
+  iterations = "idtk = 0 (3)\n";
+  running = Object.assign(pending, { status: "RUNNING", startedAt: new Date().toISOString(), position: null });
+  await consoleText.filter({ hasText: "idtk = 0 (3)" }).waitFor();
+  assert.equal(await progress.getAttribute("aria-pressed"), "true");
+  assert.equal(await consoleText.textContent(), iterations);
+  assert.deepEqual(reads.find(r => r.id === pending.id), { id: pending.id, source: "iterations", offset: 0 });
+  running = null;
+  Object.assign(pending, { status: "COMPLETED", finishedAt: new Date().toISOString(), exitCode: 0 });
+  iterations += "idtk = 3 (3)\n";
+  await consoleText.filter({ hasText: "idtk = 3 (3)" }).waitFor();
+  assert.equal(await consoleText.textContent(), iterations);
+  running = { ...active, id: "5".repeat(32), calculationType: "modelica", status: "RUNNING",
+    name: "Цепь", startedAt: new Date().toISOString(), finishedAt: null, exitCode: null };
+  jobs.unshift(running);
+  log = "Модель цепи\n";
+  await consoleText.filter({ hasText: "Модель цепи" }).waitFor();
+  assert.equal(await progress.count(), 0);
+  assert.deepEqual(reads.find(r => r.id === running.id), { id: running.id, source: "log", offset: 0 });
   await button("Закрыть доступ").click();
   await button("Выбрать файл ключа").waitFor();
   assert.equal(await consoleText.count(), 0);
@@ -202,7 +255,7 @@ try {
   await button("Общая очередь").click();
   await button("Выбрать файл ключа").waitFor();
   assert.deepEqual(errors, []);
-  console.log("PASS local job selection, independent copies, cancellation, key, live log, batched removal and relock");
+  console.log("PASS local job selection, independent copies, cancellation, key, live iterations and log, new run, batched removal and relock");
 } finally {
   await browser?.close();
   await server.close();

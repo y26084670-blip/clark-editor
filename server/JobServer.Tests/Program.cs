@@ -730,6 +730,7 @@ try
         var current = queue.ClaimNext("2.01.10")!;
         var directory = folders.DirectoryFor(current);
         var log = $"{endpoint}/{remoteId}/log";
+        var iterations = $"{endpoint}/{remoteId}/iterations";
         var path = Path.Combine(directory, "calculation.log");
         Check(current.Id == remoteId &&
             (await Read(local, "/api/jobs")).EnumerateArray().Single().GetProperty("id").GetString() == localId &&
@@ -740,11 +741,12 @@ try
         {
             using var list = await client.GetAsync(endpoint);
             using var output = await client.GetAsync(log);
+            using var progress = await client.GetAsync(iterations);
             using var remove = await Delete(client, [remoteId]);
             Check(list.StatusCode == HttpStatusCode.Forbidden && output.StatusCode == HttpStatusCode.Forbidden &&
-                remove.StatusCode == HttpStatusCode.Forbidden, description);
+                progress.StatusCode == HttpStatusCode.Forbidden && remove.StatusCode == HttpStatusCode.Forbidden, description);
         }
-        await Denied(local, "The server role by itself grants no monitor, log or deletion access");
+        await Denied(local, "The server role by itself grants no monitor, log, progress or deletion access");
         local.DefaultRequestHeaders.Add("X-Clark-Admin", Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
         await Denied(local, "An incorrect key is denied on the server");
         local.DefaultRequestHeaders.Remove("X-Clark-Admin");
@@ -765,6 +767,8 @@ try
         await Rejected(admin.GetAsync(endpoint + "?limit=0"), "Invalid monitor page size");
         await Rejected(admin.GetAsync(endpoint + "?offset=-1"), "Negative monitor page offset");
         await Rejected(admin.GetAsync(log + "?offset=-1"), "Negative log offset");
+        await Rejected(admin.GetAsync(iterations + "?offset=-1"), "Negative iteration protocol offset");
+        await Rejected(admin.GetAsync($"{endpoint}/invalid/iterations"), "Invalid job ID for the iteration protocol");
 
         // Model the worker's inherited write handle. Notifications must not consume
         // the first byte of a UTF-8 character split across two solver writes.
@@ -784,6 +788,32 @@ try
             Check(delta.GetProperty("text").GetString() == "Невязка 0,1\n" &&
                 delta.GetProperty("next").GetInt64() == stream.Length && !delta.GetProperty("more").GetBoolean(),
                 "Only new complete characters are delivered while the solver still owns the file");
+
+            // CMD diagnostics and UTF-8 output share the same service handle on Windows.
+            const string diagnostic = "\"chcp\" не является внутренней или внешней\r\n" +
+                "командой, исполняемой программой или пакетным файлом.\r\n";
+            const string launcher = "Решатель REAL32: \"D:\\clark.app\\runtime\\bin\\clark3XX32.exe\"\r\n";
+            var oem = CodePagesEncodingProvider.Instance.GetEncoding(866)!.GetBytes(diagnostic);
+            var utf8 = Encoding.UTF8.GetBytes(launcher);
+            var mixedStart = stream.Position;
+            stream.Write(oem);
+            stream.WriteByte(utf8[0]);
+            stream.Flush();
+            var beforeSplit = await Read(admin, log + "?offset=" + mixedStart);
+            var resume = beforeSplit.GetProperty("next").GetInt64();
+            Check(beforeSplit.GetProperty("text").GetString() == diagnostic && resume == mixedStart + oem.Length,
+                "An OEM error does not consume an incomplete UTF-8 character on the next line");
+            stream.Write(utf8, 1, utf8.Length - 1);
+            stream.Flush();
+            var complete = await Read(admin, log + "?offset=" + resume);
+            Check(complete.GetProperty("text").GetString() == launcher &&
+                complete.GetProperty("next").GetInt64() == stream.Length,
+                "UTF-8 launcher output resumes at its original byte offset after the OEM diagnostic");
+            var combined = await Read(admin, log + "?offset=" + mixedStart);
+            Check(combined.GetProperty("text").GetString() == diagnostic + launcher &&
+                combined.GetProperty("next").GetInt64() == stream.Length,
+                "One read decodes the Windows chcp error and the Russian REAL32 launcher line independently");
+
             stream.Write(Encoding.UTF8.GetBytes(new string('x', 70000) + "Конец\n"));
             stream.Flush();
             var tail = await Read(admin, log);
@@ -792,13 +822,69 @@ try
                 text.EndsWith("Конец\n", StringComparison.Ordinal) && Encoding.UTF8.GetByteCount(text) <= 65536 &&
                 tail.GetProperty("next").GetInt64() == stream.Length, "Initial console read is a bounded tail");
         }
+        var waiting = await Read(admin, iterations);
+        Check(waiting.GetProperty("text").GetString() == "" && waiting.GetProperty("next").GetInt64() == 0 &&
+            !waiting.GetProperty("reset").GetBoolean() && !waiting.GetProperty("more").GetBoolean(),
+            "The iteration monitor waits for output3XX without substituting the console log");
         var outputDir = Directory.CreateDirectory(Path.Combine(directory, "output3XX"));
+        var protocol = Path.Combine(outputDir.FullName, "prot-iter.txt");
+        if (OperatingSystem.IsLinux())
+        {
+            File.CreateSymbolicLink(protocol, path);
+            await Rejected(admin.GetAsync(iterations), "A symbolic link cannot replace prot-iter.txt");
+            File.Delete(protocol);
+            var alternate = Path.Combine(directory, "other-output");
+            Directory.Move(outputDir.FullName, alternate);
+            File.WriteAllText(Path.Combine(alternate, "prot-iter.txt"), "Other output");
+            Directory.CreateSymbolicLink(outputDir.FullName, alternate);
+            await Rejected(admin.GetAsync(iterations), "A symbolic link cannot replace output3XX");
+            Directory.Delete(outputDir.FullName);
+            Directory.Move(alternate, outputDir.FullName);
+            File.Delete(protocol);
+        }
+        const string step = "idtk = 1 (20)\n";
+        const string message = "Итерация 100\t0.001\n";
+        using (var stream = new FileStream(protocol, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+        {
+            var line = Encoding.UTF8.GetBytes(message);
+            stream.Write(Encoding.UTF8.GetBytes(step));
+            stream.WriteByte(line[0]);
+            stream.Flush();
+            var start = await Read(admin, iterations + "?offset=0");
+            var position = start.GetProperty("next").GetInt64();
+            Check(start.GetProperty("text").GetString() == step && position == Encoding.UTF8.GetByteCount(step),
+                "The monitor displays a step before solver exit and holds a split UTF-8 character");
+            stream.Write(line, 1, line.Length - 1);
+            stream.Flush();
+            var delta = await Read(admin, iterations + "?offset=" + position);
+            Check(delta.GetProperty("text").GetString() == message &&
+                delta.GetProperty("next").GetInt64() == stream.Length && !delta.GetProperty("more").GetBoolean(),
+                "The next poll returns only the new UTF-8 solver output, counted in bytes");
+        }
+        var longProtocol = new string('x', 65535) + "Шаг\n";
+        File.WriteAllText(protocol, longProtocol);
+        var chunk = await Read(admin, iterations + "?offset=0");
+        var next = chunk.GetProperty("next").GetInt64();
+        var remainder = await Read(admin, iterations + "?offset=" + next);
+        var last = await Read(admin, iterations);
+        Check(chunk.GetProperty("more").GetBoolean() && next == 65535 &&
+            chunk.GetProperty("text").GetString() + remainder.GetProperty("text").GetString() == longProtocol &&
+            last.GetProperty("truncated").GetBoolean() && last.GetProperty("text").GetString()!.Length <= 65536,
+            "The protocol tail is bounded and chunked reads preserve UTF-8 across the 64 KiB boundary");
+        File.WriteAllText(protocol, step);
+        var reset = await Read(admin, iterations + "?offset=" + next);
+        Check(reset.GetProperty("reset").GetBoolean() && reset.GetProperty("text").GetString() == step &&
+            reset.GetProperty("next").GetInt64() == Encoding.UTF8.GetByteCount(step),
+            "The monitor resets a stale byte cursor when the solver truncates its protocol");
+        File.AppendAllText(protocol, message);
         File.WriteAllText(Path.Combine(outputDir.FullName, "_summary_out.txt"), "OK");
         await JobCompletion.CompleteAsync(queue, folders, current, 0, false, "OK");
         var oldManifest = $"/api/jobs/{remoteId}/manifest";
         Check((await student.GetAsync(oldManifest)).IsSuccessStatusCode &&
             (await Read(admin, log)).GetProperty("text").GetString()!.EndsWith("Конец\n", StringComparison.Ordinal),
             "A completed result can be received and the monitor can finish reading its log");
+        Check((await Read(admin, iterations)).GetProperty("text").GetString() == step + message,
+            "The completed job retains its final iteration protocol alongside the console log");
         using (var file = new HttpRequestMessage(HttpMethod.Get, $"/api/jobs/{remoteId}/files/0"))
         {
             file.Headers.Add("X-Test-Hold-File", "1");
@@ -847,6 +933,7 @@ try
             Ids(result, "failed").ToHashSet().SetEquals([localId, pendingId, missing]) &&
             !Directory.Exists(directory) && queue.Get(current.Owner, remoteId) == null &&
             (await student.GetAsync(oldManifest)).StatusCode == HttpStatusCode.NotFound &&
+            (await admin.GetAsync(iterations)).StatusCode == HttpStatusCode.NotFound &&
             queue.Running().Single().Id == localId && Directory.Exists(failedDir) && queue.QueuePosition(pendingId) == 1,
             "Only the selected finished job disappears from disk, history and delivery. Active jobs survive");
         await JobCompletion.CompleteAsync(queue, folders, failed, 1, false, "Failed");

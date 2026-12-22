@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Text;
+using System.Text.Unicode;
 using Microsoft.AspNetCore.Http.Features;
 
 namespace Clark.JobServer;
@@ -10,7 +11,6 @@ internal sealed class JobMonitor(JobRepository repo, JobWorkspace workspace, ILo
 {
     private sealed record DeleteSelection(string[]? Ids);
     private const int ChunkSize = 64 * 1024;
-    private static readonly UTF8Encoding Utf8 = new(false, true);
     private static readonly Encoding Oem = CodePagesEncodingProvider.Instance.GetEncoding(866)!;
     private readonly Dictionary<string, int> readers = new();
     private readonly HashSet<string> removing = new();
@@ -35,7 +35,8 @@ internal sealed class JobMonitor(JobRepository repo, JobWorkspace workspace, ILo
             return await next(context);
         });
         group.MapGet("", (int? limit, int? offset) => List(limit ?? 50, offset ?? 0));
-        group.MapGet("/{id}/log", (string id, long? offset) => Log(id, offset));
+        group.MapGet("/{id}/log", (string id, long? offset) => Output(id, offset, iterations: false));
+        group.MapGet("/{id}/iterations", (string id, long? offset) => Output(id, offset, iterations: true));
         group.MapPost("/delete", Task<IResult> (HttpContext http) => Delete(http));
     }
 
@@ -63,15 +64,26 @@ internal sealed class JobMonitor(JobRepository repo, JobWorkspace workspace, ILo
         });
     }
 
-    private IResult Log(string id, long? offset)
+    private IResult Output(string id, long? offset, bool iterations)
     {
         if (!ValidId(id) || offset < 0) return Invalid();
         var job = repo.FindForMonitor(id);
         if (job == null) return Results.NotFound();
         try
         {
-            string path = Path.Combine(workspace.CheckedDirectoryFor(job), "calculation.log");
-            if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint)) return Results.NotFound();
+            // Only the two server-selected files are readable. The solver creates
+            // output3XX during the run, so check the extra directory on every poll.
+            string directory = workspace.CheckedDirectoryFor(job);
+            if (iterations)
+            {
+                directory = Path.Combine(directory, "output3XX");
+                var attributes = File.GetAttributes(directory);
+                if (!attributes.HasFlag(FileAttributes.Directory) || attributes.HasFlag(FileAttributes.ReparsePoint))
+                    return Results.NotFound();
+            }
+            string path = Path.Combine(directory, iterations ? "prot-iter.txt" : "calculation.log");
+            if ((File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+                return Results.NotFound();
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             long length = stream.Length;
             bool reset = offset > length;
@@ -79,48 +91,57 @@ internal sealed class JobMonitor(JobRepository repo, JobWorkspace workspace, ILo
             int count = (int)Math.Min(length - start, ChunkSize);
             var buffer = new byte[count];
             stream.Position = start;
-            stream.ReadExactly(buffer);
+            count = stream.ReadAtLeast(buffer, count, throwOnEndOfStream: false);
             // The first tail may begin inside a UTF-8 code point. Do not lose a
             // split final character: request its bytes again with the next poll.
-            var bytes = buffer.AsSpan();
+            ReadOnlySpan<byte> bytes = buffer.AsSpan(0, count);
             if (start > 0 && (reset || offset == null))
             {
                 int skip = 0;
                 while (skip < Math.Min(bytes.Length, 3) && (bytes[skip] & 0xC0) == 0x80) skip++;
                 bytes = bytes[skip..];
             }
-            bool more = start + count < length;
-            string text;
-            int consumed = count;
-            try
-            {
-                var valid = bytes;
-                if ((more || job.Status == "RUNNING") && !bytes.IsEmpty)
-                {
-                    int last = bytes.Length - 1;
-                    while (last > 0 && last > bytes.Length - 4 && (bytes[last] & 0xC0) == 0x80) last--;
-                    if (Rune.DecodeFromUtf8(bytes[last..], out _, out _) == OperationStatus.NeedMoreData)
-                    {
-                        consumed -= bytes.Length - last;
-                        valid = bytes[..last];
-                    }
-                }
-                text = Utf8.GetString(valid);
-            }
-            catch (DecoderFallbackException)
-            {
-                // A Windows PowerShell startup error on a Russian machine may precede the UTF-8 launcher.
-                text = Oem.GetString(buffer);
-                consumed = count;
-            }
+            bool more = count == ChunkSize && start + count < length;
+            int pending = more || job.Status == "RUNNING" ? IncompleteSuffix(bytes) : 0;
+            bytes = bytes[..^pending];
+            // The Julia protocol is UTF-8. Only the console stream mixes encodings.
+            string text = iterations ? Encoding.UTF8.GetString(bytes) : DecodeConsole(bytes);
             bool truncated = start > 0 && (reset || offset == null);
-            return Results.Json(new { text, next = start + consumed, more, reset, truncated });
+            return Results.Json(new { text, next = start + count - pending, more, reset, truncated });
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
-            // The worker can claim a job before its child has opened the output file.
+            // Both the log and the first iteration can appear after the job is claimed.
             return Results.Json(new { text = "", next = 0, more = false, reset = offset > 0 });
         }
+    }
+
+    private static int IncompleteSuffix(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.IsEmpty || bytes[^1] < 0x80) return 0;
+        int last = bytes.Length - 1;
+        while (last > 0 && last > bytes.Length - 4 && (bytes[last] & 0xC0) == 0x80) last--;
+        if (Rune.DecodeFromUtf8(bytes[last..], out _, out _) != OperationStatus.NeedMoreData) return 0;
+        // A final OEM letter can resemble a UTF-8 prefix. Only defer it on a
+        // plausible UTF-8 line, regardless of earlier OEM diagnostics.
+        int line = bytes[..last].LastIndexOfAny((byte)'\r', (byte)'\n') + 1;
+        return Utf8.IsValid(bytes[line..last]) ? bytes.Length - last : 0;
+    }
+
+    private static string DecodeConsole(ReadOnlySpan<byte> bytes)
+    {
+        if (Utf8.IsValid(bytes)) return Encoding.UTF8.GetString(bytes);
+        // cmd.exe may emit an OEM 866 error (for example, chcp) directly
+        // before the UTF-8 launcher. Preserve CR, LF and byte offsets exactly.
+        var result = new StringBuilder(bytes.Length);
+        while (!bytes.IsEmpty)
+        {
+            int end = bytes.IndexOfAny((byte)'\r', (byte)'\n');
+            var line = end < 0 ? bytes : bytes[..(end + 1)];
+            result.Append((Utf8.IsValid(line) ? Encoding.UTF8 : Oem).GetString(line));
+            bytes = bytes[line.Length..];
+        }
+        return result.ToString();
     }
 
     // Results.Stream opens the response after the endpoint returns. Keep its
