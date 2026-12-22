@@ -12,15 +12,21 @@
     overflow: auto;
 }
 .server-jobs-window[open] { display: flex; flex-direction: column; gap: 10px; }
-.server-jobs-window::backdrop { background: rgb(0 0 0 / 55%); }
-.server-jobs-window :is(header, footer, label, .server-jobs-controls) {
+.server-jobs-window.is-monitor {
+    width: min(1250px, calc(100vw - 32px));
+    height: min(800px, calc(100dvh - 32px));
+}
+.server-jobs-window::backdrop, .server-jobs-repeat::backdrop { background: rgb(0 0 0 / 55%); }
+.server-jobs-window > :is(header, footer), .server-jobs-repeat footer,
+.server-jobs-controls, .server-jobs-caption {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
 }
-.server-jobs-window :is(header, footer, .server-jobs-controls) > button:last-child { margin-left: auto; }
+.server-jobs-window > :is(header, footer) > button:last-child { margin-left: auto; }
 .server-jobs-window h2 { margin: 0; font-size: 20px; outline: none; }
+.server-jobs-window h3 { margin: 0; font-size: 16px; }
 .server-jobs-station { color: #a8d7ff; overflow-wrap: anywhere; }
 .server-jobs-window p { margin: 0; overflow-wrap: anywhere; }
 .server-jobs-window .is-error { color: #ffb5af; }
@@ -33,14 +39,38 @@
     color: inherit;
     cursor: pointer;
 }
-.server-jobs-window select { max-width: min(320px, 60vw); background: #151a20; }
 .server-jobs-window button { white-space: nowrap; }
 .server-jobs-window button:hover:not(:disabled) { background: #41586f; }
 .server-jobs-window :is(button, select):disabled { opacity: .55; cursor: default; }
-.server-jobs-window :is(button, select, summary, .server-jobs-table):focus-visible {
+.server-jobs-window :is(button, select, input, summary, .server-jobs-table):focus-visible {
     outline: 2px solid #8fc7ff;
     outline-offset: 1px;
 }
+.server-jobs-tabs { display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid #536171; }
+.server-jobs-tabs button {
+    border: 0;
+    border-bottom: 3px solid transparent;
+    background: transparent;
+    border-radius: 0;
+    color: #c9dbeb;
+    padding: 6px 12px;
+}
+.server-jobs-tabs button[aria-pressed=true] {
+    border-color: #83c6ff;
+    color: #fff;
+    background: #2b4257;
+}
+.server-jobs-controls { align-items: flex-end; gap: 12px; }
+.server-jobs-controls label {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    width: max-content;
+    max-width: 100%;
+}
+.server-jobs-controls select { box-sizing: border-box; width: 100%; min-width: 0; contain: inline-size; background: #151a20; }
+.server-jobs-controls span { color: #c9dbeb; align-self: center; }
+.server-jobs-caption { justify-content: space-between; }
 .server-jobs-columns summary { width: fit-content; color: #c9dbeb; cursor: pointer; }
 .server-jobs-columns label { display: inline-flex; gap: 3px; margin: 6px 12px 0 0; }
 .server-jobs-table {
@@ -65,6 +95,82 @@
 .server-jobs-table tr:hover { background: #233446; }
 .server-jobs-table td:first-child { min-width: 20ch; }
 .server-jobs-table td:nth-child(2) { min-width: 15ch; }
+.server-jobs-table tr.can-repeat { cursor: pointer; }
+.server-jobs-table tr.is-selected { background: #244b6b; }
+.server-jobs-table tr.is-selected td:first-child { box-shadow: inset 3px 0 #83c6ff; }
+.server-jobs-table input[type=radio] { cursor: pointer; accent-color: #83c6ff; margin: 0 8px 0 0; vertical-align: middle; }
 .server-jobs-table td:nth-last-child(2) { min-width: 17ch; }
 .server-jobs-table :is(td, th):last-child { width: 1%; text-align: center; }
 .server-jobs-table small { display: block; margin-top: 3px; font-size: 12px; color: #c9dbeb; }
+.server-jobs-repeat {
+    box-sizing: border-box;
+    width: min(480px, calc(100vw - 32px));
+    padding: 20px;
+    font: inherit;
+    color: inherit;
+    background: #202c38;
+    border: 1px solid #72869a;
+    border-radius: 8px;
+}
+.server-jobs-repeat[open] { display: grid; gap: 12px; }
+.server-jobs-repeat h3 { color: #ffd28b; }
+.server-jobs-repeat footer { justify-content: flex-end; }
+.server-jobs-repeat strong { overflow-wrap: anywhere; }
+.server-jobs-repeat button:last-child { background: #205781; border-color: #83c6ff; }
+
+.server-monitor:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    gap: 8px;
+    min-height: 300px;
+    overflow: auto;
+}
+.server-monitor-unlock {
+    background: #18212b;
+    border: 1px solid #536171;
+    border-radius: 6px;
+    margin: auto;
+    max-width: min(460px, 100%);
+    padding: 20px;
+    display: grid;
+    justify-items: start;
+    gap: 12px;
+}
+.server-monitor-unlock code { color: #a8d7ff; white-space: normal; overflow-wrap: anywhere; }
+.server-monitor-unlock p:last-child { color: #c9dbeb; font-size: 13px; }
+.server-monitor-unlock button { background: #205781; border-color: #83c6ff; }
+.server-monitor-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+}
+.server-monitor-name { font-weight: 500; min-width: 10ch; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.server-monitor-count, .server-monitor-bar label { margin-left: auto; color: #c9dbeb; }
+.server-monitor-bar label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+.server-monitor-bar time { font: bold 15px Consolas, monospace; }
+.server-monitor input[type=checkbox] { margin: 0; width: 15px; height: 15px; accent-color: #83c6ff; vertical-align: middle; }
+.server-monitor .is-running { color: #95ecbe; }
+.server-monitor-output {
+    flex: 1 1 36%;
+    min-height: 110px;
+    margin: 0;
+    padding: 10px 12px;
+    overflow: auto;
+    user-select: text;
+    white-space: pre;
+    font: 13px/1.45 Consolas, monospace;
+    background: #10161d;
+    color: #ddf0e9;
+    border: 1px solid #536171;
+    border-radius: 4px;
+}
+.server-monitor-output:focus-visible { outline: 2px solid #8fc7ff; outline-offset: -2px; }
+.server-monitor .server-jobs-table { flex: 1 1 52%; }
+.server-monitor .server-jobs-table :is(td, th):first-child { width: 1%; min-width: 20px; text-align: center; }
+.server-monitor .server-jobs-table td:nth-child(3) { min-width: 20ch; }
+.server-monitor .server-jobs-table button[aria-pressed=true] { border-color: #83c6ff; background: #205781; }
+.server-monitor .server-monitor-delete:not(:disabled) { background: #763a3d; border-color: #e9989a; }
+.server-monitor .server-monitor-delete:hover:not(:disabled) { background: #923d41; }
+.server-monitor .server-jobs-repeat ul { max-height: 25dvh; margin: 0; padding-left: 22px; overflow: auto; overflow-wrap: anywhere; }

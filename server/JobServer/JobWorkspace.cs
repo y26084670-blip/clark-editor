@@ -55,6 +55,48 @@ public sealed class JobWorkspace(string root)
         }
     }
 
+    // Monitor requests carry only an id. Validate the server-generated path again
+    // before opening a log or removing a directory, including its parent folders.
+    internal string CheckedDirectoryFor(JobRecord job)
+    {
+        var path = DirectoryFor(job);
+        var parts = job.RelativePath.Split(Path.DirectorySeparatorChar);
+        var user = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(job.Owner)))[..12];
+        if (parts.Length != 3 || !parts.All(SafePart) || parts[1] != job.GroupCode ||
+            parts[2] != $"U{user}-T{job.Id}" || !Regex.IsMatch(parts[0], @"\A[0-9]{8}-[0-9]{6}-[0-9]{3}\z"))
+            throw new InvalidDataException("Некорректный каталог задания.");
+        CheckDirectory(Root);
+        string current = Root;
+        foreach (var part in parts)
+        {
+            current = Path.Combine(current, part);
+            CheckDirectory(current);
+        }
+        return path;
+    }
+
+    internal void DeleteFinishedFiles(JobRecord job)
+    {
+        if (!ResultDownload.Finished(job.Status)) throw new InvalidDataException("Расчёт ещё не завершён.");
+        string directory;
+        try { directory = CheckedDirectoryFor(job); }
+        // A retry can follow an interruption after directory removal but before the SQL delete.
+        catch (Exception ex) when (ex is DirectoryNotFoundException or FileNotFoundException) { return; }
+        CheckTree(new DirectoryInfo(directory));
+        Directory.Delete(directory, recursive: true);
+
+        static void CheckTree(DirectoryInfo folder)
+        {
+            foreach (var item in folder.EnumerateFileSystemInfos())
+            {
+                if (item.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
+                    item is FileInfo && item.Attributes.HasFlag(FileAttributes.ReadOnly))
+                    throw new InvalidDataException("Каталог содержит ссылку или защищённый файл.");
+                if (item is DirectoryInfo subfolder) CheckTree(subfolder);
+            }
+        }
+    }
+
     public static void WriteJson<T>(string file, T value)
     {
         string temporary = file + "." + Guid.NewGuid().ToString("N") + ".tmp";

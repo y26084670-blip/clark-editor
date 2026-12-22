@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { listServerJobs, serverRequest, submitServerJobs } from "../src/services/serverJobService.js";
+import { deleteMonitoredJobs, listMonitoredJobs, listServerJobs, readMonitorLog,
+  serverRequest, submitServerJobs } from "../src/services/serverJobService.js";
 
 function task(name, data = "1", extra = {}) {
   const input = {
@@ -32,6 +33,45 @@ function server(t, handle) {
 function accepted(id, clientId) {
   return Response.json({ id, clientId, status: "QUEUED" });
 }
+
+test("privileged requests use a separate header and carry only IDs, never paths", async t => {
+  const adminKey = "A".repeat(64), stationContext = "B".repeat(64), id = "c".repeat(32);
+  const options = { adminKey, stationContext };
+  const paths = [];
+  server(t, async (path, request) => {
+    paths.push(path);
+    assert.equal(request.headers.get("X-Clark-Context"), stationContext);
+    assert.equal(request.headers.get("X-Clark-Request"), "1");
+    assert.equal(request.headers.get("X-Clark-Admin"), path.startsWith("/api/jobs/monitor") ? adminKey : null);
+    assert.equal(request.redirect, "error");
+    if (path.endsWith("/delete")) {
+      assert.equal(request.method, "POST");
+      assert.equal(request.referrerPolicy, "same-origin");
+      assert.deepEqual(JSON.parse(request.body), { ids: [id] });
+    }
+    return Response.json([]);
+  });
+  await listMonitoredJobs(options);
+  await readMonitorLog({ ...options, id });
+  await readMonitorLog({ ...options, id, offset: 0 });
+  await deleteMonitoredJobs({ ...options, ids: [id] });
+  await listServerJobs(options);
+  await assert.rejects(listMonitoredJobs({ ...options, adminKey: "bad" }));
+  await assert.rejects(readMonitorLog({ ...options, id: "../other" }));
+  await assert.rejects(deleteMonitoredJobs({ ...options, ids: [id, id] }));
+  assert.deepEqual(paths, ["/api/jobs/monitor?offset=0&limit=50", "/api/jobs/monitor/" + id + "/log",
+    "/api/jobs/monitor/" + id + "/log?offset=0", "/api/jobs/monitor/delete", "/api/jobs?limit=100&offset=0"]);
+});
+
+test("a rejected key locks the monitor but does not invalidate the user's workstation", async t => {
+  const options = { adminKey: "A".repeat(64), stationContext: "D".repeat(64) };
+  let changed = false;
+  server(t, async () => Response.json({ code: changed ? "context_changed" : "monitor_denied" },
+    { status: changed ? 409 : 403 }));
+  await assert.rejects(listMonitoredJobs(options), e => e.status === 403 && !e.contextChanged);
+  changed = true;
+  await assert.rejects(listMonitoredJobs(options), e => e.status === 409 && e.contextChanged);
+});
 
 test("only enabled tasks are posted as independent multipart requests in list order", async t => {
   const names = [];

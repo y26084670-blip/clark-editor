@@ -97,7 +97,7 @@ internal sealed class BrowserRegistration(WorkstationDirectory directory, Regist
         return Status(http);
     }
 
-    private bool IsAdministrator(HttpContext http)
+    internal bool IsAdministrator(HttpContext http)
     {
         if (http.Items[typeof(WorkstationMatch)] is not WorkstationMatch { IsServerHost: true }) return false;
         var header = http.Request.Headers["X-Clark-Admin"];

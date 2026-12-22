@@ -38,6 +38,20 @@ test("the server host is identified independently of station access and queue re
   assert.ok(localLaunchRestriction(await read({ isServerHost: "false" })));
 });
 
+test("the monitor replaces only an authorized local workstation panel on a compatible server", async () => {
+  const station = { room: "A101", name: "PC01", lesson: "L01", context: "C".repeat(64) };
+  const read = overrides => readServerCapabilities("lan", async () => Response.json({
+    deployment: "lan", solverInstalled: true, isServerHost: true, accessMode: "workstation",
+    registrationState: "server", authorized: true, station, monitorAvailable: true, ...overrides,
+  }));
+  const host = await read({});
+  assert.equal(host.monitorAvailable, true);
+  assert.equal(serverJobsTitle(host.station, host.monitorAvailable), "Монитор серверных расчётов");
+  for (const change of [{ isServerHost: false, registrationState: "registered" }, { accessMode: "domain" },
+    { monitorAvailable: undefined }, { monitorAvailable: "true" }, { authorized: false }, { registrationState: null },
+    { station: null }]) assert.ok(!(await read(change)).monitorAvailable);
+});
+
 test("an API outage retains the machine role but never grants queue access", async () => {
   for (const role of [true, false, null]) {
     const reply = await readServerCapabilities("lan", async () => { throw Error("offline"); }, role);

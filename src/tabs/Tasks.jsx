@@ -1256,10 +1256,11 @@ export function Tasks(props) {
                 : workstation() ? "Рабочее место не определено. Обратитесь к администратору."
                 : "Нет доступа к заданиям. Проверьте права доменной учётной записи у администратора."}
               onClick={() => props.onOpenServerJobs({
+                monitor: props.serverCapabilities.monitorAvailable,
                 station: props.serverCapabilities.station, reportError: showTaskError,
                 diskHandle: diskHandle(), rootHandle: rootHandle(), catalogs: catalogs(),
                 refresh: () => refreshDirectoryLists(true),
-              })}>{serverJobsTitle(workstation())}<Show when={props.serverCapabilities?.readyCount > 0}>
+              })}>{serverJobsTitle(workstation(), props.serverCapabilities.monitorAvailable)}<Show when={props.serverCapabilities?.readyCount > 0}>
                 <span role="status"> · Готово к получению — {props.serverCapabilities.readyCount}</span>
               </Show></button>
           </Show>

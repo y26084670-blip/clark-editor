@@ -25,7 +25,8 @@ export function stationLabel(station) {
   return `${station.room} · ${station.name} · Занятие ${station.lesson}`;
 }
 
-export function serverJobsTitle(workstation) {
+export function serverJobsTitle(workstation, monitor = false) {
+  if (workstation && monitor) return "Монитор серверных расчётов";
   return workstation ? "Расчёты рабочего места" : "Мои серверные расчёты";
 }
 
@@ -110,6 +111,7 @@ export async function readServerCapabilities(deployment, request = fetch, previo
       apiAvailable: true,
       accessMode,
       isServerHost,
+      monitorAvailable: !!station && isServerHost && registrationState === "server" && reply.monitorAvailable === true,
       registrationState,
       station,
       solverInstalled: reply.solverInstalled,

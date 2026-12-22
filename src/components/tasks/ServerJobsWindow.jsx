@@ -3,6 +3,7 @@ import { createStore, reconcile } from "solid-js/store";
 import { listServerJobs } from "../../services/serverJobService.js";
 import { serverJobsTitle, stationLabel } from "../../services/serverCapabilities.js";
 import { receiveServerResult } from "../../services/resultTransferService.js";
+import { ServerMonitor } from "./ServerMonitor.jsx";
 import "./ServerJobsWindow.css";
 
 const pageSize = 50;
@@ -31,18 +32,8 @@ function errorText(error) {
   return error?.message && !(error instanceof TypeError) ? error.message : "Нет связи с сервером. Повторите попытку.";
 }
 
-async function allReady(signal, stationContext) {
-  // Новые задания сдвигают страницы. Одно задание принимаем только один раз.
-  const ready = new Map();
-  for (let offset = 0; ; offset += pageSize) {
-    const page = await listServerJobs({ limit: pageSize, offset, signal, stationContext });
-    for (const job of page) if (terminal(job) && !job.receivedAt) ready.set(job.id, job);
-    if (page.length < pageSize) return [...ready.values()];
-  }
-}
-
 export function ServerJobsWindow(props) {
-  let dialog, heading, table, controller, pageRequest;
+  let dialog, heading, table, controller, pageRequest, confirmation, cancelCopy;
   const titleId = createUniqueId();
   const [jobs, setJobs] = createStore([]);
   const [results, setResults] = createStore({});
@@ -55,14 +46,23 @@ export function ServerJobsWindow(props) {
   const [notice, setNotice] = createSignal("");
   const [warning, setWarning] = createSignal("");
   const [catalogName, setCatalogName] = createSignal("");
+  const [selectedId, setSelectedId] = createSignal(null);
+  const [pendingCopy, setPendingCopy] = createSignal(null);
+  const [general, setGeneral] = createSignal(false);
+  const [monitorBusy, setMonitorBusy] = createSignal(false);
+  const monitor = () => props.context?.monitor === true;
   const station = () => props.context?.station;
   const catalogs = () => props.context?.catalogs ?? [];
   const catalog = () => catalogs().find(item => item.name === catalogName())?.handle;
-  const busy = () => receiving() || loading();
+  const transferring = () => receiving() || monitorBusy();
+  const busy = () => loading() || transferring();
+  // A receipt can fail after all files have been saved. Protect that copy too.
+  const repeatable = job => terminal(job) && Boolean(job.receivedAt || results[job.id]?.path);
+  const selected = () => jobs.find(job => job.id === selectedId() && repeatable(job));
   const activeColumns = () => columns.filter(([key]) => visible[key]);
 
   async function load(start = offset(), background = false) {
-    if (!props.open || busy() || (background && pageRequest)) return;
+    if (!props.open || general() || busy() || pendingCopy() || (background && pageRequest)) return;
     pageRequest?.abort();
     pageRequest = new AbortController();
     const { signal } = pageRequest;
@@ -72,10 +72,14 @@ export function ServerJobsWindow(props) {
       // Запасная строка нужна, чтобы не открывать пустую следующую страницу.
       const page = await listServerJobs({ limit: pageSize + 1, offset: start, signal, stationContext: station()?.context });
       if (signal.aborted) return;
-      if (start !== offset()) table.scrollTop = 0;
+      if (start !== offset()) {
+        table.scrollTop = 0;
+        setSelectedId(null);
+      }
       setOffset(start);
       setHasNext(page.length > pageSize);
       setJobs(reconcile(page.slice(0, pageSize)));
+      if (!selected()) setSelectedId(null);
       setLoadError("");
     } catch (error) {
       if (signal.aborted) return;
@@ -96,6 +100,7 @@ export function ServerJobsWindow(props) {
     setJobs([]);
     setResults(reconcile({}));
     setOffset(0); setHasNext(false);
+    setGeneral(false); setMonitorBusy(false); setSelectedId(null);
     setLoading(false); setReceiving(false);
     setLoadError(""); setNotice(""); setWarning("");
     dialog.showModal();
@@ -107,6 +112,7 @@ export function ServerJobsWindow(props) {
       pageRequest?.abort();
       pageRequest = null;
       controller.abort();
+      cancelRepeat();
       dialog.close();
       setJobs([]);
       setResults(reconcile({}));
@@ -114,144 +120,203 @@ export function ServerJobsWindow(props) {
     });
   }));
 
-  async function receive(event, job) {
+  function switchView(showGeneral) {
+    if (transferring() || pendingCopy() || general() === showGeneral) return;
+    pageRequest?.abort();
+    pageRequest = null;
+    setLoading(false);
+    setGeneral(showGeneral);
+    setSelectedId(null);
+    if (!showGeneral) void load();
+  }
+
+  function askRepeat(event) {
+    const job = selected();
+    if (event.detail > 1 || !job || !catalog() || busy() || pendingCopy()) return;
+    // Freeze the selected ID and destination while the confirmation is visible.
+    pageRequest?.abort();
+    pageRequest = null;
+    setPendingCopy({ id: job.id, name: job.name, target: catalog(), context: station()?.context,
+      pendingReceipt: !job.receivedAt && !!results[job.id]?.receiptPending });
+    confirmation.showModal();
+    cancelCopy.focus();
+  }
+
+  function cancelRepeat() {
+    confirmation.close();
+    setPendingCopy(null);
+  }
+
+  async function receive(event, job, repeat = false) {
     const target = catalog();
-    if (event.detail > 1 || !props.open || busy() || !target || (job && !terminal(job))) return;
+    if (event.detail > 1 || !props.open || general() || busy() || !job || !target || !terminal(job)) return;
+    const stationContext = station()?.context;
+    if (repeat) {
+      const confirmed = pendingCopy();
+      cancelRepeat();
+      if (confirmed?.id !== job.id || confirmed.target !== target || confirmed.context !== stationContext ||
+          !repeatable(job)) return;
+    } else if (pendingCopy() || repeatable(job)) return;
+    setSelectedId(null);
     pageRequest?.abort();
     pageRequest = null;
     const { signal } = controller;
-    const stationContext = station()?.context;
     const refresh = props.context?.refresh;
     setReceiving(true);
-    setNotice("Проверка готовых результатов…"); setWarning("");
-    let saved = 0, failed = 0, pending = 0;
+    setNotice("Получение — " + job.name); setWarning("");
+    setResults(job.id, { progress: true, error: "", warning: "" });
     try {
-      const tasks = job ? [job] : await allReady(signal, stationContext);
-      for (const task of tasks) {
-        if (signal.aborted) return;
-        setNotice(`Получение ${saved + failed + 1} из ${tasks.length} — ${task.name}`);
-        setResults(task.id, { progress: true });
-        try {
-          const result = await receiveServerResult(task, target, { stationContext, signal });
-          if (signal.aborted) return;
-          const path = target.name + "/" + result.path;
-          setResults(task.id, { progress: false, path, warning: result.warning, error: "" });
-          saved++;
-          if (result.warning) pending++;
-        } catch (error) {
-          if (signal.aborted) return;
-          if (error.contextChanged) throw error;
-          setResults(task.id, { progress: false, error: errorText(error) });
-          failed++;
-        }
-      }
+      const result = await receiveServerResult(job, target, { stationContext, signal });
       if (signal.aborted) return;
-      const single = job && results[job.id];
-      setNotice(!tasks.length ? "Нет новых готовых результатов."
-        : single ? (single.error ? "" : "Сохранено в " + single.path)
-        : `Получено ${saved} из ${tasks.length} в ${target.name}/Серверные расчёты`);
-      setWarning(single ? single.error || single.warning : [
-        failed && "Не удалось получить — " + failed + ".",
-        pending && "Без подтверждения сервера — " + pending + ".",
-      ].filter(Boolean).join(" "));
-      if (saved && refresh) {
+      const path = target.name + "/" + result.path;
+      setResults(job.id, { progress: false, path, warning: result.warning, receiptPending: !!result.warning });
+      setNotice("Сохранено в " + path);
+      setWarning(result.warning);
+      if (refresh) {
         try { await refresh(); }
         catch { if (!signal.aborted) setWarning(value => [value, "Обновите список проектов на диске."].filter(Boolean).join(" ")); }
       }
     } catch (error) {
       if (signal.aborted) return;
       if (error.contextChanged) props.onClose(errorText(error));
-      else { setNotice(""); setWarning(errorText(error)); }
+      else {
+        setResults(job.id, { progress: false, error: errorText(error) });
+        setNotice(""); setWarning(errorText(error));
+      }
     } finally {
       if (!signal.aborted) { setReceiving(false); void load(); }
     }
   }
 
   function close() {
-    if (!receiving()) props.onClose();
+    if (!transferring()) props.onClose();
   }
 
-  return <dialog ref={dialog} class="server-jobs-window" aria-labelledby={titleId}
-    onCancel={event => { event.preventDefault(); close(); }}>
+  return <dialog ref={dialog} class="server-jobs-window" classList={{ "is-monitor": monitor(), "is-general": general() }}
+    aria-labelledby={titleId} onCancel={event => { event.preventDefault(); close(); }}>
     <header>
-      <h2 id={titleId} ref={heading} tabIndex={-1}>{serverJobsTitle(station())}</h2>
-      <Show when={station()}>{value => <span class="server-jobs-station">{stationLabel(value())}</span>}</Show>
-      <button type="button" disabled={busy()} onClick={() => void load()}>Обновить</button>
-    </header>
-    <div class="server-jobs-controls">
-      <label>Каталог
-        <select value={catalogName()} disabled={receiving() || !catalogs().length}
-          onChange={event => setCatalogName(event.currentTarget.value)}>
-          <For each={catalogs()}>{item => <option value={item.name}>{item.name}</option>}</For>
-        </select>
-      </label>
-      <span>{catalog() ? "/ Серверные расчёты" : "Выберите диск с проектами на вкладке заданий."}</span>
-      <button type="button" disabled={busy() || !catalog()}
-        title="Получить новые результаты со всех страниц, в том числе после ошибки или остановки"
-        onClick={event => void receive(event)}>Получить все готовые</button>
-    </div>
-    <details class="server-jobs-columns">
-      <summary>Столбцы</summary>
-      <For each={columns}>{([key, name]) =>
-        <label><input type="checkbox" checked={!!visible[key]}
-          onChange={event => setVisible(key, event.currentTarget.checked)} />{name}</label>
-      }</For>
-    </details>
-    <div class="server-jobs-table" ref={table} tabIndex={0} role="region" aria-label="Список серверных расчётов">
-      <table>
-        <thead><tr>
-          <th scope="col">Задание</th>
-          <th scope="col">Расчёт</th>
-          <For each={activeColumns()}>{([, name]) => <th scope="col">{name}</th>}</For>
-          <th scope="col">Получение</th>
-          <th scope="col">Действие</th>
-        </tr></thead>
-        <tbody>
-          <For each={jobs}>{job => {
-            const result = () => results[job.id];
-            return <tr data-job-id={job.id}>
-              <td title={job.id}>{job.name}</td>
-              <td>
-                <span classList={{ "is-error": ["FAILED", "TERMINATED"].includes(job.status) }}>
-                  {states[job.status] || "Неизвестно"}
-                  {job.status === "QUEUED" && job.position != null ? " № " + job.position : ""}
-                </span>
-                <Show when={job.message}><small>{job.message}</small></Show>
-              </td>
-              <For each={activeColumns()}>{([key]) =>
-                <td>{columnText(job, key)}</td>
-              }</For>
-              <td>
-                {result()?.progress ? "Получение…" : job.receivedAt ? "Получено " + dateText(job.receivedAt)
-                  : result()?.path ? "Сохранено" : terminal(job) ? "Не получено" : "—"}
-                <Show when={result()?.path}><small>{result().path}</small></Show>
-                <Show when={result()?.error || result()?.warning}>{text =>
-                  <small class="is-error">{text()}</small>}
-                </Show>
-              </td>
-              <td>
-                <Show when={terminal(job)}>
-                  <button type="button" disabled={busy() || !catalog()}
-                    title={job.receivedAt ? "Сохранить отдельную копию результата" : "Сохранить результат на этом ПК"}
-                    onClick={event => void receive(event, job)}>{job.receivedAt ? "Повторно" : "Получить"}</button>
-                </Show>
-              </td>
-            </tr>;
-          }}</For>
-        </tbody>
-      </table>
-      <Show when={!jobs.length && !loadError()}>
-        <p>{loading() ? "Загрузка…" : "Серверных расчётов пока нет."}</p>
+      <h2 id={titleId} ref={heading} tabIndex={-1}>{serverJobsTitle(station(), monitor())}</h2>
+      <Show when={!general() && station()}>{value => <span class="server-jobs-station">{stationLabel(value())}</span>}</Show>
+      <Show when={!general()}>
+        <button type="button" disabled={busy()} onClick={() => void load()}>Обновить</button>
       </Show>
-    </div>
-    <Show when={loadError()}><p class="is-error" role="alert">{loadError()}</p></Show>
-    <Show when={notice()}><p role="status">{notice()}</p></Show>
-    <Show when={warning()}><p class="is-error" role="alert">{warning()}</p></Show>
+    </header>
+    <Show when={monitor()}>
+      <div class="server-jobs-tabs" role="group" aria-label="Режим просмотра">
+        <button type="button" aria-pressed={!general()} disabled={transferring()} onClick={() => switchView(false)}>Свои задания</button>
+        <button type="button" aria-pressed={general()} disabled={transferring()} onClick={() => switchView(true)}>Общая очередь</button>
+      </div>
+    </Show>
+    <Show when={props.open && monitor()}>
+      <ServerMonitor active={general()} stationContext={station()?.context}
+        onContextChanged={props.onClose} onBusyChange={setMonitorBusy} />
+    </Show>
+    <Show when={!general()}>
+      <div class="server-jobs-controls">
+        <label>Каталог для загрузки серверных расчетов
+          <select value={catalogName()} disabled={receiving() || !catalogs().length}
+            onChange={event => setCatalogName(event.currentTarget.value)}>
+            <For each={catalogs()}>{item => <option value={item.name}>{item.name}</option>}</For>
+          </select>
+        </label>
+        <Show when={!catalog()}><span>Выберите диск с проектами на вкладке заданий.</span></Show>
+        <button type="button" disabled={busy() || !catalog() || !selected()}
+          title="Выберите один полученный расчёт для повторного копирования"
+          onClick={askRepeat}>Повторно</button>
+      </div>
+      <div class="server-jobs-caption">
+        <h3 id={titleId + "-list"}>Список заданий на сервере</h3>
+        <details class="server-jobs-columns">
+          <summary>Столбцы</summary>
+          <For each={columns}>{([key, name]) =>
+            <label><input type="checkbox" checked={!!visible[key]}
+              onChange={event => setVisible(key, event.currentTarget.checked)} />{name}</label>
+          }</For>
+        </details>
+      </div>
+      <div class="server-jobs-table" ref={table} tabIndex={0} role="region" aria-labelledby={titleId + "-list"}>
+        <table>
+          <thead><tr>
+            <th scope="col">Задание</th>
+            <th scope="col">Расчёт</th>
+            <For each={activeColumns()}>{([, name]) => <th scope="col">{name}</th>}</For>
+            <th scope="col">Получение</th>
+            <th scope="col">Действие</th>
+          </tr></thead>
+          <tbody>
+            <For each={jobs}>{job => {
+              const result = () => results[job.id];
+              const chosen = () => selectedId() === job.id;
+              return <tr data-job-id={job.id} classList={{ "can-repeat": repeatable(job), "is-selected": chosen() }}
+                onClick={() => { if (!busy()) setSelectedId(repeatable(job) ? job.id : null); }}>
+                <td title={job.id}>
+                  <Show when={repeatable(job)}>
+                    <input type="radio" name={titleId + "-job"} aria-label={"Выбрать расчёт «" + job.name + "»"}
+                      disabled={busy()} checked={chosen()} onChange={() => setSelectedId(job.id)} />
+                  </Show>
+                  {job.name}
+                </td>
+                <td>
+                  <span classList={{ "is-error": ["FAILED", "TERMINATED"].includes(job.status) }}>
+                    {states[job.status] || "Неизвестно"}
+                    {job.status === "QUEUED" && job.position != null ? " № " + job.position : ""}
+                  </span>
+                  <Show when={job.message}><small>{job.message}</small></Show>
+                </td>
+                <For each={activeColumns()}>{([key]) =>
+                  <td>{columnText(job, key)}</td>
+                }</For>
+                <td>
+                  {result()?.progress ? "Получение…" : job.receivedAt ? "Получено " + dateText(job.receivedAt)
+                    : result()?.path ? "Сохранено" : terminal(job) ? "Не получено" : "—"}
+                  <Show when={result()?.path}><small>{result().path}</small></Show>
+                  <Show when={result()?.error || result()?.warning}>{text =>
+                    <small class="is-error">{text()}</small>}
+                  </Show>
+                </td>
+                <td>
+                  <Show when={terminal(job) && !repeatable(job)}>
+                    <button type="button" disabled={busy() || !catalog()} title="Сохранить результат на этом ПК"
+                      onClick={event => void receive(event, job)}>Получить</button>
+                  </Show>
+                </td>
+              </tr>;
+            }}</For>
+          </tbody>
+        </table>
+        <Show when={!jobs.length && !loadError()}>
+          <p>{loading() ? "Загрузка…" : "Серверных расчётов пока нет."}</p>
+        </Show>
+      </div>
+      <Show when={loadError()}><p class="is-error" role="alert">{loadError()}</p></Show>
+      <Show when={notice()}><p role="status">{notice()}</p></Show>
+      <Show when={warning()}><p class="is-error" role="alert">{warning()}</p></Show>
+    </Show>
     <footer>
-      <button type="button" disabled={busy() || !offset()} onClick={() => void load(offset() - pageSize)}>Назад</button>
-      <span>Страница {1 + offset() / pageSize}</span>
-      <button type="button" disabled={busy() || !hasNext()} onClick={() => void load(offset() + pageSize)}>Далее</button>
-      <button type="button" disabled={receiving()} onClick={close}>Закрыть</button>
+      <Show when={!general()}>
+        <button type="button" disabled={busy() || !offset()} onClick={() => void load(offset() - pageSize)}>Назад</button>
+        <span>Страница {1 + offset() / pageSize}</span>
+        <button type="button" disabled={busy() || !hasNext()} onClick={() => void load(offset() + pageSize)}>Далее</button>
+      </Show>
+      <button type="button" disabled={transferring()} onClick={close}>Закрыть</button>
     </footer>
+    <dialog ref={confirmation} class="server-jobs-repeat" aria-labelledby={titleId + "-repeat"}
+      aria-describedby={titleId + "-warning"} onCancel={event => { event.preventDefault(); cancelRepeat(); }}>
+      <h3 id={titleId + "-repeat"}>Повторное получение расчёта</h3>
+      <p id={titleId + "-warning"}>
+        <Show when={pendingCopy()?.pendingReceipt}
+          fallback={<>Расчёт <strong>«{pendingCopy()?.name}»</strong> будет полностью скопирован с сервера.</>}>
+          Для расчёта <strong>«{pendingCopy()?.name}»</strong> будет повторена попытка подтвердить получение.
+          Если подходящей копии нет, расчёт будет полностью скопирован с сервера.
+        </Show>
+      </p>
+      <p>Номер задания — <code>{pendingCopy()?.id}</code></p>
+      <p>Каталог назначения — <strong>{pendingCopy()?.target.name}/Серверные расчёты</strong>.</p>
+      <p>Повторного запуска Решателя не будет.</p>
+      <footer>
+        <button type="button" ref={cancelCopy} onClick={cancelRepeat}>Отмена</button>
+        <button type="button" onClick={event => void receive(event, selected(), true)}>Подтвердить</button>
+      </footer>
+    </dialog>
   </dialog>;
 }

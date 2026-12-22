@@ -11,7 +11,8 @@ public static class JobApi
         var options = app.Services.GetRequiredService<JobServerOptions>();
         var solver = app.Services.GetRequiredService<SolverDiscovery>();
         var identity = app.Services.GetRequiredService<IJobIdentity>();
-        if (identity is CaddyGateway gateway) gateway.Registration?.Map(app);
+        var registration = (identity as CaddyGateway)?.Registration;
+        registration?.Map(app);
         var api = app.MapGroup("/api");
         static IResult Error(int status, string message) => Results.Json(new { message }, statusCode: status);
         api.AddEndpointFilter(async (context, next) =>
@@ -54,6 +55,9 @@ public static class JobApi
             }
         });
 
+        var monitor = registration == null ? null : new JobMonitor(repo, workspace, app.Logger);
+        if (registration != null) monitor!.Map(api, registration);
+
         static JobOwner Owner(HttpContext c) => (JobOwner)c.Items[typeof(JobOwner)]!;
         object Public(JobRecord job) => new
         {
@@ -73,6 +77,7 @@ public static class JobApi
             {
                 accessMode = identity.AccessMode,
                 registrationState = BrowserRegistration.State(http),
+                monitorAvailable = monitor != null && authorized && BrowserRegistration.State(http) == "server",
                 isServerHost = http.Items[typeof(WorkstationMatch)] is WorkstationMatch peer ? peer.IsServerHost : false,
                 station = owner?.Station is { } place
                     ? new { place.Room, place.Name, place.Lesson, context = owner.Context } : null,
@@ -102,6 +107,8 @@ public static class JobApi
         api.MapPost("/jobs/modelica", Task<IResult> (HttpContext http) => Submit(http, "modelica"));
         IResult Result(HttpContext http, string id, int? index)
         {
+            if (monitor != null && !monitor.BeginDownload(http, id))
+                return Error(409, "Задание удаляется с сервера.");
             var job = repo.Get(Owner(http).Id, id);
             if (job == null) return Results.NotFound();
             if (!ResultDownload.Finished(job.Status)) return Error(409, "Расчёт ещё не завершён.");

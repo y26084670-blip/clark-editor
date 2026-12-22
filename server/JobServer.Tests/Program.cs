@@ -176,6 +176,7 @@ try
         (await first.GetFromJsonAsync<JsonElement>("/api/capabilities")).GetProperty("canSubmit").GetBoolean();
     Check(!await CanSubmit(), "A stopped worker prevents submission");
     await Rejected(first.GetAsync("/api/registration/list"), "No workstation administration on an IIS/domain host");
+    await Rejected(first.GetAsync("/api/jobs/monitor"), "No workstation monitor on an IIS/domain host");
     repository.Heartbeat();
     Check(await CanSubmit(), "LAN with a live worker accepts jobs");
     Check(!(await first.GetFromJsonAsync<JsonElement>("/api/capabilities")).GetProperty("isServerHost").GetBoolean(),
@@ -405,21 +406,39 @@ try
         var keyFile = Path.Combine(root.FullName, "workstation-admin.key");
         File.WriteAllText(keyFile, adminKey);
         var proxy = new CaddyGateway(options, config, directory, registrations, keyFile);
+        // Keep destructive monitor tests independent of the domain queue and the other TLS mode.
+        var stationWorkspace = new JobWorkspace(Path.Combine(root.FullName, $"station-jobs-{automatic}"));
+        stationWorkspace.Initialize();
+        var stationQueue = new JobRepository(Path.Combine(stationWorkspace.Root, "queue.sqlite"));
+        stationQueue.Initialize();
         var host = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = root.FullName });
         host.Configuration["AllowedHosts"] = config["AllowedHosts"];
         host.WebHost.UseUrls("http://127.0.0.1:0");
         host.WebHost.ConfigureKestrel(server => server.RequestHeaderEncodingSelector = CaddyGateway.HeaderEncoding);
         host.Logging.ClearProviders();
-        host.Services.AddSingleton(workspace);
-        host.Services.AddSingleton(repository);
+        host.Services.AddSingleton(stationWorkspace);
+        host.Services.AddSingleton(stationQueue);
         host.Services.AddSingleton(solver);
         host.Services.AddSingleton(options);
         host.Services.AddSingleton<IJobIdentity>(proxy);
         await using var api = host.Build();
         api.Use(proxy.InvokeAsync);
+        // Hold one real file response while an independent administrator request tries to delete it.
+        var transfer = (Started: new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+                        Resume: new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        api.Use(async (http, next) =>
+        {
+            if (http.Request.Headers.ContainsKey("X-Test-Hold-File"))
+                http.Response.OnStarting(() =>
+                {
+                    transfer.Started.TrySetResult();
+                    return transfer.Resume.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                });
+            await next();
+        });
         api.MapJobApi();
         await api.StartAsync();
-        repository.Heartbeat();
+        stationQueue.Heartbeat();
 
         HttpClient Station(string? address, bool trusted = true, string hostname = site)
         {
@@ -460,6 +479,20 @@ try
         await enrollment.VerifyAccess(pc, other);
         var primary = await enrollment.Enroll(pc, "PC01");
         await enrollment.Enroll(other, "PC02");
+        using (var local = Station("192.0.2.4"))
+        using (var student = Station("192.0.2.1"))
+        {
+            student.DefaultRequestHeaders.Add("Cookie", primary.Cookie);
+            foreach (var endpoint in new[] { local, admin, student })
+            {
+                var capabilities = await Caps(endpoint);
+                Check(capabilities.GetProperty("monitorAvailable").GetBoolean() == (endpoint != student),
+                    "Monitor is offered only on the server, independently of access to the key");
+                Bind(endpoint, capabilities);
+            }
+            await VerifyMonitor(stationQueue, stationWorkspace, local, admin, student, adminKey, transfer);
+            admin.DefaultRequestHeaders.Remove("X-Clark-Context");
+        }
 
         using var scoped = Station("fe80::a%17");
         using var namedLink = Station("fe80::a%Класс 1");
@@ -532,7 +565,7 @@ try
             loopback.DefaultRequestHeaders.Add("Origin", "https://localhost");
             var studentJob = await Submit(remote);
             var job = await Submit(loopback, modelica: true);
-            Check(repository.QueuePosition(studentJob) is int position && repository.QueuePosition(job) == position + 1,
+            Check(stationQueue.QueuePosition(studentJob) is int position && stationQueue.QueuePosition(job) == position + 1,
                 "Server submission joins the same FIFO after a classroom submission");
             Check((await named.GetFromJsonAsync<JsonElement>("/api/jobs")).EnumerateArray()
                 .Any(item => item.GetProperty("id").GetString() == job &&
@@ -601,9 +634,9 @@ try
             "IPv4 submission and IPv6 retry share the same context, job and history");
         Check((await other.GetFromJsonAsync<JsonElement>("/api/jobs")).GetArrayLength() == 0,
               "Another workstation in the same lesson cannot list the job");
-        var active = repository.ClaimNext("2.01.06")!;
+        var active = stationQueue.ClaimNext("2.01.06")!;
         Check(active.Id == id && active.GroupCode == "R-A101", "Workstation shares the existing queue");
-        var snapshot = Path.Combine(workspace.DirectoryFor(active), "station.json");
+        var snapshot = Path.Combine(stationWorkspace.DirectoryFor(active), "station.json");
         Lesson("l01", "Изменено");
         Check(Bind(pc, await Caps(pc)) == original, "Display case and group labels do not change ownership");
         // Finish a running task after the next class takes over.
@@ -617,7 +650,7 @@ try
               (await stale.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString() == "context_changed" &&
               (await pc.PostAsync("/api/jobs", Upload())).StatusCode == HttpStatusCode.Conflict,
               "Old tab cannot list or submit for the next class");
-        await JobCompletion.CompleteAsync(repository, workspace, active, 1, false, "Test");
+        await JobCompletion.CompleteAsync(stationQueue, stationWorkspace, active, 1, false, "Test");
         var captured = JsonSerializer.Deserialize<StationInfo>(File.ReadAllText(snapshot), JobWorkspace.Json);
         Check(captured is { Group: "Студенты", Lesson: "L01", Name: "PC01", Details: "Пример" },
               "Original station and lesson metadata survive completion");
@@ -674,6 +707,158 @@ try
               (await pc.GetAsync("/api/jobs")).StatusCode == HttpStatusCode.Forbidden,
               "Invalid live table closes access instead of reverting to domain mode");
         await api.StopAsync();
+    }
+
+    async Task VerifyMonitor(JobRepository queue, JobWorkspace folders, HttpClient local, HttpClient admin,
+        HttpClient student, string key, (TaskCompletionSource Started, TaskCompletionSource Resume) transfer)
+    {
+        const string endpoint = "/api/jobs/monitor";
+        static async Task<HttpResponseMessage> Delete(HttpClient client, string[] ids, string? origin = null)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, endpoint + "/delete")
+                { Content = JsonContent.Create(new { ids }) };
+            request.Headers.Add("Origin", origin ?? "https://" + client.DefaultRequestHeaders.Host);
+            return await client.SendAsync(request);
+        }
+        static async Task<JsonElement> Read(HttpClient client, string url) =>
+            await client.GetFromJsonAsync<JsonElement>(url);
+        static IEnumerable<string> Ids(JsonElement response, string group) =>
+            response.GetProperty(group).EnumerateArray().Select(value => value.GetString()!);
+
+        var remoteId = await Submit(student);
+        var localId = await Submit(local);
+        var current = queue.ClaimNext("2.01.10")!;
+        var directory = folders.DirectoryFor(current);
+        var log = $"{endpoint}/{remoteId}/log";
+        var path = Path.Combine(directory, "calculation.log");
+        Check(current.Id == remoteId &&
+            (await Read(local, "/api/jobs")).EnumerateArray().Single().GetProperty("id").GetString() == localId &&
+            (await Read(student, "/api/jobs")).EnumerateArray().Single().GetProperty("id").GetString() == remoteId,
+            "The local server and the student keep independent personal lists without a key");
+
+        async Task Denied(HttpClient client, string description)
+        {
+            using var list = await client.GetAsync(endpoint);
+            using var output = await client.GetAsync(log);
+            using var remove = await Delete(client, [remoteId]);
+            Check(list.StatusCode == HttpStatusCode.Forbidden && output.StatusCode == HttpStatusCode.Forbidden &&
+                remove.StatusCode == HttpStatusCode.Forbidden, description);
+        }
+        await Denied(local, "The server role by itself grants no monitor, log or deletion access");
+        local.DefaultRequestHeaders.Add("X-Clark-Admin", Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
+        await Denied(local, "An incorrect key is denied on the server");
+        local.DefaultRequestHeaders.Remove("X-Clark-Admin");
+        student.DefaultRequestHeaders.Add("X-Clark-Admin", key);
+        await Denied(student, "The correct key cannot open the monitor from a registered remote PC");
+        student.DefaultRequestHeaders.Remove("X-Clark-Admin");
+
+        var page = await Read(admin, endpoint + "?limit=1&offset=0");
+        var nextPage = await Read(admin, endpoint + "?limit=1&offset=1");
+        var running = page.GetProperty("running");
+        Check(page.GetProperty("hasNext").GetBoolean() && !nextPage.GetProperty("hasNext").GetBoolean() &&
+            page.GetProperty("queuedCount").GetInt32() == 1 &&
+            new[] { page, nextPage }.Select(item => item.GetProperty("jobs").EnumerateArray().Single()
+                .GetProperty("id").GetString()).ToHashSet().SetEquals([remoteId, localId]) &&
+            running.GetProperty("id").GetString() == remoteId && running.GetProperty("room").GetString() == "A101" &&
+            running.GetProperty("station").GetString() == "PC01" && running.GetProperty("lesson").GetString() == "L01",
+            $"Global paging on {admin.DefaultRequestHeaders.Host} keeps the running job visible across pages");
+        await Rejected(admin.GetAsync(endpoint + "?limit=0"), "Invalid monitor page size");
+        await Rejected(admin.GetAsync(endpoint + "?offset=-1"), "Negative monitor page offset");
+        await Rejected(admin.GetAsync(log + "?offset=-1"), "Negative log offset");
+
+        // Model the worker's inherited write handle. Notifications must not consume
+        // the first byte of a UTF-8 character split across two solver writes.
+        using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+        {
+            var prefix = Encoding.UTF8.GetBytes("Шаг 1\n");
+            var suffix = Encoding.UTF8.GetBytes("Невязка 0,1\n");
+            stream.Write(prefix);
+            stream.WriteByte(suffix[0]);
+            stream.Flush();
+            var start = await Read(admin, log + "?offset=0");
+            Check(start.GetProperty("text").GetString() == "Шаг 1\n" &&
+                start.GetProperty("next").GetInt64() == prefix.Length, "Incomplete UTF-8 suffix stays in the live log");
+            stream.Write(suffix, 1, suffix.Length - 1);
+            stream.Flush();
+            var delta = await Read(admin, log + "?offset=" + prefix.Length);
+            Check(delta.GetProperty("text").GetString() == "Невязка 0,1\n" &&
+                delta.GetProperty("next").GetInt64() == stream.Length && !delta.GetProperty("more").GetBoolean(),
+                "Only new complete characters are delivered while the solver still owns the file");
+            stream.Write(Encoding.UTF8.GetBytes(new string('x', 70000) + "Конец\n"));
+            stream.Flush();
+            var tail = await Read(admin, log);
+            var text = tail.GetProperty("text").GetString()!;
+            Check(tail.GetProperty("truncated").GetBoolean() &&
+                text.EndsWith("Конец\n", StringComparison.Ordinal) && Encoding.UTF8.GetByteCount(text) <= 65536 &&
+                tail.GetProperty("next").GetInt64() == stream.Length, "Initial console read is a bounded tail");
+        }
+        var outputDir = Directory.CreateDirectory(Path.Combine(directory, "output3XX"));
+        File.WriteAllText(Path.Combine(outputDir.FullName, "_summary_out.txt"), "OK");
+        await JobCompletion.CompleteAsync(queue, folders, current, 0, false, "OK");
+        var oldManifest = $"/api/jobs/{remoteId}/manifest";
+        Check((await student.GetAsync(oldManifest)).IsSuccessStatusCode &&
+            (await Read(admin, log)).GetProperty("text").GetString()!.EndsWith("Конец\n", StringComparison.Ordinal),
+            "A completed result can be received and the monitor can finish reading its log");
+        using (var file = new HttpRequestMessage(HttpMethod.Get, $"/api/jobs/{remoteId}/files/0"))
+        {
+            file.Headers.Add("X-Test-Hold-File", "1");
+            var download = student.SendAsync(file);
+            try
+            {
+                await transfer.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                using var denied = await Delete(admin, [remoteId]);
+                var busy = await denied.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonElement>();
+                Check(!Ids(busy, "deleted").Any() && Ids(busy, "failed").SequenceEqual([remoteId]) &&
+                    Directory.Exists(directory) && queue.Get(current.Owner, remoteId) != null,
+                    "Deletion skips a job during active file delivery");
+            }
+            finally { transfer.Resume.TrySetResult(); }
+            using var delivered = await download;
+            Check(delivered.IsSuccessStatusCode && (await delivered.Content.ReadAsByteArrayAsync()).Length > 0,
+                "The pending transfer completes after the deletion attempt");
+        }
+        var failed = queue.ClaimNext("2.01.10")!;
+        var pendingId = await Submit(student);
+        var failedDir = folders.DirectoryFor(failed);
+        File.WriteAllBytes(Path.Combine(failedDir, "calculation.log"), [0x8e, 0xe8, 0xa8, 0xa1, 0xaa, 0xa0]);
+        Check((await Read(admin, $"{endpoint}/{localId}/log")).GetProperty("text").GetString() == "Ошибка",
+            "OEM 866 Windows PowerShell diagnostics remain readable");
+        Check((await Delete(admin, [remoteId], "https://other.example")).StatusCode == HttpStatusCode.Forbidden &&
+            (await Delete(admin, [remoteId, remoteId])).StatusCode == HttpStatusCode.BadRequest &&
+            (await Delete(admin, [remoteId, "../other"])).StatusCode == HttpStatusCode.BadRequest &&
+            Directory.Exists(directory), "Foreign origin, duplicates or invalid IDs cannot start a deletion");
+        if (OperatingSystem.IsLinux())
+        {
+            var outside = Path.Combine(root.FullName, "outside-jobs");
+            Directory.Move(directory, outside);
+            Directory.CreateSymbolicLink(directory, outside);
+            using var linked = await admin.GetAsync(log);
+            using var refused = await Delete(admin, [remoteId]);
+            Check(!linked.IsSuccessStatusCode && Ids(await refused.Content.ReadFromJsonAsync<JsonElement>(), "failed")
+                .SequenceEqual([remoteId]) && File.Exists(Path.Combine(outside, "calculation.log")),
+                "A substituted job directory grants neither log access nor deletion outside the queue");
+            Directory.Delete(directory);
+            Directory.Move(outside, directory);
+        }
+        var missing = Guid.NewGuid().ToString("N");
+        using var mixed = await Delete(admin, [remoteId, localId, pendingId, missing]);
+        var result = await mixed.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonElement>();
+        Check(Ids(result, "deleted").SequenceEqual([remoteId]) &&
+            Ids(result, "failed").ToHashSet().SetEquals([localId, pendingId, missing]) &&
+            !Directory.Exists(directory) && queue.Get(current.Owner, remoteId) == null &&
+            (await student.GetAsync(oldManifest)).StatusCode == HttpStatusCode.NotFound &&
+            queue.Running().Single().Id == localId && Directory.Exists(failedDir) && queue.QueuePosition(pendingId) == 1,
+            "Only the selected finished job disappears from disk, history and delivery. Active jobs survive");
+        await JobCompletion.CompleteAsync(queue, folders, failed, 1, false, "Failed");
+        var stopped = queue.ClaimNext("2.01.10")!;
+        await JobCompletion.CompleteAsync(queue, folders, stopped, null, true, "Stopped");
+        using var finished = await Delete(admin, [localId, pendingId]);
+        var cleared = await finished.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonElement>();
+        Check(Ids(cleared, "deleted").ToHashSet().SetEquals([localId, pendingId]) && !Ids(cleared, "failed").Any() &&
+            !Directory.Exists(failedDir) && !Directory.Exists(folders.DirectoryFor(stopped)) &&
+            (await Read(admin, endpoint)).GetProperty("jobs").GetArrayLength() == 0 &&
+            (await Read(student, "/api/capabilities")).GetProperty("readyCount").GetInt32() == 0,
+            "Deleting failed and interrupted jobs together also clears outstanding collection counts");
     }
 
     async Task Rejected(Task<HttpResponseMessage> request, string title)

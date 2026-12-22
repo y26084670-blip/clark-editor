@@ -170,6 +170,35 @@ public sealed class JobRepository(string databasePath)
     public IReadOnlyList<JobRecord> Running() =>
         Execute("SELECT * FROM jobs WHERE status='RUNNING'", Rows);
 
+    // Administrator-only snapshot. Keep the current job visible even on a history page.
+    internal (IReadOnlyList<JobRecord> Page, JobRecord? Running, int Queued) MonitorPage(int limit, int offset)
+    {
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction(deferred: true);
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT * FROM jobs WHERE status='RUNNING'";
+        var running = Rows(command).SingleOrDefault();
+        command.CommandText = "SELECT count(*) FROM jobs WHERE status='QUEUED'";
+        var queued = Convert.ToInt32(command.ExecuteScalar());
+        command.CommandText = """
+            SELECT * FROM jobs
+            ORDER BY CASE status WHEN 'RUNNING' THEN 0 WHEN 'QUEUED' THEN 1 ELSE 2 END,
+                     CASE WHEN status='QUEUED' THEN sequence END, sequence DESC
+            LIMIT $limit OFFSET $offset
+            """;
+        command.Parameters.AddWithValue("$limit", limit);
+        command.Parameters.AddWithValue("$offset", offset);
+        return (Rows(command), running, queued);
+    }
+
+    internal JobRecord? FindForMonitor(string id) =>
+        Execute("SELECT * FROM jobs WHERE id=$id", Rows, ("$id", id)).SingleOrDefault();
+
+    internal bool DeleteFinished(string id) =>
+        Execute("DELETE FROM jobs WHERE id=$id AND status IN ('COMPLETED','FAILED','TERMINATED')",
+            Changed, ("$id", id));
+
     public bool Finish(string id, string status, int? exitCode, string message)
     {
         if (status is not ("COMPLETED" or "FAILED" or "TERMINATED")) return false;
