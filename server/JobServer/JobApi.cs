@@ -12,7 +12,6 @@ public static class JobApi
         var solver = app.Services.GetRequiredService<SolverDiscovery>();
         var identity = app.Services.GetRequiredService<IJobIdentity>();
         var registration = (identity as CaddyGateway)?.Registration;
-        registration?.Map(app);
         var api = app.MapGroup("/api");
         static IResult Error(int status, string message) => Results.Json(new { message }, statusCode: status);
         api.AddEndpointFilter(async (context, next) =>
@@ -66,11 +65,11 @@ public static class JobApi
             position = job.Status == "QUEUED" ? repo.QueuePosition(job.Id) : null
         };
 
-        api.MapGet("/capabilities", (HttpContext http) =>
+        IResult Capabilities(HttpContext http, JobOwner? owner, bool admin = false)
         {
             var state = solver.Read();
             bool online = options.Lan && repo.IsWorkerOnline();
-            var owner = http.Items[typeof(JobOwner)] as JobOwner;
+            bool? isServerHost = http.Items[typeof(WorkstationMatch)] is WorkstationMatch peer ? peer.IsServerHost : false;
             bool authorized = owner != null;
             string[] omModels = authorized && state.Available ? solver.OmModels() : [];
             return Results.Json(new
@@ -78,16 +77,21 @@ public static class JobApi
                 accessMode = identity.AccessMode,
                 registrationState = BrowserRegistration.State(http),
                 monitorAvailable = monitor != null && authorized && BrowserRegistration.State(http) == "server",
-                isServerHost = http.Items[typeof(WorkstationMatch)] is WorkstationMatch peer ? peer.IsServerHost : false,
+                adminPanelAvailable = registration != null && isServerHost == true,
+                isServerHost,
+                serverName = admin ? Environment.MachineName : null,
+                serverVersion = admin ? typeof(JobApi).Assembly.GetName().Version!.ToString(3) : null,
                 station = owner?.Station is { } place
                     ? new { place.Room, place.Name, place.Lesson, context = owner.Context } : null,
                 deployment = options.Deployment, solverInstalled = state.Installed, solverVersion = state.Version,
                 solverAvailable = state.Available, queueAvailable = online, serverCalculationEnabled = options.AcceptJobs,
                 omAvailable = omModels.Length > 0, omModels,
                 authorized, canSubmit = authorized && options.AcceptJobs && state.Available && online,
-                readyCount = authorized ? repo.ReadyCount(Owner(http).Id) : 0
+                readyCount = owner != null ? repo.ReadyCount(owner.Id) : 0
             });
-        });
+        }
+        api.MapGet("/capabilities", (HttpContext http) => Capabilities(http, http.Items[typeof(JobOwner)] as JobOwner));
+        registration?.Map(app, http => Capabilities(http, options.Lan ? identity.Resolve(http) : null, admin: true));
         api.MapGet("/jobs", (HttpContext http, int? limit, int? offset) =>
         {
             if (limit is < 1 or > 100 || offset is < 0) return Error(400, "Недопустимый диапазон заданий.");

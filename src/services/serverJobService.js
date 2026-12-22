@@ -4,16 +4,18 @@ import { serverJobsTitle } from "./serverCapabilities.js";
 const pending = new Map();
 let submitting = false;
 
-export async function serverRequest(path, { stationContext, ...options } = {}) {
+// Only personal job routes are available in Editor. Build all request headers here.
+const jobPath = /^\/api\/jobs(?:\/modelica|\/[0-9a-f]{32}\/(?:manifest|files\/\d+|receipt))?$/u;
+
+export async function serverRequest(path, { stationContext, method, body, signal } = {}) {
   const target = new URL(path, "https://local.invalid");
-  if (target.origin !== "https://local.invalid" || !/^\/api\/jobs(?:\/|$)/u.test(target.pathname)) {
+  if (target.origin !== "https://local.invalid" || !jobPath.test(target.pathname)) {
     throw new Error("Неизвестный адрес службы заданий.");
   }
-  const headers = new Headers(options.headers);
-  headers.set("X-Clark-Request", "1");
+  const headers = new Headers({ "X-Clark-Request": "1" });
   if (stationContext) headers.set("X-Clark-Context", stationContext);
   const response = await fetch(target.pathname + target.search, {
-    ...options, headers, mode: "same-origin", credentials: "same-origin", cache: "no-store", redirect: "error",
+    method, body, signal, headers, mode: "same-origin", credentials: "same-origin", cache: "no-store", redirect: "error",
   });
   if (!response.ok) {
     const detail = await response.json().catch(() => null);
@@ -24,7 +26,7 @@ export async function serverRequest(path, { stationContext, ...options } = {}) {
     failure.status = response.status;
     // Removing a seat from the classroom mapping also ends the current session.
     failure.contextChanged = (response.status === 409 && detail?.code === "context_changed")
-      || (Boolean(stationContext) && [401, 403].includes(response.status) && detail?.code !== "monitor_denied");
+      || (Boolean(stationContext) && [401, 403].includes(response.status));
     throw failure;
   }
   return response;
@@ -36,38 +38,6 @@ export async function listServerJobs({ limit = 100, offset = 0, signal, stationC
   const jobs = await response.json();
   if (!Array.isArray(jobs)) throw new Error("Сервер не вернул список заданий.");
   return jobs;
-}
-
-// Keep the administrator credential out of ordinary job requests, URLs and persisted state.
-async function monitorRequest(path, { adminKey, stationContext, signal }, data) {
-  if (!/^[0-9a-f]{64}$/iu.test(adminKey) || !stationContext) throw new Error("Проверьте ключ администратора.");
-  const headers = { "X-Clark-Admin": adminKey };
-  if (data) headers["Content-Type"] = "application/json";
-  const response = await serverRequest("/api/jobs/monitor" + path, {
-    method: data ? "POST" : "GET", headers, stationContext, signal,
-    body: data ? JSON.stringify(data) : undefined, referrerPolicy: "same-origin",
-  });
-  return response.json();
-}
-
-export async function listMonitoredJobs({ offset = 0, limit = 50, ...options }) {
-  return monitorRequest("?" + new URLSearchParams({ offset, limit }), options);
-}
-
-async function readMonitorOutput(source, { id, offset, ...options }) {
-  if (!/^[0-9a-f]{32}$/u.test(id)) throw new Error("Неверный номер задания.");
-  if (offset != null && (!Number.isSafeInteger(offset) || offset < 0)) throw new Error("Неверная позиция в журнале.");
-  const query = offset == null ? "" : "?" + new URLSearchParams({ offset });
-  return monitorRequest("/" + id + "/" + source + query, options);
-}
-
-export const readMonitorLog = options => readMonitorOutput("log", options);
-export const readMonitorIterations = options => readMonitorOutput("iterations", options);
-
-export async function deleteMonitoredJobs({ ids, ...options }) {
-  if (!Array.isArray(ids) || !ids.length || ids.length > 100 || ids.some(id => !/^[0-9a-f]{32}$/u.test(id)) ||
-      new Set(ids).size !== ids.length) throw new Error("Проверьте выбор заданий.");
-  return monitorRequest("/delete", options, { ids });
 }
 
 // Keep IDs for the entire unfinished group. A lost HTTP response may follow
@@ -117,7 +87,7 @@ async function sendTask(entry, calculation, stationContext, signal) {
 }
 
 export async function submitServerJobs(entries, {
-  calculationType = "solver", omAvailable = false, omModels = [], stationContext, monitor = false, signal,
+  calculationType = "solver", omAvailable = false, omModels = [], stationContext, signal,
 } = {}) {
   if (submitting) throw new Error("Дождитесь завершения предыдущей отправки.");
   const selected = entries.filter(entry => entry.enabled);
@@ -152,7 +122,7 @@ export async function submitServerJobs(entries, {
       pending.delete(key);
       try { globalThis.sessionStorage?.removeItem(key); } catch { /* Storage may be disabled. */ }
     }
-    return `Сервер принял заданий — ${confirmed.length}. Состояние доступно в окне «${serverJobsTitle(stationContext, monitor)}».`;
+    return `Сервер принял заданий — ${confirmed.length}. Состояние доступно в окне «${serverJobsTitle(stationContext)}».`;
   } finally {
     submitting = false;
   }

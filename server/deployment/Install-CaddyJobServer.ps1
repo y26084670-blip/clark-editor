@@ -1315,6 +1315,7 @@ Write-Host "Очередь и результаты: $jobs"
 if ($byStation) {
     Write-Host "Действующая таблица рабочих мест: $web\workstations.json"
     $adminHost = if ($autoTls) { 'localhost' } else { $DnsName }
+    Write-Host "Панель сервера на этом ПК: https://$adminHost/api/monitor"
     Write-Host "Управление рабочими местами на этом ПК: https://$adminHost/api/registration/admin"
     Write-Host "Ключ администратора: $web\workstation-admin.key. Не передавайте его на учебные ПК."
     if ($DnsName -ine 'localhost') { Write-Host "Регистрация браузера после установки доверия: https://$DnsName/api/registration" }

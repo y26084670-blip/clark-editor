@@ -33,7 +33,7 @@ class ServerPackage(unittest.TestCase):
         for name in bundle.JOB_TEMPLATES:
             shutil.copyfile(bundle.SERVER / "deployment" / name, self.job / name)
         shutil.copyfile(bundle.SERVER / "JobServer/appsettings.json", self.job / "appsettings.json")
-        (self.job / "JobServer.deps.json").write_text('{"libraries":{"JobServer/1.8.1":{}}}')
+        (self.job / "JobServer.deps.json").write_text('{"libraries":{"JobServer/1.9.0":{}}}')
         with ZipFile(self.root / "caddy.zip", "w") as z:
             z.writestr("caddy.exe", "fixture")
             z.writestr("LICENSE", "notice")
@@ -285,6 +285,7 @@ class ServerPackage(unittest.TestCase):
         client = html[html.index(" ['register',0,"):html.index(" ['student',2,")]
         self.assertIn("Управление рабочими местами", html)
         self.assertIn('href="https://localhost/api/registration/admin"', admin)
+        self.assertIn('href="https://localhost/api/monitor"', html)
         self.assertIn("server()+'/api/registration/admin'", admin)
         self.assertIn("workstation-admin.key", admin)
         self.assertNotIn('type="file"', admin)
@@ -301,9 +302,12 @@ class ServerPackage(unittest.TestCase):
     def test_registration_posts_preserve_same_origin(self):
         html = (bundle.SERVER / "JobServer/Registration.html").read_text(encoding="utf-8")
         api = html[html.index("async function api("):html.index("function displayStatus(")]
-        js = api + """
+        panel = (bundle.SERVER / "JobServer/Administration.html").read_text(encoding="utf-8")
+        request = panel[panel.index("async function request("):panel.index("function stopView(")]
+        self.assertNotIn("X-Clark-Admin", html)
+        js = api + request + """
             import assert from 'node:assert/strict';
-            const root = '/api/registration/', key = 'test-key';
+            const root = '/api/registration/', key = 'test-key', session = new AbortController();
             let admin;
             for (const action of ['request', 'approve', 'revoke']) {
                 admin = action !== 'request';
@@ -317,7 +321,8 @@ class ServerPackage(unittest.TestCase):
                     assert.equal(opts.headers['X-Clark-Admin'], admin ? key : undefined);
                     return {status:204};
                 };
-                await api(action, {});
+                if (admin) await request(root + action, {payload:{}});
+                else await api(action, {});
             }
         """
         subprocess.run(["node", "--input-type=module"], input=js.encode(), check=True, timeout=10)
@@ -329,7 +334,7 @@ class ServerPackage(unittest.TestCase):
                       "calculationType", "modelica", "omModels", "outputOM", "results.json"):
             self.assertIn(label, steps)
         self.assertNotIn("«серверный расчёт»", steps)
-        self.assertIn("CLARK Server 1.8.1", html)
+        self.assertIn("CLARK Server 1.9.0", html)
 
     @unittest.skipUnless(shutil.which("node"), "Requires Node.js")
     def test_wizard_server_is_always_first(self):
@@ -769,7 +774,7 @@ class ServerPackage(unittest.TestCase):
                     self.assertIn(bundle.DOWNLOAD + "/" + name, help_text)
                 self.assertIn(r"D:\ClarkServerInstall", help_text)
             metadata = json.loads(z.read("server-bundle.json"))
-            self.assertEqual(metadata["jobServer"], "1.8.1")
+            self.assertEqual(metadata["jobServer"], "1.9.0")
             self.assertEqual(metadata["tag"], "server-current")
             self.assertEqual(metadata["commit"], "a" * 40)
             self.assertTrue(metadata["builtAt"].endswith("+00:00"))

@@ -64,8 +64,7 @@ export default function App() {
     capabilities = watchServerCapabilities(next => {
       const previous = serverCapabilities();
       if ((previous?.authorized || serverJobsContext()) &&
-          (previous?.station?.context !== next.station?.context || (next.apiAvailable && !next.authorized) ||
-           (serverJobsContext()?.monitor && !next.monitorAvailable))) {
+          (previous?.station?.context !== next.station?.context || (next.apiAvailable && !next.authorized))) {
         const message = !next.apiAvailable ? "Служба серверных расчётов недоступна."
           : next.authorized ? "Рабочее место или занятие изменилось. Откройте список заново."
           : registrationPrompt(next)?.notice || "Доступ к серверным расчётам закрыт. Обратитесь к администратору.";
@@ -82,7 +81,7 @@ export default function App() {
     try {
       return await submitServerJobs(entries, {
         calculationType, omAvailable: server?.omAvailable, omModels: server?.omModels,
-        stationContext: server?.station?.context, monitor: server?.monitorAvailable, signal: session.signal,
+        stationContext: server?.station?.context, signal: session.signal,
       });
     } finally { void capabilities?.refresh(); }
   }

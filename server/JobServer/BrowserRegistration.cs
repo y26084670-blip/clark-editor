@@ -13,12 +13,17 @@ internal sealed class BrowserRegistration(WorkstationDirectory directory, Regist
     private const string Cookie = "__Host-ClarkStation";
     private sealed record Profile(string State, IPAddress? Peer, BrowserBinding? Binding = null);
     private sealed record Decision(string Id, string? State, string? Room, string? Name, string? Lesson);
-    private static readonly Lazy<string> Page = new(() =>
+    private static readonly Lazy<string> Page = new(() => Resource("Registration.html"));
+    private static readonly Lazy<string> AdminPage = new(() => Resource("Administration.html")
+        .Replace("/* MONITOR_JS */", Resource("Monitor.js"))
+        .Replace("/* MONITOR_CSS */", Resource("Monitor.css")));
+
+    private static string Resource(string name)
     {
-        using var stream = typeof(BrowserRegistration).Assembly.GetManifestResourceStream("Registration.html")!;
+        using var stream = typeof(BrowserRegistration).Assembly.GetManifestResourceStream(name)!;
         using var reader = new StreamReader(stream);
         return reader.ReadToEnd();
-    });
+    }
 
     internal static string? State(HttpContext http) => (http.Items[typeof(Profile)] as Profile)?.State;
     private static bool StorageError(Exception ex) =>
@@ -57,12 +62,14 @@ internal sealed class BrowserRegistration(WorkstationDirectory directory, Regist
     private static IResult Error(int status, string message) => Results.Json(new { message }, statusCode: status);
     private static IResult Denied() => Error(403, "Доступ запрещён. Проверьте адрес сервера и права доступа.");
 
-    private static IResult ShowPage(HttpContext http)
+    private static IResult ShowPage(HttpContext http, bool admin = false)
     {
+        if (admin && http.Items[typeof(WorkstationMatch)] is not WorkstationMatch { IsServerHost: true })
+            return Denied();
         http.Response.Headers.ContentSecurityPolicy = "default-src 'none'; script-src 'unsafe-inline'; " +
             "style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
         http.Response.Headers["Referrer-Policy"] = "no-referrer";
-        return Results.Content(Page.Value, "text/html; charset=utf-8");
+        return Results.Content((admin ? AdminPage : Page).Value, "text/html; charset=utf-8");
     }
 
     private static IResult Status(HttpContext http)
@@ -138,12 +145,12 @@ internal sealed class BrowserRegistration(WorkstationDirectory directory, Regist
         return Error(409, "Заявка уже обработана или срок истёк. Обновите список.");
     }
 
-    internal void Map(WebApplication app)
+    internal void Map(WebApplication app, Func<HttpContext, IResult> serverStatus)
     {
-        // Separate from the authenticated queue. Only the two pages can be opened
-        // by navigating from the offline or published installation wizard.
-        var group = app.MapGroup("/api/registration");
-        group.AddEndpointFilter(async (context, next) =>
+        // Navigation from the wizard opens HTML only. The monitor obtains its
+        // initial workstation context via the authenticated status endpoint.
+        var api = app.MapGroup("/api");
+        api.AddEndpointFilter(async (context, next) =>
         {
             var http = context.HttpContext;
             http.Response.Headers.CacheControl = "no-store";
@@ -151,7 +158,7 @@ internal sealed class BrowserRegistration(WorkstationDirectory directory, Regist
             var req = http.Request;
             if (!req.IsHttps || http.Items[typeof(Profile)] == null) return Denied();
             bool page = HttpMethods.IsGet(req.Method) && req.Path.Value?.TrimEnd('/') is
-                "/api/registration" or "/api/registration/admin";
+                "/api/registration" or "/api/registration/admin" or "/api/monitor";
             if (!page && (req.Headers["X-Clark-Request"] != "1" ||
                 (req.Headers.TryGetValue("Sec-Fetch-Site", out var site) && site != "same-origin") ||
                 ((HttpMethods.IsPost(req.Method) || req.Headers.ContainsKey("Origin")) &&
@@ -166,9 +173,11 @@ internal sealed class BrowserRegistration(WorkstationDirectory directory, Regist
                 return Error(503, "Проверьте доступ к таблице рабочих мест и базе регистраций.");
             }
         });
+        api.MapGet("/monitor", (HttpContext http) => ShowPage(http, true));
+        api.MapGet("/monitor/status", (HttpContext http) => IsAdministrator(http) ? serverStatus(http) : Denied());
+        var group = api.MapGroup("/registration");
         group.MapGet("", (HttpContext http) => ShowPage(http));
-        group.MapGet("/admin", (HttpContext http) =>
-            http.Items[typeof(WorkstationMatch)] is WorkstationMatch { IsServerHost: true } ? ShowPage(http) : Denied());
+        group.MapGet("/admin", (HttpContext http) => ShowPage(http, true));
         group.MapGet("/status", (HttpContext http) => Status(http));
         group.MapPost("/request", (HttpContext http) => Request(http));
         group.MapGet("/list", (HttpContext http) => List(http));

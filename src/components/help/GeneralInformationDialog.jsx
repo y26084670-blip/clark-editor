@@ -145,7 +145,7 @@ export function GeneralInformationDialog(props) {
             <Show when={props.serverCapabilities?.deployment === "internet"}>
               <p>
                 Откройте Editor с сервера класса в Chrome или Edge. На учебном ПК здесь появится
-                ссылка на регистрацию, на сервере — на управление рабочими местами.
+                ссылка на регистрацию, на сервере — на Монитор серверных расчётов.
               </p>
             </Show>
             <p>

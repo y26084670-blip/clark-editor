@@ -70,7 +70,7 @@ try {
   await page.waitForFunction(() => window.accessFixture?.ready);
   await page.waitForLoadState("networkidle");
   check('quick start precedes disk access on first load', await help.isVisible() && !await access.isVisible());
-  const shortcuts = help.locator('a[href^="/api/registration"]');
+  const shortcuts = help.locator('a[href^="/api/"]');
   check('the public Editor explains how to reach the class site without linking to a local API',
     await shortcuts.count() === 0 && await help.getByText(/Откройте Editor с сервера класса/).isVisible());
   await help.getByRole('button', { name: 'Закрыть', exact: true }).click();
@@ -402,13 +402,19 @@ try {
   client.registrationState = 'pending';
   await refreshServer();
   await expectShortcut('Проверить заявку', '/api/registration');
-  client = { ...client, registrationState: 'registered', authorized: true, station };
+  client = { ...client, registrationState: 'registered', authorized: true, station, adminPanelAvailable: true };
   await refreshServer();
   await expectShortcut('Проверить регистрацию', '/api/registration');
   check('the registered profile sees the current seat and lesson', (await help.innerText()).includes('A101 · PC02 · Занятие L01'));
-  client = { ...client, isServerHost: true, registrationState: 'server' };
+  client = { ...client, isServerHost: true, registrationState: 'server', adminPanelAvailable: undefined };
   await refreshServer();
   await expectShortcut('Управление рабочими местами', '/api/registration/admin');
+  client.adminPanelAvailable = true;
+  await refreshServer();
+  await expectShortcut('Монитор серверных расчётов', '/api/monitor');
+  const notice = await shortcuts.locator('..').innerText();
+  check('the monitor shortcut describes all sections and a single key selection',
+    ['листинг Решателя', 'управление рабочими местами', 'состояние сервера', 'один раз'].every(text => notice.includes(text)));
   client = null;
   await refreshServer();
   await shortcuts.waitFor({ state: 'detached' });

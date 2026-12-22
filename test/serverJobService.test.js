@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { deleteMonitoredJobs, listMonitoredJobs, listServerJobs, readMonitorIterations, readMonitorLog,
-  serverRequest, submitServerJobs } from "../src/services/serverJobService.js";
+import { listServerJobs, serverRequest, submitServerJobs } from "../src/services/serverJobService.js";
 
 function task(name, data = "1", extra = {}) {
   const input = {
@@ -34,69 +33,35 @@ function accepted(id, clientId) {
   return Response.json({ id, clientId, status: "QUEUED" });
 }
 
-test("privileged requests use a separate header and carry only IDs, never paths", async t => {
-  const adminKey = "A".repeat(64), stationContext = "B".repeat(64), id = "c".repeat(32);
-  const options = { adminKey, stationContext };
-  const paths = [];
+test("Editor rejects non-personal job routes before sending any request", async t => {
+  const id = "c".repeat(32);
+  server(t, () => assert.fail("unexpected request"));
+  for (const path of ["/api/monitor", "/api/registration/admin", "/api/jobs/monitor?offset=0",
+    "/api/jobs/monitor/" + id + "/log", "/api/jobs/monitor/" + id + "/iterations",
+    "/api/jobs/monitor/delete", "/api/jobs/MONITOR", "/api/jobs/%6donitor", "/api/jobs/modelica/../monitor"]) {
+    await assert.rejects(serverRequest(path), /Неизвестный адрес/);
+  }
+});
+
+test("Editor builds personal request headers without forwarding credentials supplied by callers", async t => {
+  const stationContext = "B".repeat(64), key = "A".repeat(64);
   server(t, async (path, request) => {
-    paths.push(path);
+    assert.equal(path, "/api/jobs");
     assert.equal(request.headers.get("X-Clark-Context"), stationContext);
     assert.equal(request.headers.get("X-Clark-Request"), "1");
-    assert.equal(request.headers.get("X-Clark-Admin"), path.startsWith("/api/jobs/monitor") ? adminKey : null);
+    assert.equal(request.headers.has("X-Clark-Admin"), false);
+    assert.equal("adminKey" in request, false);
     assert.equal(request.redirect, "error");
-    if (path.endsWith("/delete")) {
-      assert.equal(request.method, "POST");
-      assert.equal(request.referrerPolicy, "same-origin");
-      assert.deepEqual(JSON.parse(request.body), { ids: [id] });
-    }
     return Response.json([]);
   });
-  await listMonitoredJobs(options);
-  await readMonitorLog({ ...options, id });
-  await readMonitorLog({ ...options, id, offset: 0 });
-  await readMonitorIterations({ ...options, id, path: "../other", source: "log" });
-  await readMonitorIterations({ ...options, id, offset: 123 });
-  await deleteMonitoredJobs({ ...options, ids: [id] });
-  await listServerJobs(options);
-  await assert.rejects(listMonitoredJobs({ ...options, adminKey: "bad" }));
-  await assert.rejects(readMonitorLog({ ...options, id: "../other" }));
-  await assert.rejects(readMonitorIterations({ ...options, id: "../other" }));
-  await assert.rejects(readMonitorIterations({ ...options, id, adminKey: "" }));
-  await assert.rejects(readMonitorIterations({ ...options, id, stationContext: null }));
-  await assert.rejects(readMonitorIterations({ ...options, id, offset: -1 }));
-  await assert.rejects(readMonitorLog({ ...options, id, offset: 1.5 }));
-  await assert.rejects(deleteMonitoredJobs({ ...options, ids: [id, id] }));
-  assert.deepEqual(paths, ["/api/jobs/monitor?offset=0&limit=50", "/api/jobs/monitor/" + id + "/log",
-    "/api/jobs/monitor/" + id + "/log?offset=0", "/api/jobs/monitor/" + id + "/iterations",
-    "/api/jobs/monitor/" + id + "/iterations?offset=123", "/api/jobs/monitor/delete", "/api/jobs?limit=100&offset=0"]);
-});
-
-test("iteration byte cursor and mixed-language log stay independent", async t => {
-  const options = { adminKey: "E".repeat(64), stationContext: "D".repeat(64), id: "c".repeat(32) };
-  const protocol = "Итерация 1\n", consoleText = "Решатель REAL32\r\n";
-  const size = Buffer.byteLength(protocol);
-  const requests = [];
-  server(t, async path => {
-    requests.push(path);
-    if (path.endsWith("/log")) return Response.json({ text: consoleText, next: Buffer.byteLength(consoleText) });
-    if (path.endsWith("/iterations")) return Response.json({ text: protocol, next: size });
-    return Response.json({ text: "Итерация 100\n", next: size + Buffer.byteLength("Итерация 100\n") });
+  await serverRequest("/api/jobs", {
+    stationContext, adminKey: key, headers: { "x-clark-admin": key, "X-Clark-Context": key },
   });
-  const start = await readMonitorIterations(options);
-  assert.equal(start.text, protocol);
-  assert.equal((await readMonitorLog(options)).text, consoleText);
-  assert.equal((await readMonitorIterations({ ...options, offset: start.next })).text, "Итерация 100\n");
-  assert.equal(requests[2], "/api/jobs/monitor/" + options.id + "/iterations?offset=" + size);
 });
 
-test("a rejected key locks the monitor but does not invalidate the user's workstation", async t => {
-  const options = { adminKey: "A".repeat(64), stationContext: "D".repeat(64) };
-  let changed = false;
-  server(t, async () => Response.json({ code: changed ? "context_changed" : "monitor_denied" },
-    { status: changed ? 409 : 403 }));
-  await assert.rejects(listMonitoredJobs(options), e => e.status === 403 && !e.contextChanged);
-  changed = true;
-  await assert.rejects(listMonitoredJobs(options), e => e.status === 409 && e.contextChanged);
+test("a forbidden personal job request invalidates the workstation context", async t => {
+  server(t, async () => Response.json({}, { status: 403 }));
+  await assert.rejects(listServerJobs({ stationContext: "D".repeat(64) }), { status: 403, contextChanged: true });
 });
 
 test("only enabled tasks are posted as independent multipart requests in list order", async t => {

@@ -3,7 +3,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>1.8.1</Version>
+    <Version>1.9.0</Version>
     <RootNamespace>Clark.JobServer</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
@@ -13,6 +13,9 @@
     <None Include="../deployment/Install-CaddyJobServer.ps1;../deployment/Install-ClarkTrust.ps1;../deployment/Update-ClarkGui.ps1;../deployment/Caddyfile;../deployment/Caddyfile.workstation;../deployment/Caddyfile.auto;../deployment/workstations.example.json"
           Link="%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
     <EmbeddedResource Include="Registration.html" LogicalName="Registration.html" />
+    <EmbeddedResource Include="Administration.html" LogicalName="Administration.html" />
+    <EmbeddedResource Include="Monitor.js" LogicalName="Monitor.js" />
+    <EmbeddedResource Include="Monitor.css" LogicalName="Monitor.css" />
     <EmbeddedResource Include="Database.sql" LogicalName="Database.sql" />
   </ItemGroup>
 </Project>

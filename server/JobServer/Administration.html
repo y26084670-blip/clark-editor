@@ -1,0 +1,500 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Панель сервера · CLARK</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#17283f;--muted:#516680;--rule:#dfe6ef;--blue:#1959c9;--light:#eff5ff;--green:#107459;--ok:#e8f7ef;--red:#aa3329;--bad:#fff0ee;--bg:#f3f6fa;--surface:#fff;--onblue:#fff;--hover:#124cae;--mono:Consolas,'Liberation Mono',monospace;font:15px/1.53 'Segoe UI',Arial,sans-serif;color:var(--ink);background:var(--bg)}
+:root[data-theme=dark]{color-scheme:dark;--ink:#e7f0fc;--muted:#b3c5db;--rule:#344962;--blue:#8ebeff;--light:#213e65;--green:#73e0b8;--ok:#153e37;--red:#ffb6b0;--bad:#49292f;--bg:#101b2c;--surface:#18283c;--onblue:#10213b;--hover:#b2d3ff}
+[hidden]{display:none!important}
+body,h1,h2,p,ul{margin:0}
+body{overflow-wrap:anywhere}
+button,select,.button{font:600 14px/1.35 'Segoe UI',Arial,sans-serif;background:var(--surface);color:var(--ink);border:1px solid var(--rule);border-radius:8px;cursor:pointer;min-height:39px;padding:8px 13px;max-width:100%}
+button:hover,.button:hover{background:var(--light)}
+button:disabled,select:disabled{opacity:.55;cursor:default}
+.primary{display:inline-flex;align-items:center;text-decoration:none;background:var(--blue);color:var(--onblue);border-color:transparent}
+.primary:hover{background:var(--hover)}
+.danger{color:var(--red)}
+.danger:hover{background:var(--bad)}
+:focus-visible{outline:3px solid #6fa7fe;outline-offset:3px}
+code,.number{font:600 1em/1.4 var(--mono)}
+header{border-bottom:1px solid var(--rule);background:var(--surface)}
+.frame{width:min(1560px,100% - 64px);margin:auto}
+.line,.tools,.brand,.choices{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.line{justify-content:space-between}
+header .line{min-height:68px;padding:12px 0}
+.brand{font-size:21px;font-weight:800;letter-spacing:1px;gap:7px}
+.host{font:600 14px/1.4 var(--mono);letter-spacing:0;border-left:1px solid var(--rule);padding-left:16px;margin-left:10px;color:var(--muted)}
+main{padding:18px 0}
+h1{font-size:clamp(23px,3vw,29px);line-height:1.24;letter-spacing:-.6px}
+h2{font-size:20px;line-height:1.3}
+.panel{padding:26px 30px;background:var(--surface);border:1px solid var(--rule);border-radius:15px;box-shadow:0 2px 5px #122e5304}
+.compact{max-width:650px}
+.compact .panel{margin-top:22px}
+p{margin-top:10px}
+.note,small{color:var(--muted);font-size:14px}
+.tools{gap:9px}
+.panel>.tools{margin-top:22px}
+.badge,.path{background:var(--light);color:var(--blue);border-radius:7px;padding:5px 9px;font-size:13px;font-weight:600}
+.badge{margin-left:7px;display:inline-block;vertical-align:middle}
+.path{display:block;font:600 15px/1.5 var(--mono);padding:11px 15px;margin:17px 0}
+.number{color:var(--blue);font-size:17px;letter-spacing:.03em}
+.success,#activeCount{background:var(--ok);color:var(--green)}
+.message{padding:11px 14px;margin:16px 0 0;border-radius:8px}
+.error{background:var(--bad);color:var(--red)}
+#dashboard .panel{margin-top:20px}
+#dashboard>.line{margin:17px 0}
+ul{list-style:none;padding:0}
+li{display:grid;grid-template-columns:1fr 1fr auto;align-items:center;gap:8px 18px;border-top:1px solid var(--rule);margin-top:16px;padding-top:16px}
+li.pending{grid-template-columns:minmax(180px,1fr) minmax(200px,1fr) auto}
+li small,li strong{display:block}
+li small{font-size:13px;margin-top:4px}
+li select{width:100%;min-width:0}
+.choices{gap:8px}
+.empty{padding:12px 0 0;color:var(--muted)}
+@media(max-width:850px){
+ li.pending{grid-template-columns:1fr 1fr}
+ li.pending .choices{grid-column:span 2}
+}
+@media(max-width:600px){
+ .frame{width:calc(100% - 26px)}
+ main{padding:24px 0}
+ .panel{padding:20px 17px}
+ header .line{min-height:62px}
+ li,li.pending{grid-template-columns:minmax(0,1fr);gap:12px}
+ li.pending .choices{grid-column:auto}
+ .brand{font-size:18px}
+ .host{font-size:13px;padding-left:9px;margin-left:4px}
+}
+nav{display:flex;gap:26px;flex-wrap:wrap}
+nav button{padding:10px 0;border:none;border-bottom:3px solid transparent;border-radius:0;font-size:15px;min-height:47px;color:var(--muted)}
+nav button[aria-current]{color:var(--blue);border-color:currentColor}
+nav button:hover{color:var(--blue);background:var(--surface)}
+.compact{padding-top:clamp(28px,8vh,90px)}
+#dashboard,#status{max-width:1180px;margin:auto}
+#status .columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-top:18px}
+#status dl{margin:18px 0 0}
+#status dl div{display:grid;grid-template-columns:1fr 1.1fr;border-top:1px solid var(--rule);padding:14px 0;gap:16px}
+#status dt{color:var(--muted)}
+#status dd{margin:0;font-weight:600}
+#status dd[data-ok=true]{color:var(--green)}
+#status dd[data-ok=false]{color:var(--red)}
+#status .line{margin:17px 0}
+@media(max-width:850px){
+ nav{gap:0 18px}
+ nav button{font-size:14px}
+ #status .columns{grid-template-columns:1fr}
+}
+/* MONITOR_CSS */
+</style>
+</head>
+<body>
+<header><div class="frame line">
+  <div class="brand">
+    <svg width="32" height="35" viewBox="0 0 36 38" aria-hidden="true"><path fill="#1856bd" d="M17.9 1 34 10l-8 4.5-8-4.4-8.1 4.5V24l8.1 4.4 8-4.5 8 4.5L18 37 2 28V10Z"/><path fill="#438df1" d="M2 10 18 1l16 9-8 4.5-8-4.4-8.1 4.5Z"/><path fill="#0c3f91" d="M2 28 10 24l8 4.4 8-4.5 8 4.5-16 8.6Z"/><path fill="#2f86eb" d="m18 13 5.7 3.2v6.2L18 25.6l-5.7-3.2v-6.2Z"/></svg>
+    CLARK <span id="host" class="host"></span>
+  </div>
+  <div class="tools">
+    <button id="theme" type="button"></button>
+    <button id="logout" hidden>Завершить управление</button>
+  </div>
+</div>
+<nav id="sections" class="frame" aria-label="Панель сервера" hidden>
+  <button aria-controls="monitor">Монитор расчётов</button>
+  <button aria-controls="dashboard">Управление рабочими местами</button>
+  <button aria-controls="status">Состояние сервера</button>
+</nav>
+</header>
+<noscript>Для управления сервером включите JavaScript в браузере.</noscript>
+<main id="main" class="frame compact">
+  <h1 id="title">Панель сервера</h1>
+  <p id="error" class="message error" role="alert" hidden></p>
+  <section id="unlock" class="panel">
+    <h2>Доступ администратора</h2>
+    <p>Выберите файл ключа один раз для всех разделов панели. При установке на диск D он находится здесь</p>
+    <code class="path">D:\CLARK-Server\web\workstation-admin.key</code>
+    <p class="note">Ключ хранится в памяти вкладки до выхода, перезагрузки или закрытия страницы. Не передавайте файл на учебные ПК.</p>
+    <div class="tools">
+      <input id="keyFile" type="file" accept=".key" hidden>
+      <button id="choose" class="primary">Выбрать файл ключа</button>
+    </div>
+  </section>
+  <section id="monitor" hidden></section>
+  <div id="dashboard" hidden>
+    <div class="line">
+      <span class="note" id="lastUpdate"></span>
+      <div class="tools"><button id="refresh">Обновить</button></div>
+    </div>
+    <p id="notice" role="status" class="message success" hidden></p>
+    <section class="panel">
+      <h2>Заявки <span class="badge" id="pendingCount" aria-live="polite"></span></h2>
+      <p class="note">Сверьте номер с экраном учебного ПК. Проверьте аудиторию, место и занятие перед подтверждением.</p>
+      <p class="message error" id="noSeats" hidden>Нет доступных мест для учебных ПК. Добавьте их в таблицу рабочих мест в мастере и примените изменения на сервере.</p>
+      <ul id="pending"></ul>
+      <p class="empty" id="pendingEmpty">Новых заявок нет.</p>
+    </section>
+    <section class="panel">
+      <h2>Зарегистрированные профили <span class="badge" id="activeCount" aria-live="polite"></span></h2>
+      <p class="note">Профили одного места видят общие задания текущего занятия. Отзыв отключает выбранный профиль и сохраняет результаты расчётов.</p>
+      <ul id="active"></ul>
+      <p class="empty" id="activeEmpty">Нет зарегистрированных профилей.</p>
+    </section>
+  </div>
+  <section id="status" hidden>
+    <div class="line">
+      <span class="note" id="statusTime"></span>
+      <button id="refreshStatus">Обновить</button>
+    </div>
+    <div class="columns">
+      <section class="panel">
+        <h2>Сервер CLARK</h2>
+        <dl id="serverDetails"></dl>
+      </section>
+      <section class="panel">
+        <h2>Выполнение расчётов</h2>
+        <dl id="solverDetails"></dl>
+      </section>
+    </div>
+  </section>
+</main>
+<script>
+(() => {
+  'use strict';
+  const byId = id => document.getElementById(id);
+  const root = '/api/registration/';
+  const date = value => new Date(value).toLocaleString('ru-RU', {dateStyle:'short', timeStyle:'short'});
+  const seatLabel = s => s.room + ' / ' + s.name + ' · занятие ' + s.lesson;
+  const show = (id, value) => {
+    const node = byId(id);
+    if (node.textContent !== (value || '')) node.textContent = value || '';
+    node.hidden = !value;
+  };
+  function theme(dark) {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    byId('theme').textContent = dark ? 'Светлая тема' : 'Тёмная тема';
+  }
+  theme(matchMedia('(prefers-color-scheme: dark)').matches);
+  byId('theme').onclick = () => theme(document.documentElement.dataset.theme !== 'dark');
+  byId('host').textContent = location.host;
+
+  /* MONITOR_JS */
+
+  const monitor = createMonitor(byId('monitor'), request);
+  const tabs = Array.from(byId('sections').querySelectorAll('button'));
+  const entry = location.pathname.replace(/\/$/, '').endsWith('/admin') ? 'dashboard' : 'monitor';
+  const rows = new Map();
+  let key = '', context, session, section, view, timer, lastStations;
+  let revision = 0, writing = false, stale = true;
+
+  // The key stays in this closure. Limit credentialed requests to the panel's own endpoints.
+  async function request(path, {payload, signal} = {}) {
+    const job = /^\/api\/jobs\/monitor(?:\/delete|\/[a-f0-9]{32}\/(?:iterations|log))?(?:\?[\w=&]+)?$/i.test(path);
+    if (!key || !(job || path === '/api/monitor/status' || /^\/api\/registration\/(list|approve|revoke)$/.test(path)))
+      throw new Error('Недопустимый запрос панели.');
+    const headers = {'X-Clark-Request':'1', 'X-Clark-Admin':key};
+    if (job && context) headers['X-Clark-Context'] = context;
+    if (payload) headers['Content-Type'] = 'application/json';
+    const signals = [session.signal, AbortSignal.timeout(path.endsWith('/delete') ? 60000 : 12000)];
+    if (signal) signals.push(signal);
+    const active = AbortSignal.any(signals);
+    const response = await fetch(path, {
+      method: payload ? 'POST' : 'GET', headers, body: payload && JSON.stringify(payload),
+      referrerPolicy:'same-origin', mode:'same-origin', credentials:'same-origin',
+      cache:'no-store', redirect:'error', signal:active
+    });
+    if (response.status === 204) return;
+    const data = await response.json().catch(() => null);
+    active.throwIfAborted();
+    if (!response.ok || !data) {
+      const error = new Error(data?.message || 'Сервер вернул ошибку HTTP ' + response.status);
+      error.status = response.status;
+      error.code = data?.code;
+      if (error.status === 401 || error.status === 403 || error.code === 'context_changed') {
+        lock();
+        show('error', error.code === 'context_changed' ? 'Изменилось рабочее место или занятие. Выберите ключ заново.' :
+          'Доступ запрещён. Проверьте адрес и выберите действующий ключ на сервере.');
+      }
+      throw error;
+    }
+    return data;
+  }
+
+  function stopView() {
+    ++revision;
+    clearTimeout(timer);
+    section?.abort();
+    monitor.deactivate();
+    if (view) byId(view).hidden = true;
+    view = null;
+    writing = false;
+    stale = true;
+    for (const button of tabs) {
+      button.disabled = false;
+      button.removeAttribute('aria-current');
+    }
+    show('error');
+    show('notice');
+  }
+
+  function lock() {
+    key = '';
+    context = lastStations = null;
+    session?.abort();
+    stopView();
+    monitor.clear();
+    rows.clear();
+    for (const id of ['pending','active','serverDetails','solverDetails','pendingCount','activeCount','lastUpdate','statusTime'])
+      byId(id).replaceChildren();
+    byId('keyFile').value = '';
+    byId('choose').disabled = false;
+    byId('main').classList.add('compact');
+    byId('sections').hidden = byId('logout').hidden = true;
+    byId('title').hidden = byId('unlock').hidden = false;
+    byId('host').textContent = location.host;
+    document.title = 'Панель сервера · CLARK';
+  }
+
+  function failure(error) {
+    return error.status ? error.message : 'Не удалось получить ответ от сервера. Проверьте подключение и обновите данные.';
+  }
+
+  async function readKey() {
+    const input = byId('keyFile');
+    const file = input.files[0];
+    input.value = '';
+    if (!file) return;
+    const current = ++revision;
+    show('error');
+    byId('choose').disabled = true;
+    const value = file.size <= 128 && file.name.toLowerCase() === 'workstation-admin.key'
+      ? (await file.text().catch(() => '')).trim() : '';
+    if (current !== revision) return;
+    if (!/^[\da-f]{64}$/i.test(value)) {
+      show('error', 'Нужен файл workstation-admin.key с этого сервера.');
+      byId('choose').disabled = false;
+      return;
+    }
+    key = value;
+    session = new AbortController();
+    try {
+      const data = await request('/api/monitor/status');
+      if (current !== revision) return;
+      context = data.monitorAvailable ? data.station?.context : null;
+      byId('host').textContent = data.serverName || location.host;
+      byId('main').classList.remove('compact');
+      byId('title').hidden = byId('unlock').hidden = true;
+      byId('sections').hidden = byId('logout').hidden = false;
+      openSection(!context && entry === 'monitor' ? 'status' : entry, data);
+    } catch (error) {
+      if (current !== revision) return;
+      lock();
+      show('error', failure(error));
+    }
+  }
+
+  function element(parent, tag, text, className) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text) node.textContent = text;
+    parent.append(node);
+    return node;
+  }
+  function addRow(item) {
+    const pending = item.state === 'pending';
+    const li = element(byId(pending ? 'pending' : 'active'), 'li', '', pending ? 'pending' : '');
+    const profile = element(li, 'div');
+    element(profile, 'strong', item.id, 'number');
+    element(profile, 'small', item.browser + ' · ' + date(item.createdAt));
+    const details = element(li, 'div');
+    const actions = element(li, 'div', '', 'choices');
+    const row = {li, state:item.state};
+    if (pending) {
+      const select = row.select = element(details, 'select');
+      select.setAttribute('aria-label', 'Место для заявки ' + item.id);
+      element(details, 'small', 'Заявка до ' + date(item.expiresAt));
+      const approve = row.approve = element(actions, 'button', 'Подтвердить', 'primary');
+      select.onchange = updateActions;
+      approve.onclick = () => {
+        if (!select.value || stale || writing) return;
+        const seat = JSON.parse(select.value);
+        if (confirm('Номер на экране клиента совпадает с ' + item.id + '?\nПредоставить доступ к заданиям места ' + seatLabel(seat) + '?')) {
+          sync('approve', {id:item.id, ...seat});
+        }
+      };
+    } else {
+      row.location = element(details, 'strong');
+      element(details, 'small', 'Доступ до ' + date(item.expiresAt));
+    }
+    const revoke = row.revoke = element(actions, 'button', pending ? 'Отклонить' : 'Отозвать', 'danger');
+    revoke.onclick = () => {
+      if (stale || writing) return;
+      const prompt = pending ? 'Отклонить заявку ' + item.id + '?' :
+        'Отозвать доступ профиля ' + item.id + ' к месту ' + row.location.textContent + '?';
+      if (confirm(prompt)) sync('revoke', {id:item.id, state:item.state});
+    };
+    return row;
+  }
+
+  function updateActions() {
+    for (const row of rows.values()) {
+      row.revoke.disabled = stale || writing;
+      if (row.approve) row.approve.disabled = stale || writing || !row.select.value;
+    }
+  }
+
+  function displayList({stations, registrations}) {
+    const choices = stations.map(({room,name,lesson}) => ({room,name,lesson}));
+    const snapshot = JSON.stringify(choices);
+    const seatKey = item => JSON.stringify([item.room,item.name]).toUpperCase();
+    const seatMap = new Map(choices.map(seat => [seatKey(seat),seat]));
+    const fresh = new Map(registrations.map(item => [item.id, item]));
+    // Retain live controls during polling, including focus and an open station list.
+    for (const [id,row] of rows) {
+      if (fresh.get(id)?.state !== row.state) {
+        row.li.remove();
+        rows.delete(id);
+      }
+    }
+    let pending = 0;
+    for (const item of registrations) {
+      const existing = rows.has(item.id);
+      const row = rows.get(item.id) ?? addRow(item);
+      rows.set(item.id, row);
+      if (row.select) {
+        pending++;
+        if (!existing || snapshot !== lastStations) {
+          const selected = row.select.value;
+          row.select.replaceChildren(new Option('Выберите место…', ''));
+          for (const seat of choices) row.select.add(new Option(seatLabel(seat), JSON.stringify(seat)));
+          row.select.value = selected;
+          if (!row.select.value) row.select.selectedIndex = 0;
+          row.select.disabled = !choices.length;
+        }
+      } else {
+        const seat = seatMap.get(seatKey(item));
+        row.location.textContent = seat ? seatLabel(seat) : item.room + ' / ' + item.name + ' · нет в таблице';
+      }
+    }
+    lastStations = snapshot;
+    byId('noSeats').hidden = choices.length > 0;
+    show('pendingCount', String(pending));
+    show('activeCount', String(rows.size - pending));
+    byId('pendingEmpty').hidden = pending > 0;
+    byId('activeEmpty').hidden = rows.size !== pending;
+    byId('lastUpdate').textContent = 'Обновлено в ' + new Date().toLocaleTimeString('ru-RU') + ' · автообновление каждые 5 с';
+  }
+
+  function displayServer(data) {
+    const server = byId('serverDetails'), solver = byId('solverDetails');
+    server.replaceChildren();
+    solver.replaceChildren();
+    function detail(list, title, value, ok) {
+      const row = element(list, 'div');
+      element(row, 'dt', title);
+      const item = element(row, 'dd', value || '—');
+      if (typeof ok === 'boolean') item.dataset.ok = ok;
+    }
+    byId('host').textContent = data.serverName || location.host;
+    detail(server, 'Компьютер', data.serverName);
+    detail(server, 'Версия сервера', data.serverVersion);
+    detail(server, 'Адрес', location.origin);
+    detail(server, 'Рабочее место', data.station ? seatLabel(data.station) : 'Не определено', !!data.station);
+    detail(server, 'Монитор расчётов', data.monitorAvailable ? 'Доступен' : 'Проверьте таблицу рабочих мест', data.monitorAvailable);
+    detail(solver, 'Служба ClarkJobWorker', data.queueAvailable ? 'На связи' : 'Нет связи', data.queueAvailable);
+    detail(solver, 'Решатель', data.solverInstalled ? data.solverVersion || 'Установлен' : 'Не установлен');
+    detail(solver, 'Готовность Решателя', data.solverAvailable ? 'Доступен' : 'Недоступен', data.solverAvailable);
+    detail(solver, 'Серверные расчёты', data.serverCalculationEnabled ? 'Разрешены' : 'Отключены');
+    detail(solver, 'Приём заданий с этого места', data.canSubmit ? 'Доступен' : 'Недоступен', data.canSubmit);
+    detail(solver, 'Модели OpenModelica', data.omModels?.join(', ') || 'Нет доступных моделей');
+    byId('statusTime').textContent = 'Обновлено в ' + new Date().toLocaleTimeString('ru-RU') + ' · автообновление каждые 5 с';
+  }
+
+  function openSection(next, data) {
+    if (!key || writing || next === view) return;
+    stopView();
+    section = new AbortController();
+    view = next;
+    byId(view).hidden = false;
+    const tab = tabs.find(button => button.getAttribute('aria-controls') === view);
+    tab.setAttribute('aria-current', 'page');
+    document.title = tab.textContent + ' · CLARK';
+    tabs[0].disabled = !context;
+    if (view === 'monitor') monitor.activate();
+    else if (view === 'status' && data) {
+      displayServer(data);
+      timer = setTimeout(() => sync(), 5000);
+    } else {
+      updateActions();
+      sync();
+    }
+  }
+
+  async function sync(action, payload) {
+    if (!key || writing || (view !== 'dashboard' && view !== 'status')) return;
+    clearTimeout(timer);
+    const current = ++revision;
+    const button = byId(view === 'dashboard' ? 'refresh' : 'refreshStatus');
+    button.disabled = true;
+    writing = !!action;
+    const signal = section.signal;
+    if (action) {
+      show('notice');
+      updateActions();
+      for (const tab of tabs) tab.disabled = true;
+    }
+    try {
+      if (view === 'status') {
+        const data = await request('/api/monitor/status', {signal});
+        if (current !== revision) return;
+        const nextContext = data.monitorAvailable ? data.station?.context : null;
+        if (nextContext !== context) monitor.clear();
+        context = nextContext;
+        displayServer(data);
+      } else {
+        if (action) {
+          await request(root + action, {payload, signal});
+          if (current !== revision) return;
+          const result = action === 'approve' ? 'Заявка подтверждена' :
+            payload.state === 'pending' ? 'Заявка отклонена' : 'Доступ отозван';
+          show('notice', result + ' · ' + payload.id);
+        }
+        const data = await request(root + 'list', {signal});
+        if (current !== revision) return;
+        displayList(data);
+      }
+      stale = false;
+      show('error');
+    } catch (error) {
+      if (current !== revision) return;
+      stale = true;
+      if (view === 'status') {
+        byId('statusTime').textContent = 'Нет актуальных данных';
+        byId('serverDetails').replaceChildren();
+        byId('solverDetails').replaceChildren();
+      }
+      show('error', failure(error));
+    } finally {
+      if (current === revision) {
+        writing = false;
+        button.disabled = false;
+        for (const tab of tabs) tab.disabled = false;
+        tabs[0].disabled = !context;
+        updateActions();
+        timer = setTimeout(() => sync(), 5000);
+      }
+    }
+  }
+
+  for (const tab of tabs) tab.onclick = () => openSection(tab.getAttribute('aria-controls'));
+  byId('keyFile').onchange = readKey;
+  byId('choose').onclick = () => byId('keyFile').click();
+  byId('logout').onclick = () => { lock(); byId('choose').focus(); };
+  byId('refresh').onclick = byId('refreshStatus').onclick = () => sync();
+  addEventListener('pagehide', lock);
+})();
+</script>
+</body>
+</html>

@@ -12,18 +12,16 @@
 [hidden]{display:none!important}
 body,h1,h2,p,ul{margin:0}
 body{overflow-wrap:anywhere}
-button,select,.button{font:600 14px/1.35 'Segoe UI',Arial,sans-serif;background:var(--surface);color:var(--ink);border:1px solid var(--rule);border-radius:8px;cursor:pointer;min-height:39px;padding:8px 13px;max-width:100%}
+button,.button{font:600 14px/1.35 'Segoe UI',Arial,sans-serif;background:var(--surface);color:var(--ink);border:1px solid var(--rule);border-radius:8px;cursor:pointer;min-height:39px;padding:8px 13px;max-width:100%}
 button:hover,.button:hover{background:var(--light)}
-button:disabled,select:disabled{opacity:.55;cursor:default}
+button:disabled{opacity:.55;cursor:default}
 .primary{display:inline-flex;align-items:center;text-decoration:none;background:var(--blue);color:var(--onblue);border-color:transparent}
 .primary:hover{background:var(--hover)}
-.danger{color:var(--red)}
-.danger:hover{background:var(--bad)}
 :focus-visible{outline:3px solid #6fa7fe;outline-offset:3px}
 code,.number{font:600 1em/1.4 var(--mono)}
 header{border-bottom:1px solid var(--rule);background:var(--surface)}
 .frame{width:min(1140px,100% - 44px);margin:auto}
-.line,.tools,.brand,.choices{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.line,.tools,.brand{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .line{justify-content:space-between}
 header .line{min-height:72px;padding:12px 0}
 .brand{font-size:21px;font-weight:800;letter-spacing:1px;gap:7px}
@@ -38,37 +36,17 @@ p{margin-top:10px}
 .note,small{color:var(--muted);font-size:14px}
 .tools{gap:9px}
 .panel>.tools{margin-top:22px}
-.badge,.path{background:var(--light);color:var(--blue);border-radius:7px;padding:5px 9px;font-size:13px;font-weight:600}
-.badge{margin-left:7px;display:inline-block;vertical-align:middle}
-.path{display:block;font:600 15px/1.5 var(--mono);padding:11px 15px;margin:17px 0}
 .number{color:var(--blue);font-size:17px;letter-spacing:.03em}
 #requestId{display:block;width:fit-content;padding:9px 16px;margin:16px 0 10px;background:var(--light);border-radius:8px;font-size:clamp(19px,4vw,27px);letter-spacing:.07em}
-.success,#activeCount{background:var(--ok);color:var(--green)}
 .message{padding:11px 14px;margin:16px 0 0;border-radius:8px}
 .error{background:var(--bad);color:var(--red)}
 #station{font-weight:600;color:var(--green)}
 #details{border-top:1px solid var(--rule);padding-top:17px;margin-top:24px}
-#dashboard .panel{margin-top:20px}
-#dashboard>.line{margin:17px 0}
-ul{list-style:none;padding:0}
-li{display:grid;grid-template-columns:1fr 1fr auto;align-items:center;gap:8px 18px;border-top:1px solid var(--rule);margin-top:16px;padding-top:16px}
-li.pending{grid-template-columns:minmax(180px,1fr) minmax(200px,1fr) auto}
-li small,li strong{display:block}
-li small{font-size:13px;margin-top:4px}
-li select{width:100%;min-width:0}
-.choices{gap:8px}
-.empty{padding:12px 0 0;color:var(--muted)}
-@media(max-width:850px){
- li.pending{grid-template-columns:1fr 1fr}
- li.pending .choices{grid-column:span 2}
-}
 @media(max-width:600px){
  .frame{width:calc(100% - 26px)}
  main{padding:24px 0}
  .panel{padding:20px 17px}
  header .line{min-height:62px}
- li,li.pending{grid-template-columns:minmax(0,1fr);gap:12px}
- li.pending .choices{grid-column:auto}
  .brand{font-size:18px}
  .host{font-size:13px;padding-left:9px;margin-left:4px}
 }
@@ -101,42 +79,11 @@ li select{width:100%;min-width:0}
     </div>
     <p id="details" class="note">Регистрация сохраняется в cookie этого профиля. Открывайте Editor по тому же адресу в обычном окне Chrome или Edge. Для другого профиля или после удаления cookie понадобится новая заявка.</p>
   </section>
-  <section id="unlock" class="panel" hidden>
-    <h2>Доступ администратора</h2>
-    <p>Выберите на сервере файл ключа. В примере CLARK установлен на диске D.</p>
-    <code class="path">D:\CLARK-Server\web\workstation-admin.key</code>
-    <p class="note">Не передавайте ключ на учебные ПК. Страница хранит его в памяти до выхода или закрытия вкладки.</p>
-    <div class="tools">
-      <input id="keyFile" type="file" accept=".key" hidden>
-      <button id="choose" class="primary">Выбрать файл ключа</button>
-    </div>
-  </section>
-  <div id="dashboard" hidden>
-    <div class="line">
-      <span class="note" id="lastUpdate"></span>
-      <div class="tools"><button id="refresh">Обновить</button><button id="logout">Завершить управление</button></div>
-    </div>
-    <p id="notice" role="status" class="message success" hidden></p>
-    <section class="panel">
-      <h2>Заявки <span class="badge" id="pendingCount" aria-live="polite"></span></h2>
-      <p class="note">Сверьте номер с экраном учебного ПК. Проверьте аудиторию, место и занятие перед подтверждением.</p>
-      <p class="message error" id="noSeats" hidden>Нет доступных мест для учебных ПК. Добавьте их в таблицу рабочих мест в мастере и примените изменения на сервере.</p>
-      <ul id="pending"></ul>
-      <p class="empty" id="pendingEmpty">Новых заявок нет.</p>
-    </section>
-    <section class="panel">
-      <h2>Зарегистрированные профили <span class="badge" id="activeCount" aria-live="polite"></span></h2>
-      <p class="note">Профили одного места видят общие задания текущего занятия. Отзыв отключает выбранный профиль и сохраняет результаты расчётов.</p>
-      <ul id="active"></ul>
-      <p class="empty" id="activeEmpty">Нет зарегистрированных профилей.</p>
-    </section>
-  </div>
 </main>
 <script>
 (() => {
   'use strict';
   const byId = id => document.getElementById(id);
-  const admin = location.pathname.replace(/\/$/, '').endsWith('/admin');
   const root = '/api/registration/';
   const date = value => new Date(value).toLocaleString('ru-RU', {dateStyle:'short', timeStyle:'short'});
   const seatLabel = s => s.room + ' / ' + s.name + ' · занятие ' + s.lesson;
@@ -153,12 +100,9 @@ li select{width:100%;min-width:0}
   byId('theme').onclick = () => theme(document.documentElement.dataset.theme !== 'dark');
   byId('host').textContent = location.host;
 
-  let key = '', timer, revision = 0, writing = false, stale = true;
-  let clientState, lastStations;
-  const rows = new Map();
+  let timer, revision = 0, writing = false, clientState;
   async function api(endpoint, payload) {
     const headers = {'X-Clark-Request':'1'};
-    if (admin) headers['X-Clark-Admin'] = key;
     if (payload) headers['Content-Type'] = 'application/json';
     const response = await fetch(root + endpoint, {
       method: payload ? 'POST' : 'GET', headers, body: payload && JSON.stringify(payload),
@@ -208,200 +152,37 @@ li select{width:100%;min-width:0}
     byId('details').hidden = clientState === 'server';
   }
 
-  function lock() {
-    clearTimeout(timer);
-    ++revision;
-    key = '';
-    lastStations = null;
-    writing = false;
-    stale = true;
-    rows.clear();
-    byId('active').replaceChildren();
-    byId('pending').replaceChildren();
-    byId('dashboard').hidden = true;
-    show('notice');
-    show('error');
-    byId('unlock').hidden = false;
-    byId('main').classList.add('compact');
-    byId('choose').disabled = false;
-  }
-  async function readKey() {
-    const input = byId('keyFile');
-    const file = input.files[0];
-    input.value = '';
-    if (!file) return;
-    const current = ++revision;
-    byId('choose').disabled = true;
-    const value = file.size <= 128 && file.name.toLowerCase() === 'workstation-admin.key'
-      ? (await file.text().catch(() => '')).trim() : '';
-    if (current !== revision) return;
-    if (!/^[\da-f]{64}$/i.test(value)) {
-      show('error', 'Нужен файл workstation-admin.key с этого сервера.');
-      byId('choose').disabled = false;
-      return;
-    }
-    key = value;
-    sync();
-  }
-  function element(parent, tag, text, className) {
-    const node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text) node.textContent = text;
-    parent.append(node);
-    return node;
-  }
-  function addRow(item) {
-    const pending = item.state === 'pending';
-    const li = element(byId(pending ? 'pending' : 'active'), 'li', '', pending ? 'pending' : '');
-    const profile = element(li, 'div');
-    element(profile, 'strong', item.id, 'number');
-    element(profile, 'small', item.browser + ' · ' + date(item.createdAt));
-    const details = element(li, 'div');
-    const actions = element(li, 'div', '', 'choices');
-    const row = {li, state:item.state};
-    if (pending) {
-      const select = row.select = element(details, 'select');
-      select.setAttribute('aria-label', 'Место для заявки ' + item.id);
-      element(details, 'small', 'Заявка до ' + date(item.expiresAt));
-      const approve = row.approve = element(actions, 'button', 'Подтвердить', 'primary');
-      select.onchange = updateActions;
-      approve.onclick = () => {
-        if (!select.value || stale || writing) return;
-        const seat = JSON.parse(select.value);
-        if (confirm('Номер на экране клиента совпадает с ' + item.id + '?\nПредоставить доступ к заданиям места ' + seatLabel(seat) + '?')) {
-          sync('approve', {id:item.id, ...seat});
-        }
-      };
-    } else {
-      row.location = element(details, 'strong');
-      element(details, 'small', 'Доступ до ' + date(item.expiresAt));
-    }
-    const revoke = row.revoke = element(actions, 'button', pending ? 'Отклонить' : 'Отозвать', 'danger');
-    revoke.onclick = () => {
-      if (stale || writing) return;
-      const prompt = pending ? 'Отклонить заявку ' + item.id + '?' :
-        'Отозвать доступ профиля ' + item.id + ' к месту ' + row.location.textContent + '?';
-      if (confirm(prompt)) sync('revoke', {id:item.id, state:item.state});
-    };
-    return row;
-  }
-
-  function updateActions() {
-    for (const row of rows.values()) {
-      row.revoke.disabled = stale || writing;
-      if (row.approve) row.approve.disabled = stale || writing || !row.select.value;
-    }
-  }
-
-  function displayList({stations, registrations}) {
-    const choices = stations.map(({room,name,lesson}) => ({room,name,lesson}));
-    const snapshot = JSON.stringify(choices);
-    const seatKey = item => JSON.stringify([item.room,item.name]).toUpperCase();
-    const seatMap = new Map(choices.map(seat => [seatKey(seat),seat]));
-    const fresh = new Map(registrations.map(item => [item.id, item]));
-    // Retain live controls during polling, including focus and an open station list.
-    for (const [id,row] of rows) {
-      if (fresh.get(id)?.state !== row.state) {
-        row.li.remove();
-        rows.delete(id);
-      }
-    }
-    let pending = 0;
-    for (const item of registrations) {
-      const existing = rows.has(item.id);
-      const row = rows.get(item.id) ?? addRow(item);
-      rows.set(item.id, row);
-      if (row.select) {
-        pending++;
-        if (!existing || snapshot !== lastStations) {
-          const selected = row.select.value;
-          row.select.replaceChildren(new Option('Выберите место…', ''));
-          for (const seat of choices) row.select.add(new Option(seatLabel(seat), JSON.stringify(seat)));
-          row.select.value = selected;
-          if (!row.select.value) row.select.selectedIndex = 0;
-          row.select.disabled = !choices.length;
-        }
-      } else {
-        const seat = seatMap.get(seatKey(item));
-        row.location.textContent = seat ? seatLabel(seat) : item.room + ' / ' + item.name + ' · нет в таблице';
-      }
-    }
-    lastStations = snapshot;
-    byId('noSeats').hidden = choices.length > 0;
-    show('pendingCount', String(pending));
-    show('activeCount', String(rows.size - pending));
-    byId('pendingEmpty').hidden = pending > 0;
-    byId('activeEmpty').hidden = rows.size !== pending;
-    byId('lastUpdate').textContent = 'Обновлено в ' + new Date().toLocaleTimeString('ru-RU') + ' · автообновление каждые 5 с';
-    byId('dashboard').hidden = false;
-    byId('unlock').hidden = true;
-    byId('main').classList.remove('compact');
-  }
-
   async function sync(action, payload) {
-    if (writing || (admin && !key)) return;
+    if (writing) return;
     clearTimeout(timer);
     const current = ++revision;
-    const button = byId(admin ? 'refresh' : 'check');
-    button.disabled = true;
     writing = !!action;
-    if (action) {
-      show('notice');
-      updateActions();
-      byId('register').disabled = true;
-    }
+    byId('check').disabled = byId('register').disabled = true;
+    let retry = false;
     try {
-      if (admin) {
-        if (action) {
-          await api(action, payload);
-          if (current !== revision) return;
-          const result = action === 'approve' ? 'Заявка подтверждена' :
-            payload.state === 'pending' ? 'Заявка отклонена' : 'Доступ отозван';
-          show('notice', result + ' · ' + payload.id);
-        }
-        const data = await api('list');
-        if (current !== revision) return;
-        displayList(data);
-      } else {
-        const data = await api(action || 'status', payload);
-        if (current !== revision) return;
-        displayStatus(data);
-      }
-      stale = false;
+      const data = await api(action || 'status', payload);
+      if (current !== revision) return;
+      displayStatus(data);
       show('error');
     } catch (error) {
       if (current !== revision) return;
-      // Keep actionable errors visible until the next attempt or manual status refresh.
-      stale = admin || !action || !error.status;
-      if (admin && (byId('dashboard').hidden || error.status === 401 || error.status === 403)) lock();
+      retry = !action || !error.status;
       show('error', error.status ? error.message : 'Не удалось получить ответ от сервера. Проверьте подключение и обновите данные.');
-      if (!admin && !clientState) byId('heading').textContent = 'Не удалось проверить регистрацию';
+      if (!clientState) byId('heading').textContent = 'Не удалось проверить регистрацию';
     } finally {
       if (current === revision) {
         writing = false;
-        button.disabled = false;
-        byId('register').disabled = stale;
-        updateActions();
-        if (admin || clientState === 'pending' || stale) timer = setTimeout(() => sync(), admin ? 5000 : 3000);
+        byId('check').disabled = false;
+        byId('register').disabled = retry;
+        if (clientState === 'pending' || retry) timer = setTimeout(() => sync(), 3000);
       }
     }
   }
-  if (admin) {
-    byId('title').textContent = 'Управление рабочими местами';
-    document.title = byId('title').textContent + ' · CLARK';
-    byId('unlock').hidden = false;
-    byId('keyFile').onchange = readKey;
-    byId('choose').onclick = () => byId('keyFile').click();
-    byId('logout').onclick = () => { lock(); byId('choose').focus(); };
-    byId('refresh').onclick = () => sync();
-    addEventListener('pagehide', lock);
-  } else {
-    byId('client').hidden = false;
-    byId('register').onclick = () => sync('request', {});
-    byId('check').onclick = () => sync();
-    addEventListener('pageshow', event => { if (event.persisted) sync(); });
-    sync();
-  }
+  byId('client').hidden = false;
+  byId('register').onclick = () => sync('request', {});
+  byId('check').onclick = () => sync();
+  addEventListener('pageshow', event => { if (event.persisted) sync(); });
+  sync();
 })();
 </script>
 </body>

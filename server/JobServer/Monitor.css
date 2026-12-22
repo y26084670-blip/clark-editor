@@ -1,0 +1,125 @@
+#monitor {
+  display:flex;
+  flex-direction:column;
+  gap:14px;
+  min-width:0;
+  height:max(570px,100dvh - 156px);
+}
+#monitor .message {margin:0}
+#monitor .monitor-warning {color:var(--red);background:var(--bad)}
+#monitor .monitor-live,#monitor .monitor-queue {
+  display:flex;
+  flex-direction:column;
+  min-height:0;
+  background:var(--surface);
+  border:1px solid var(--rule);
+  border-radius:14px;
+  box-shadow:0 2px 5px #122e5304;
+}
+#monitor .monitor-live {flex:none}
+#monitor .monitor-live:has(.monitor-log:not([hidden])) {flex:2 1 270px;min-height:243px}
+#monitor .monitor-queue {flex:3 1 320px;min-height:243px}
+#monitor .server-monitor-bar {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:8px 16px;
+  padding:12px 18px;
+}
+#monitor button {min-height:34px;padding:6px 12px}
+#monitor h2 {font-size:18px}
+#monitor .monitor-state {display:inline-flex;align-items:center;gap:9px}
+#monitor .monitor-state::before {content:"";width:8px;height:8px;background:var(--muted);border-radius:50%}
+#monitor .monitor-state.is-running::before {background:var(--green);box-shadow:0 0 0 4px var(--ok)}
+#monitor .server-monitor-name {flex:1;min-width:9ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+#monitor time {color:var(--green);font:600 16px/1.3 var(--mono)}
+#monitor .server-monitor-count,#monitor label {margin-left:auto;color:var(--muted);font-size:14px}
+#monitor .monitor-live .server-monitor-count {color:var(--blue);background:var(--light);padding:4px 10px;border-radius:7px;font-weight:600}
+#monitor .monitor-log {display:flex;flex-direction:column;min-height:0;flex:auto;border-top:1px solid var(--rule)}
+#monitor .monitor-log .server-monitor-bar {padding-block:10px}
+#monitor .server-jobs-tabs {display:flex}
+#monitor .server-jobs-tabs button:first-child {border-radius:8px 0 0 8px}
+#monitor .server-jobs-tabs button:last-child {border-radius:0 8px 8px 0}
+#monitor button[aria-pressed=true] {color:var(--blue);border-color:var(--blue);background:var(--light)}
+#monitor label {display:flex;align-items:center;gap:7px;cursor:pointer}
+#monitor input {margin:0;width:16px;height:16px;accent-color:var(--blue);vertical-align:middle}
+#monitor input:enabled {cursor:pointer}
+#monitor .server-monitor-hint {margin:0;padding:0 18px 10px;color:var(--muted);font-size:13px}
+#monitor .server-monitor-output {
+  flex:auto;
+  margin:0;
+  padding:12px 18px;
+  min-height:88px;
+  overflow:auto;
+  white-space:pre;
+  user-select:text;
+  font:14px/1.45 var(--mono);
+  background:#101e31;
+  color:#e0edf9;
+  border-radius:0 0 13px 13px;
+}
+#monitor .server-monitor-output:focus-visible,#monitor .server-jobs-table:focus-visible {outline-offset:-3px}
+#monitor .server-jobs-table {flex:1;overflow:auto;min-height:120px;border-block:1px solid var(--rule)}
+#monitor .server-jobs-table p {padding:24px;color:var(--muted);text-align:center;margin:0}
+#monitor table {width:100%;border-spacing:0;font-size:14px;line-height:1.35}
+#monitor :is(td,th) {text-align:left;padding:9px 14px;vertical-align:middle}
+#monitor th {
+  position:sticky;
+  top:0;
+  background:var(--bg);
+  color:var(--muted);
+  font-size:13px;
+  font-weight:600;
+  white-space:nowrap;
+  border-bottom:1px solid var(--rule);
+}
+#monitor tr+tr td {border-top:1px solid var(--rule)}
+#monitor tr:hover,#monitor .is-selected {background:var(--light)}
+#monitor .is-selected td:first-child {box-shadow:inset 3px 0 var(--blue)}
+#monitor :is(td,th):first-child {padding-inline:18px 4px;width:1%}
+#monitor td:nth-child(2) {min-width:17ch}
+#monitor td:nth-child(3) {min-width:19ch;font-weight:600}
+#monitor td:nth-child(n+4) {white-space:nowrap;width:14%;font-variant-numeric:tabular-nums}
+#monitor :is(td,th):last-child {width:1%;text-align:center;padding-right:18px}
+#monitor td small {display:block;font-size:12px;font-weight:400;margin-top:3px}
+#monitor td small:empty {display:none}
+#monitor td button {font-size:13px;min-height:30px;padding:5px 10px}
+#monitor .is-running {color:var(--green);font-weight:600}
+#monitor .is-error {color:var(--red)}
+#monitor .monitor-pages {justify-content:center;padding-block:9px;font-size:14px;color:var(--muted)}
+#monitor dialog {
+  width:min(520px,100% - 32px);
+  padding:24px;
+  border-radius:14px;
+  color:var(--ink);
+  background:var(--surface);
+  border:1px solid var(--rule);
+  box-shadow:0 20px 70px #08152938;
+}
+#monitor dialog::backdrop {background:#08152980}
+#monitor dialog p {margin:14px 0}
+#monitor dialog ul {max-height:25dvh;overflow:auto;padding:6px 14px;background:var(--bg);border-radius:8px}
+#monitor dialog li {display:block;margin:0;padding:6px 0;font-size:14px;border:0;overflow-wrap:anywhere}
+#monitor dialog li+li {border-top:1px solid var(--rule)}
+#monitor dialog footer {display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:20px}
+#monitor dialog .danger {background:var(--bad);border-color:var(--red)}
+@media(max-width:980px) {
+  #monitor {height:auto}
+  #monitor .server-monitor-bar {gap:8px 12px;padding:10px 12px}
+  #monitor .monitor-live:has(.monitor-log:not([hidden])) {flex:auto}
+  #monitor .server-monitor-output {height:28dvh;min-height:160px;padding:10px 12px}
+  #monitor:has(.monitor-queue[hidden]) .server-monitor-output {height:56dvh}
+  #monitor .monitor-queue {flex:auto}
+  #monitor .server-jobs-table {flex:auto;max-height:60dvh}
+  #monitor .server-monitor-hint {padding-inline:12px}
+}
+@media(max-width:660px) {
+  #monitor .server-monitor-name {order:1;flex-basis:100%}
+  #monitor .server-monitor-count,#monitor label {margin-left:0}
+  #monitor .server-monitor-bar {justify-content:space-between}
+  #monitor .monitor-queue h2 {width:100%}
+  #monitor button {font-size:13px;padding:6px 8px}
+  #monitor .server-monitor-output {font-size:13px}
+  #monitor .server-jobs-tabs {width:100%}
+  #monitor .server-jobs-tabs button {flex:1}
+}

@@ -25,8 +25,7 @@ export function stationLabel(station) {
   return `${station.room} · ${station.name} · Занятие ${station.lesson}`;
 }
 
-export function serverJobsTitle(workstation, monitor = false) {
-  if (workstation && monitor) return "Монитор серверных расчётов";
+export function serverJobsTitle(workstation) {
   return workstation ? "Расчёты рабочего места" : "Мои серверные расчёты";
 }
 
@@ -55,6 +54,12 @@ export function registrationPrompt(server) {
 export function workstationShortcut(server) {
   if (!hasWorkstationApi(server)) return null;
   if (server.isServerHost === true && server.registrationState === "server") {
+    if (server.adminPanelAvailable === true) {
+      return { href: "/api/monitor", label: "Монитор серверных расчётов",
+        notice: "Общая очередь и листинг Решателя, управление рабочими местами, состояние сервера. Для всех разделов достаточно один раз выбрать файл ключа." };
+    }
+    // Only older APIs omit the capability and use the standalone registration page.
+    if (server.adminPanelAvailable !== undefined) return null;
     return { href: registrationPath + "/admin", label: "Управление рабочими местами",
       notice: "Выберите файл ключа на сервере и сверьте номер заявки с экраном учебного ПК." };
   }
@@ -111,7 +116,8 @@ export async function readServerCapabilities(deployment, request = fetch, previo
       apiAvailable: true,
       accessMode,
       isServerHost,
-      monitorAvailable: !!station && isServerHost && registrationState === "server" && reply.monitorAvailable === true,
+      adminPanelAvailable: reply.adminPanelAvailable === undefined ? undefined
+        : isServerHost && registrationState === "server" && reply.adminPanelAvailable === true,
       registrationState,
       station,
       solverInstalled: reply.solverInstalled,

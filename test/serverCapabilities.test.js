@@ -38,18 +38,30 @@ test("the server host is identified independently of station access and queue re
   assert.ok(localLaunchRestriction(await read({ isServerHost: "false" })));
 });
 
-test("the monitor replaces only an authorized local workstation panel on a compatible server", async () => {
+test("only Quick Start can link to the server monitor, independently of personal queue access", async () => {
   const station = { room: "A101", name: "PC01", lesson: "L01", context: "C".repeat(64) };
   const read = overrides => readServerCapabilities("lan", async () => Response.json({
     deployment: "lan", solverInstalled: true, isServerHost: true, accessMode: "workstation",
-    registrationState: "server", authorized: true, station, monitorAvailable: true, ...overrides,
+    registrationState: "server", authorized: true, station, adminPanelAvailable: true, ...overrides,
   }));
   const host = await read({});
-  assert.equal(host.monitorAvailable, true);
-  assert.equal(serverJobsTitle(host.station, host.monitorAvailable), "Монитор серверных расчётов");
-  for (const change of [{ isServerHost: false, registrationState: "registered" }, { accessMode: "domain" },
-    { monitorAvailable: undefined }, { monitorAvailable: "true" }, { authorized: false }, { registrationState: null },
-    { station: null }]) assert.ok(!(await read(change)).monitorAvailable);
+  assert.equal(host.adminPanelAvailable, true);
+  assert.equal(serverJobsTitle(host.station), "Расчёты рабочего места");
+  assert.equal(workstationShortcut(host).href, "/api/monitor");
+  assert.equal(workstationShortcut(host).label, "Монитор серверных расчётов");
+  const noStation = await read({ authorized: false, station: null });
+  assert.equal(workstationShortcut(noStation).href, "/api/monitor");
+  assert.equal(canSubmitToServer(noStation), false);
+  for (const change of [{ isServerHost: false }, { accessMode: "domain" }, { registrationState: null },
+    { adminPanelAvailable: false }, { adminPanelAvailable: "true" }, { adminPanelAvailable: null }]) {
+    const snapshot = await read(change);
+    assert.ok(!snapshot.adminPanelAvailable);
+    assert.equal(workstationShortcut(snapshot), null);
+  }
+  const client = await read({ isServerHost: false, registrationState: "registered" });
+  assert.equal(client.adminPanelAvailable, false);
+  assert.equal(workstationShortcut(client).href, "/api/registration");
+  assert.equal(serverJobsTitle(client.station), serverJobsTitle(host.station));
 });
 
 test("an API outage retains the machine role but never grants queue access", async () => {

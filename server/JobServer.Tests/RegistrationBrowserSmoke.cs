@@ -37,6 +37,16 @@ internal static class RegistrationBrowserSmoke
             document.querySelector('#pending .primary').click();
         });
         observer.observe(document.getElementById('pending'), {childList:true, subtree:true});
+        const status = document.querySelector('[aria-controls="status"]');
+        const monitor = document.querySelector('[aria-controls="monitor"]');
+        const navigation = new MutationObserver(() => {
+            if (!document.getElementById('notice').hidden && !status.disabled) status.click();
+            else if (document.getElementById('serverDetails').textContent.includes('AMD')) {
+                navigation.disconnect();
+                monitor.click();
+            }
+        });
+        navigation.observe(document.getElementById('main'), {attributes:true, childList:true, subtree:true});
         const input = document.getElementById('keyFile');
         const files = new DataTransfer();
         files.items.add(new File(['A'.repeat(64)], 'workstation-admin.key'));
@@ -52,6 +62,21 @@ internal static class RegistrationBrowserSmoke
         host.Logging.ClearProviders();
         await using var app = host.Build();
         var approved = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var monitored = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var context = new string('B', 64);
+        static bool Authenticated(HttpRequest request) =>
+            request.Headers["X-Clark-Request"] == "1" && request.Headers["X-Clark-Admin"] == new string('A', 64);
+        app.MapGet("/api/monitor/status", (HttpRequest request) => Authenticated(request)
+            ? Results.Json(new
+            {
+                serverName = "AMD", serverVersion = "1.9.0", monitorAvailable = true,
+                station = new { room = "A101", name = "PC01", lesson = "L01", context }
+            }) : Results.StatusCode(403));
+        app.MapGet("/api/jobs/monitor", (HttpRequest request) =>
+        {
+            monitored.TrySetResult(Authenticated(request) && request.Headers["X-Clark-Context"] == context);
+            return Results.Json(new { jobs = Array.Empty<object>(), queuedCount = 0, hasNext = false });
+        });
         app.MapGet("/api/registration/admin", (HttpContext http) =>
         {
             http.Response.Headers["Referrer-Policy"] = "no-referrer";
@@ -65,8 +90,7 @@ internal static class RegistrationBrowserSmoke
         });
         app.MapPost("/api/registration/approve", (HttpRequest request) =>
         {
-            approved.TrySetResult(request.Headers.Origin == app.Urls.Single() &&
-                request.Headers["X-Clark-Request"] == "1" && request.Headers["X-Clark-Admin"] == new string('A', 64));
+            approved.TrySetResult(request.Headers.Origin == app.Urls.Single() && Authenticated(request));
             return Results.NoContent();
         });
         await app.StartAsync();
@@ -85,6 +109,8 @@ internal static class RegistrationBrowserSmoke
             {
                 var done = await Task.WhenAny(approved.Task, browser.WaitForExitAsync(), Task.Delay(TimeSpan.FromSeconds(45)));
                 check(done == approved.Task && await approved.Task, $"{name}: workstation approval preserves Origin");
+                done = await Task.WhenAny(monitored.Task, browser.WaitForExitAsync(), Task.Delay(TimeSpan.FromSeconds(15)));
+                check(done == monitored.Task && await monitored.Task, $"{name}: one key for registration, status and queue");
             }
             finally
             {

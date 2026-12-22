@@ -97,24 +97,50 @@ internal sealed class BrowserRegistrationTests(HttpClient admin, string key, Act
             !initial.GetProperty("authorized").GetBoolean() && !initial.GetProperty("canSubmit").GetBoolean(),
             "A matching legacy IP grants no access before registration");
         using var page = await pc.GetAsync(Api);
+        var clientMarkup = await page.Content.ReadAsStringAsync();
         check(page.Content.Headers.ContentType?.MediaType == "text/html" &&
+            !clientMarkup.Contains("X-Clark-Admin") && !clientMarkup.Contains("keyFile") &&
             page.Headers.CacheControl?.NoStore == true &&
             page.Headers.GetValues("Content-Security-Policy").Single().Contains("frame-ancestors 'none'") &&
             (await admin.GetAsync(Api + "/admin")).IsSuccessStatusCode &&
             (await pc.GetAsync(Api + "/admin")).StatusCode == HttpStatusCode.Forbidden,
             "Client page is accessible and administration is local only");
+        using var panel = await admin.GetAsync("/api/monitor");
+        var markup = await panel.Content.ReadAsStringAsync();
+        check(panel.IsSuccessStatusCode && panel.Headers.CacheControl?.NoStore == true &&
+            panel.Headers.GetValues("Content-Security-Policy").Single().Contains("frame-ancestors 'none'") &&
+            markup == await admin.GetStringAsync(Api + "/admin") && markup.Contains("function createMonitor(") &&
+            markup.Contains("Состояние сервера") && !markup.Contains("/* MONITOR_") && !markup.Contains(key) &&
+            !markup.Contains("<script src") && !markup.Contains("/clark-editor/"),
+            "Both local entry points serve the standalone embedded panel, without secrets or Editor");
+        const string health = "/api/monitor/status";
+        pc.DefaultRequestHeaders.Add("X-Clark-Admin", key);
+        check((await pc.GetAsync("/api/monitor")).StatusCode == HttpStatusCode.Forbidden &&
+            (await pc.GetAsync(health)).StatusCode == HttpStatusCode.Forbidden &&
+            (await admin.GetAsync(health)).StatusCode == HttpStatusCode.Forbidden,
+            "The panel is local only and server details require a key even on localhost");
+        pc.DefaultRequestHeaders.Remove("X-Clark-Admin");
         if (admin.DefaultRequestHeaders.Host == "localhost")
-            await RegistrationBrowserSmoke.Run(await admin.GetStringAsync(Api + "/admin"), check);
+            await RegistrationBrowserSmoke.Run(markup, check);
         check((await Status(admin)).GetProperty("state").GetString() == "server" &&
             (await Post(admin, "request")).StatusCode == HttpStatusCode.Forbidden,
             "A server cannot enroll its profile as a classroom client");
         check((await admin.GetAsync(Api + "/list")).StatusCode == HttpStatusCode.Forbidden,
             "The local server role alone cannot read browser registrations");
         admin.DefaultRequestHeaders.Add("X-Clark-Admin", Token());
-        check((await admin.GetAsync(Api + "/list")).StatusCode == HttpStatusCode.Forbidden,
+        check((await admin.GetAsync(Api + "/list")).StatusCode == HttpStatusCode.Forbidden &&
+            (await admin.GetAsync(health)).StatusCode == HttpStatusCode.Forbidden,
             "Incorrect administration key is rejected");
         admin.DefaultRequestHeaders.Remove("X-Clark-Admin");
         admin.DefaultRequestHeaders.Add("X-Clark-Admin", key);
+        var report = await admin.GetFromJsonAsync<JsonElement>(health);
+        var capabilities = await admin.GetFromJsonAsync<JsonElement>("/api/capabilities");
+        check(report.GetProperty("serverName").GetString() == Environment.MachineName &&
+            report.GetProperty("serverVersion").GetString() == typeof(JobApi).Assembly.GetName().Version!.ToString(3) &&
+            report.GetProperty("station").GetProperty("context").GetString() ==
+                capabilities.GetProperty("station").GetProperty("context").GetString() &&
+            !report.GetRawText().Contains(key) && report.GetProperty("adminPanelAvailable").GetBoolean(),
+            "One local key obtains the server status and the current queue context");
         check((await pc.PostAsync(Api + "/request", null)).StatusCode == HttpStatusCode.Forbidden &&
             (await Post(pc, "request", origin: "https://other.example")).StatusCode == HttpStatusCode.Forbidden,
             "Missing and foreign origins cannot register a browser");

@@ -486,7 +486,9 @@ try
             foreach (var endpoint in new[] { local, admin, student })
             {
                 var capabilities = await Caps(endpoint);
-                Check(capabilities.GetProperty("monitorAvailable").GetBoolean() == (endpoint != student),
+                Check(capabilities.GetProperty("monitorAvailable").GetBoolean() == (endpoint != student) &&
+                    capabilities.GetProperty("adminPanelAvailable").GetBoolean() == (endpoint != student) &&
+                    (!capabilities.TryGetProperty("serverName", out var machine) || machine.ValueKind == JsonValueKind.Null),
                     "Monitor is offered only on the server, independently of access to the key");
                 Bind(endpoint, capabilities);
             }
