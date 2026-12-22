@@ -750,6 +750,7 @@ async Task VerifyWindowsRunner(SolverDiscovery solver)
     File.WriteAllText(solver.Launcher, """
         param([string] $TaskListPath)
         $ErrorActionPreference = 'Stop'
+        if ((Get-ExecutionPolicy -Scope Process) -ne 'RemoteSigned') { throw 'Incorrect solver process policy' }
         $directory = [IO.Path]::GetDirectoryName($TaskListPath)
         $tasks = [IO.File]::ReadAllLines($TaskListPath)
         if ($tasks.Length -ne 1 -or $tasks[0] -cne $directory) { throw 'Unexpected task list' }
@@ -768,15 +769,30 @@ async Task VerifyWindowsRunner(SolverDiscovery solver)
         $child.WaitForExit()
         """);
 
-    // Process scope only. Locally generated scripts can run on a default Windows CI host.
-    // Machine and user Group Policy still take precedence.
+    // The parent must not enable scripts for the runner. Exercise both launchers
+    // and the installer check with a restrictive inherited process preference.
     const string policy = "PSExecutionPolicyPreference";
     var original = Environment.GetEnvironmentVariable(policy);
     try
     {
-        Environment.SetEnvironmentVariable(policy, "RemoteSigned");
-        var job = Prepare();
+        Environment.SetEnvironmentVariable(policy, "Restricted");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var probe = Path.Combine(root.FullName, "Test-ClarkPowerShell.ps1");
+        var probeLog = Path.Combine(jobs.Root, "worker-powershell.log");
+        File.WriteAllText(probe, """
+            param([string] $LauncherPath)
+            if ($env:CLARK_RESULT_RUN_ID -or !(Test-Path -LiteralPath $LauncherPath -PathType Leaf)) { exit 2 }
+            if ((Get-ExecutionPolicy -Scope Process) -ne 'RemoteSigned') { exit 3 }
+            """);
+        Check(runner.CheckPowerShell(probe, timeout.Token) == 0 &&
+              File.ReadAllLines(probeLog).Last() == $"CLARK {Environment.ProcessId} 0" &&
+              !Directory.EnumerateDirectories(jobs.Root).Any(), "Worker PowerShell check succeeds without creating a job");
+        File.WriteAllText(probe, "exit 4");
+        Check(runner.CheckPowerShell(probe, timeout.Token) == 4 &&
+              File.ReadAllLines(probeLog).Last() == $"CLARK {Environment.ProcessId} 4",
+              "Worker check replaces stale success with the latest failure");
+
+        var job = Prepare();
         int code = await runner.RunAsync(job, timeout.Token);
         var log = File.ReadAllText(Path.Combine(jobs.DirectoryFor(job), "calculation.log"));
         if (code != 17) throw new InvalidOperationException($"PowerShell exited with {code}. {log.Trim()}");
@@ -787,6 +803,7 @@ async Task VerifyWindowsRunner(SolverDiscovery solver)
             [CmdletBinding()]
             param([string] $TaskListPath)
             $ErrorActionPreference = 'Stop'
+            if ((Get-ExecutionPolicy -Scope Process) -ne 'RemoteSigned') { throw 'Incorrect OM process policy' }
             $tasks = [IO.File]::ReadAllLines($TaskListPath)
             if ($tasks.Length -ne 1 -or $tasks[0] -cne [IO.Path]::GetDirectoryName($TaskListPath)) { exit 2 }
             if (![IO.File]::Exists((Join-Path $tasks[0] 'input3XX\om-client.json'))) { exit 3 }
@@ -805,6 +822,8 @@ async Task VerifyWindowsRunner(SolverDiscovery solver)
         var omLog = File.ReadAllText(Path.Combine(omDirectory, "calculation.log"));
         Check(omCode == 0 && omLog.Contains($"modelica={coupled.Id}", StringComparison.Ordinal),
             "OM jobs invoke only the dedicated noninteractive launcher with exactly one task");
+        Check(Environment.GetEnvironmentVariable(policy) == "Restricted",
+            "The parent execution policy is unchanged by the probe, solver and OM jobs");
 
         var interrupt = Prepare();
         string directory = jobs.DirectoryFor(interrupt);

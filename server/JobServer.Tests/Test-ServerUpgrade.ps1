@@ -412,7 +412,28 @@ function Test-RootDownload([string] $Config, [string] $Site) {
     }
 }
 
+function Test-WorkerPowerShell {
+    $dir = Join-Path $work 'worker check'
+    $launcher = Join-Path $dir 'Invoke-ClarkSolver.ps1'
+    $log = Join-Path $dir 'worker-powershell.log'
+    Put $launcher "throw 'The probe must never invoke this launcher'"
+    New-WorkerPowerShellProbe $dir
+    $probe = Join-Path $dir 'Test-ClarkPowerShell.ps1'
+    & $probe -LauncherPath $launcher
+    Put $launcher 'if ('
+    Reject { & $probe -LauncherPath $launcher } 'worker probe detects invalid launcher syntax'
+    [IO.File]::Delete($launcher)
+    Reject { & $probe -LauncherPath $launcher } 'worker probe detects missing launcher'
+    Check ($null -eq (Get-WorkerPowerShellResult $log 715)) 'no result before service startup'
+    Put $log "output before result`r`nCLARK 715 0`r`n"
+    Check ((Get-WorkerPowerShellResult $log 715) -ceq 0) 'current worker completed the PowerShell probe'
+    Check ($null -eq (Get-WorkerPowerShellResult $log 716)) 'stale worker result ignored'
+    Put $log 'CLARK 716 1'
+    Check ((Get-WorkerPowerShellResult $log 716) -ceq 1) 'worker PowerShell failure is reported'
+}
+
 try {
+    Test-WorkerPowerShell
     Test-NetworkDiscovery
     Test-NetworkChoice
     Test-FirewallRules

@@ -15,6 +15,23 @@ public sealed class JobWorker(JobRepository repository, JobWorkspace workspace, 
         await JobRecovery.ReconcileAsync(repository, workspace, stoppingToken);
         if (!options.AcceptJobs) return;
 
+        // Run once as the service account, before the first heartbeat. Never consume a job for this check.
+        var probe = Path.Combine(AppContext.BaseDirectory, "Test-ClarkPowerShell.ps1");
+        if (runner is SolverRunner windows && File.Exists(probe))
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(8));
+            try
+            {
+                int code = windows.CheckPowerShell(probe, timeout.Token);
+                if (code != 0) logger.LogWarning("Проверка PowerShell для ClarkJobWorker завершилась с кодом {Code}", code);
+            }
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+            {
+                logger.LogWarning(ex, "Не удалось проверить запуск PowerShell для ClarkJobWorker");
+            }
+        }
+
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         var heartbeat = HeartbeatAsync(lifetime.Token);
         try

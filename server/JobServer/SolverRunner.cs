@@ -35,19 +35,42 @@ public sealed class SolverRunner(SolverDiscovery discovery, JobWorkspace workspa
         using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
             writer.WriteLine(directory);
 
+        return RunPowerShell(launcher, $"-TaskListPath \"{list}\"", job.Id,
+            Path.Combine(directory, "calculation.log"), token);
+    }
+
+    // The installer places the probe alongside the worker binaries, never in the writable queue.
+    // Publish a complete log for this service process only after closing the child's handles.
+    public int CheckPowerShell(string probe, CancellationToken token)
+    {
+        var log = Path.Combine(workspace.Root, "worker-powershell.log");
+        var temp = $"{log}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            int code = RunPowerShell(probe, $"-LauncherPath \"{discovery.Launcher}\"", null, temp, token);
+            File.AppendAllText(temp, $"\r\nCLARK {Environment.ProcessId} {code}\r\n");
+            File.Move(temp, log, overwrite: true);
+            return code;
+        }
+        finally { File.Delete(temp); }
+    }
+
+    private int RunPowerShell(string launcher, string arguments, string? runId, string logPath,
+        CancellationToken token)
+    {
         var executable = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
         var commandLine = new StringBuilder(
-            $"\"{executable}\" -NoLogo -NoProfile -NonInteractive -File \"{launcher}\" -TaskListPath \"{list}\"");
+            $"\"{executable}\" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File \"{launcher}\" {arguments}");
         var environment = Environment.GetEnvironmentVariables();
         foreach (var key in environment.Keys.Cast<string>().ToArray())
             if (key.StartsWith("CLARK_", StringComparison.OrdinalIgnoreCase)) environment.Remove(key);
-        environment["CLARK_RESULT_RUN_ID"] = job.Id;
+        if (runId != null) environment["CLARK_RESULT_RUN_ID"] = runId;
         environment["CLARK_NO_PAUSE"] = "1";
         var block = string.Join('\0', environment.Keys.Cast<string>().Order(StringComparer.OrdinalIgnoreCase)
             .Select(k => $"{k}={environment[k]}")) + "\0\0";
 
         token.ThrowIfCancellationRequested();
-        using var log = File.OpenHandle(Path.Combine(directory, "calculation.log"), FileMode.CreateNew,
+        using var log = File.OpenHandle(logPath, FileMode.CreateNew,
             FileAccess.Write, FileShare.Read | FileShare.Inheritable);
         using var scope = Native.CreateJobObjectW(0, null);
         Check(!scope.IsInvalid);

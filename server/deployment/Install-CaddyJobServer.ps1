@@ -507,6 +507,29 @@ function Restore-ServerFiles($Journal) {
     }
 }
 
+# Only the service executes this local script. Read and parse the launcher without
+# invoking it, creating a task, or depending on the installing user's profile.
+function New-WorkerPowerShellProbe([string] $Folder) {
+    $script = @'
+param([string] $LauncherPath)
+$ErrorActionPreference = 'Stop'
+$errors = $null
+[void] [System.Management.Automation.Language.Parser]::ParseFile($LauncherPath, [ref]$null, [ref]$errors)
+if ($errors) { throw ($errors | Out-String) }
+[Console]::WriteLine("PowerShell $(Get-ExecutionPolicy), launcher parsed: $LauncherPath")
+'@
+    [IO.File]::WriteAllText((Join-Path $Folder 'Test-ClarkPowerShell.ps1'), $script, [Text.Encoding]::ASCII)
+}
+
+function Get-WorkerPowerShellResult([string] $Path, [int] $WorkerId) {
+    try {
+        $file = Get-PlainPath $Path
+        if ((Get-Item -LiteralPath $file).Length -gt 65536) { return }
+        $last = [IO.File]::ReadAllLines($file)[-1]
+        if ($last -cmatch "^CLARK $WorkerId (-?[0-9]+)$") { return [int] $Matches[1] }
+    } catch { return }
+}
+
 function Confirm-ClarkServer([string] $SiteName) {
     # Check the expected Windows services and the public path through TLS and
     # Caddy. Never send the proxy secret to a health-check address.
@@ -517,7 +540,7 @@ function Confirm-ClarkServer([string] $SiteName) {
             foreach ($name in $services.Keys) {
                 $svc = Get-ClarkService $name
                 if (!$svc -or $svc.State -ne 'Running') { throw "$name не запущена." }
-                if ($name -eq 'ClarkJobWorker') { continue }
+                if ($name -eq 'ClarkJobWorker') { $workerId = $svc.ProcessId; continue }
                 $port = if ($name -eq 'ClarkCaddy') { 443 } else { 5180 }
                 if (!(Get-NetTCPConnection -State Listen -LocalPort $port -OwningProcess $svc.ProcessId -ErrorAction Stop)) {
                     throw "Служба $name не слушает порт $port."
@@ -538,6 +561,19 @@ function Confirm-ClarkServer([string] $SiteName) {
             if ($caps.deployment -cne 'lan' -or $caps.accessMode -cne $mode -or
                 ($caps.serverCalculationEnabled -and (!$caps.queueAvailable -or !$caps.solverAvailable))) {
                 throw 'Сервер не подтвердил готовность очереди.'
+            }
+            if ($caps.serverCalculationEnabled) {
+                # A previous heartbeat can still be fresh just after an upgrade.
+                $log = Join-Path $jobs 'worker-powershell.log'
+                $code = Get-WorkerPowerShellResult $log $workerId
+                if ($null -eq $code -and $i -lt 11) { Start-Sleep -Seconds 1; continue }
+                if ($null -eq $code) {
+                    Write-Warning 'Нет результата проверки PowerShell от текущей службы ClarkJobWorker. Проверьте журнал приложений Windows.'
+                } elseif ($code -ne 0) {
+                    Write-Warning "ClarkJobWorker не прошла проверку PowerShell (код $code). Проверьте политику запуска и доступ к сценарию Решателя. Журнал $log"
+                } else {
+                    Write-Host 'ClarkJobWorker выполнила проверочный сценарий PowerShell и прочитала сценарий Решателя.'
+                }
             }
             return
         } catch { $lastFailure = $_.Exception.Message }
@@ -930,6 +966,7 @@ function Copy-ClarkPrograms([string] $Next) {
         Copy-Item -LiteralPath $source -Destination "$Next\web"
         Copy-Item -LiteralPath $source -Destination "$Next\worker"
     }
+    New-WorkerPowerShellProbe "$Next\worker"
     Copy-Item -LiteralPath "$PSScriptRoot\Update-ClarkGui.ps1" -Destination $Next
     foreach ($id in 'editor','viewer') {
         $incoming = if ($id -eq 'editor') { $EditorDist } else { $ViewerDist }
