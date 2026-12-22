@@ -773,14 +773,18 @@ async Task VerifyWindowsRunner(SolverDiscovery solver)
     // and the installer check with a restrictive inherited process preference.
     const string policy = "PSExecutionPolicyPreference";
     var original = Environment.GetEnvironmentVariable(policy);
+    var modulePath = Environment.GetEnvironmentVariable("PSModulePath");
     try
     {
         Environment.SetEnvironmentVariable(policy, "Restricted");
+        var foreignModules = Directory.CreateDirectory(Path.Combine(root.FullName, "foreign modules")).FullName;
+        Environment.SetEnvironmentVariable("PSModulePath", foreignModules);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var probe = Path.Combine(root.FullName, "Test-ClarkPowerShell.ps1");
         var probeLog = Path.Combine(jobs.Root, "worker-powershell.log");
         File.WriteAllText(probe, """
             param([string] $LauncherPath)
+            $ErrorActionPreference = 'Stop'
             if ($env:CLARK_RESULT_RUN_ID -or !(Test-Path -LiteralPath $LauncherPath -PathType Leaf)) { exit 2 }
             if ((Get-ExecutionPolicy -Scope Process) -ne 'RemoteSigned') { exit 3 }
             """);
@@ -822,8 +826,9 @@ async Task VerifyWindowsRunner(SolverDiscovery solver)
         var omLog = File.ReadAllText(Path.Combine(omDirectory, "calculation.log"));
         Check(omCode == 0 && omLog.Contains($"modelica={coupled.Id}", StringComparison.Ordinal),
             "OM jobs invoke only the dedicated noninteractive launcher with exactly one task");
-        Check(Environment.GetEnvironmentVariable(policy) == "Restricted",
-            "The parent execution policy is unchanged by the probe, solver and OM jobs");
+        Check(Environment.GetEnvironmentVariable(policy) == "Restricted" &&
+              Environment.GetEnvironmentVariable("PSModulePath") == foreignModules,
+            "The parent execution policy and module path are unchanged by the probe, solver and OM jobs");
 
         var interrupt = Prepare();
         string directory = jobs.DirectoryFor(interrupt);
@@ -854,6 +859,7 @@ async Task VerifyWindowsRunner(SolverDiscovery solver)
     }
     finally
     {
+        Environment.SetEnvironmentVariable("PSModulePath", modulePath);
         Environment.SetEnvironmentVariable(policy, original);
     }
 }

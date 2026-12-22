@@ -62,8 +62,11 @@ public sealed class SolverRunner(SolverDiscovery discovery, JobWorkspace workspa
         var commandLine = new StringBuilder(
             $"\"{executable}\" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File \"{launcher}\" {arguments}");
         var environment = Environment.GetEnvironmentVariables();
+        // When .NET is launched from pwsh, inherited PS7 modules can shadow Windows
+        // PowerShell 5.1's own modules. Let powershell.exe build its native search path.
         foreach (var key in environment.Keys.Cast<string>().ToArray())
-            if (key.StartsWith("CLARK_", StringComparison.OrdinalIgnoreCase)) environment.Remove(key);
+            if (key.StartsWith("CLARK_", StringComparison.OrdinalIgnoreCase) ||
+                key.Equals("PSModulePath", StringComparison.OrdinalIgnoreCase)) environment.Remove(key);
         if (runId != null) environment["CLARK_RESULT_RUN_ID"] = runId;
         environment["CLARK_NO_PAUSE"] = "1";
         var block = string.Join('\0', environment.Keys.Cast<string>().Order(StringComparer.OrdinalIgnoreCase)
