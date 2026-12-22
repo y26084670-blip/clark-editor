@@ -1,6 +1,6 @@
 # История решений Clark E3D Editor
 
-Обновлено: 2026-12-14 20:07 UTC+3.
+Обновлено: 2026-12-22 19:29 UTC+3.
 
 ## Назначение
 
@@ -8,6 +8,36 @@
 Действующие подробные контракты принадлежат профильным документам, активные
 проблемы — [`AI_ARCHITECTURE_AUDIT.md`](AI_ARCHITECTURE_AUDIT.md), порядок
 будущих работ — [`AI_ROADMAP.md`](AI_ROADMAP.md).
+
+### 2026-12-22 — Панель сервера и обновление действующей установки
+
+[Общая очередь и повторное получение](https://github.com/y26084670-blip/clark-editor/commit/18b6e232071805105233d5d65b6f52a82879d7fa)
+дополнены [чтением протокола итераций и исправлением кодировки листинга](https://github.com/y26084670-blip/clark-editor/commit/f6135d6671677702bafb5af20c04e36cd8ef4e0a).
+В [5.7.0 и 1.9.0](https://github.com/y26084670-blip/clark-editor/commit/bafda36395e2b9e2940bb381775591a3a06d8734)
+управление очередью, регистрациями и просмотр состояния объединены
+в [панели сервера](../server/README.md#monitor) с однократным выбором ключа.
+Editor показывает задания своего рабочего места. В [Editor 5.7.1 и CLARK Server 1.9.1](https://github.com/y26084670-blip/clark-editor/commit/e2bdbbf842907a12960131c361ec7907cdee8090)
+добавлен переход к [обновлению](../server/README.md#server-update) с любого этапа.
+Пользователь подтвердил [прохождение расчёта на двух ПК](AI_VERIFICATION.md#verification-lan-site).
+[LAN-01](AI_ARCHITECTURE_AUDIT.md#audit-job-server-lan) остаётся открытой.
+
+### 2026-12-20–22 — Привязка профиля к рабочему месту и запуск от имени службы
+
+С [версии сервера 1.7.0](https://github.com/y26084670-blip/clark-editor/commit/0cc2f8f525506af401f714b4b62352e613b21c4a)
+доступ учебного ПК определяется [подтверждённой регистрацией профиля](../server/README.md#registration).
+В [1.7.1](https://github.com/y26084670-blip/clark-editor/commit/92227e65fed2675f37a50c0dc8ec00703aad4f93)
+исправлено подтверждение заявки в Chrome и Edge. В 1.7.2 добавлена
+[проверка PowerShell от имени ClarkJobWorker](https://github.com/y26084670-blip/clark-editor/commit/5db40d6a1deb8c6c46c80f4d38fb45f757ad05c7)
+и исправлена [загрузка штатных модулей](https://github.com/y26084670-blip/clark-editor/commit/bda7693c5eff664c21244ec81d6680c1ded1b9af).
+
+### 2026-12-16–19 — Автономный мастер и общая очередь
+
+[Мастер установки](https://github.com/y26084670-blip/clark-editor/commit/b42df17e8034d69dcd2b7d9eca08aecb8853e50d)
+получил [загрузку сертификата с проверкой SHA-256](https://github.com/y26084670-blip/clark-editor/commit/8f134faa5c15e3ecccf54985b200b3a089ee45e1),
+[выбор подсети класса](https://github.com/y26084670-blip/clark-editor/commit/ff530c2f139b25c1c87db70d135c343a7cb45ed0)
+и [правку копии действующей таблицы](https://github.com/y26084670-blip/clark-editor/commit/2f9c51d13b67914e66b9990e4074481bc65d97d7).
+В Editor на сервере расчёты направляются [в общую очередь](https://github.com/y26084670-blip/clark-editor/commit/46516aa40bd21a9b6f2539f211493bae1fcde656),
+включая [запуск OM-клиента](https://github.com/y26084670-blip/clark-editor/commit/30f81907188e97eba4ba7131b13b61e397b89d8e).
 
 ### 2026-12-14 — Один порядок установки на сервере и в учебном классе
 

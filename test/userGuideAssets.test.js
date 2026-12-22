@@ -58,9 +58,10 @@ test('each local link and resource resolves in the same offline bundle', async (
 test('bookmarks from the one-page edition keep their destinations, including the no-script links', () => {
     const aliases = [...pages.get('index.html').matchAll(/<a id="([^"]+)" href="([^"]+)">/gu)];
     // Keep the original 307 content IDs and 7 controls byte-for-byte, and verify
-    // the later OpenModelica and import aliases separately.
+    // the later OpenModelica, import and LAN job aliases separately.
     const additional = new Set(['om-client-run', 'om-client-circuit', 'om-circuit-check',
-        'om-client-dynamic', 'om-dynamic-setup', 'om-dynamic-check', 'om-dynamic-circuit', 'launch-import']);
+        'om-client-dynamic', 'om-dynamic-setup', 'om-dynamic-check', 'om-dynamic-circuit', 'launch-import',
+        'launch-modes', 'server-jobs', 'server-access', 'server-send', 'server-monitor', 'server-receive', 'server-retry']);
     for (const id of additional) assert.ok(aliases.some(([,key,href]) => key === id && href === 'user.html#' + id), id);
     const originalDestinations = aliases.filter(([,id]) => !additional.has(id))
         .map(([,id,href]) => id + '\t' + href).sort();
@@ -74,10 +75,10 @@ test('LAN jobs and manual receipt are directly reachable from the home page and 
     const menu = user.match(/<li data-chapter="launch">([\s\S]*?)<\/li>/u)?.[1];
     const chapter = user.match(/<section class="chapter" id="launch">([\s\S]*?)<\/section>/u)?.[1];
     assert.ok(home && menu && chapter);
-    for (const id of ['server-jobs', 'server-receive']) {
+    for (const id of ['server-jobs', 'server-monitor', 'server-receive']) {
         assert.ok(attributes(home, 'href').includes('user.html#' + id), id);
     }
-    for (const id of ['launch-modes', 'server-jobs', 'server-receive', 'server-retry', 'launch-failure', 'om-client']) {
+    for (const id of ['launch-modes', 'server-jobs', 'server-monitor', 'server-receive', 'server-retry', 'launch-failure', 'om-client']) {
         assert.ok(attributes(menu, 'href').includes('#' + id), id);
         assert.ok(attributes(chapter, 'id').includes(id), id);
     }

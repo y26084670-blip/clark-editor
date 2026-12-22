@@ -1,6 +1,6 @@
 # Карта файлов и компонентов web-gui
 
-Обновлено: 2026-12-14 20:06 UTC+3.
+Обновлено: 2026-12-22 19:39 UTC+3.
 
 ## Интерактивная сцена «Лошадь», 4.90.0
 
@@ -133,13 +133,20 @@
 |---|---|
 | Запуск `--caddy`, `--worker` и IIS, проверки `--check-workstations` и [`--check-idle`](AI_JOB_SERVER.md#jobs-idle), сборка и конфигурация | `Program.cs`, `JobServer.csproj`, `appsettings.json` |
 | Проверка соединения с Caddy, режим доступа, личный сертификат для домена | `CaddyGateway.cs`, `DomainCertificate.cs` |
-| [Таблица рабочих мест](AI_JOB_SERVER.md#jobs-workstations), прямые запросы DNS и сопоставление адресов | [WorkstationDirectory.cs](../server/JobServer/WorkstationDirectory.cs) |
+| [Таблица рабочих мест](AI_JOB_SERVER.md#jobs-workstations), определение ПК сервера по активным интерфейсам, текущего занятия по таблице | [WorkstationDirectory.cs](../server/JobServer/WorkstationDirectory.cs) |
+| [Заявки и регистрация профилей](AI_JOB_SERVER.md#jobs-registration), локальная проверка ключа | `BrowserRegistration.cs`, `RegistrationStore.cs`, `Registration.html` |
+| [Панель сервера](AI_JOB_SERVER.md#jobs-monitor), контроль общей очереди, протокол, листинг и удаление | `Administration.html`, `Monitor.js`, `Monitor.css`, `JobMonitor.cs` |
 | Владелец и контекст занятия, доменные группы, проверка установки и HTTP API | `WindowsIdentityService.cs`, `SolverDiscovery.cs`, `JobApi.cs` |
-| Проверка пакета и подготовка каталога | `JobUpload.cs`, `JobWorkspace.cs` |
+| Проверка пакета и подготовка каталога | `JobUpload.cs`, `JobWorkspace.cs`, `OmCalculation.cs` |
 | SQLite и состояния задания | `Database.sql`, `JobRecord.cs`, `JobRepository.cs` |
 | Выбор и запуск задания, остановка процессов | `JobWorker.cs`, `SolverRunner.cs` |
 | Сводка и восстановление после остановки | `JobCompletion.cs`, `JobRecovery.cs` |
 | Список файлов и контрольные суммы результата | `ResultDownload.cs` |
+
+[Мастер установки](../server/ClarkServerInstall.html) содержит этапы установки,
+обновления и проверки, работу с таблицей, настройку доверия и справку.
+Сборка [Editor](../scripts/build.mjs) копирует его в `dist`. Встроенные
+страницы регистрации и администрирования собираются отдельно в `JobServer.dll`.
 
 | Развёртывание | Файлы в [server/deployment/](../server/deployment/) |
 |---|---|
@@ -154,7 +161,11 @@
 | Установка варианта IIS | `Install-JobServer.ps1` |
 
 [Интеграционный тест](../server/JobServer.Tests/Program.cs),
-[проверки таблицы и DNS](../server/JobServer.Tests/WorkstationDirectoryTests.cs),
+[проверки таблицы и сетевых интерфейсов](../server/JobServer.Tests/WorkstationDirectoryTests.cs),
+[регистрации](../server/JobServer.Tests/BrowserRegistrationTests.cs),
+[панели в Chrome и Edge](../server/JobServer.Tests/RegistrationBrowserSmoke.cs),
+[ОМ-расчётов](../server/JobServer.Tests/OmCalculationTests.cs),
+[браузерного обмена с очередью](../scripts/check-server-jobs-browser.mjs),
 [проверки личных сертификатов](../server/JobServer.Tests/DomainCertificateTests.cs),
 [проверки доверия к корню Caddy](../server/JobServer.Tests/Test-ServerTrust.ps1),
 [обновления GUI](../server/JobServer.Tests/Test-GuiUpdate.ps1),
