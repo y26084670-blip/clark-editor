@@ -512,18 +512,29 @@ try {
                   'caddy/Caddyfile','web/workstations.json')
     foreach ($file in $fixtures) { Put (Join-Path $base $file) $file }
     Put (Join-Path $base 'web/old') '1.1.0'
-    Put (Join-Path $base 'www/index.html') 'old'
+    Put (Join-Path $base 'www/clark-editor/index.html') 'old'
+    Put (Join-Path $base 'www/clark-viewer/index.html') 'old'
     Put (Join-Path $base 'Update-ClarkGui.ps1') 'old'
     Put $database 'jobs'
     Put (Join-Path $jobs 'registrations.sqlite') 'profiles'
     Put (Join-Path $jobs 'queue.sqlite-wal') 'wal'
     Put (Join-Path $jobs 'result.txt') 'calculation'
     Put (Join-Path $base 'maintenance/admin') 'private'
+    $legacy = Join-Path $base 'bak-0123cafe'
+    Put (Join-Path $legacy 'web/old') 'prior'
+    Put (Join-Path $base 'www-bak-1234abcd/keep') 'prior GUI'
+    function Test-TemporaryCopies([string] $Phase) {
+        $dirs = @(Get-ChildItem -LiteralPath $base -Directory -Force | Where-Object {
+            $_.Name -match '^(bak|www-bak|n|g)-' })
+        Check ($dirs.Count -eq 2 -and (ReadText (Join-Path $legacy 'web/old')) -eq 'prior' -and
+            (ReadText (Join-Path $base 'www-bak-1234abcd/keep')) -eq 'prior GUI') "$Phase leaves only pre-existing copies"
+    }
     if ($windowsAcl) { $initialAccess = Set-TestAccess $base }
     function Copy-ClarkPrograms($Next) {
         foreach ($file in $fixtures) { Put (Join-Path $Next $file) $file }
         Put (Join-Path $Next 'web/new') '1.2.0'
-        Put (Join-Path $Next 'www/index.html') 'new'
+        Put (Join-Path $Next 'www/clark-editor/index.html') 'new'
+        Put (Join-Path $Next 'www/clark-viewer/index.html') 'new'
         Put (Join-Path $Next 'Update-ClarkGui.ps1') 'new'
         Put (Join-Path $Next '.clark-install.json') 'state'
         if ($autoTls) {
@@ -536,13 +547,19 @@ try {
         }
     }
     function Set-ServerPermissions($Next) {}
-    function Confirm-ClarkServer($SiteName) { if ($failHealth) { throw 'simulated health failure' } }
+    function Confirm-ClarkServer($SiteName) {
+        if (!(Test-Path -LiteralPath (Join-Path $backup 'worker/appsettings.json'))) {
+            throw 'Temporary backup missing before health check'
+        }
+        if ($failHealth) { throw 'simulated health failure' }
+    }
     $failHealth = $true
     $events.Clear()
     $states.Enqueue($true); $states.Enqueue($false)
     $result = Invoke-ServerUpgrade
     Check ($result -eq 'Deferred' -and $events.Contains('start-ClarkJobApi') -and
         !$events.Contains('stop-ClarkJobWorker')) 'late upload restores API and defers update'
+    Test-TemporaryCopies 'Deferred update'
     $events.Clear()
     foreach ($i in 1..4) { $states.Enqueue($true) }
     $message = ''
@@ -551,12 +568,14 @@ try {
     Check ((ReadText (Join-Path $base 'web/old')) -eq '1.1.0' -and
         !(Test-Path -LiteralPath (Join-Path $base '.clark-install.json'))) 'previous unmarked installation restored'
     if ($windowsAcl) { Check-TestAccess $base $initialAccess 'rollback' }
+    Test-TemporaryCopies 'Successful rollback'
     Check (($events | Where-Object { $_ -eq 'start-ClarkJobApi' }).Count -eq 2) 'API restarted after rollback'
     $states.Enqueue($true); $states.Enqueue($true)
     $failHealth = $false
     Invoke-ServerUpgrade
     Check ((ReadText (Join-Path $base 'web/new')) -eq '1.2.0' -and
-        (ReadText (Join-Path $base 'www/index.html')) -eq 'new') 'upgraded binaries and website'
+        (ReadText (Join-Path $base 'www/clark-editor/index.html')) -eq 'new') 'upgraded binaries and website'
+    Test-TemporaryCopies 'Successful upgrade'
     if ($windowsAcl) { Check-TestAccess $base $initialAccess 'upgrade' }
     Check ((ReadText (Join-Path $jobs 'registrations.sqlite')) -eq 'profiles') 'keep registrations across upgrade and rollback'
     Check ((ReadText $database) -eq 'jobs' -and (ReadText (Join-Path $jobs 'queue.sqlite-wal')) -eq 'wal' -and
@@ -681,6 +700,45 @@ try {
     Invoke-ServerUpgrade
     Check ((ReadText (Join-Path $caDir 'private')) -eq 'original' -and (ReadText $pinPath) -eq ('A' * 64) -and
         !(Test-Path -LiteralPath (Join-Path $base 'caddy/server.key'))) 'reuse CA without external key files'
+    Test-TemporaryCopies 'Repeated TLS upgrade'
+
+    $scratch = Join-Path $work 'test-cleanup'
+    Put (Join-Path $scratch 'web/keep') 'check first'
+    $link = Join-Path $scratch 'web/junction'
+    $kind = if ($windowsAcl) { 'Junction' } else { 'SymbolicLink' }
+    [void] (New-Item -ItemType $kind -Path $link -Target $jobs)
+    try {
+        Remove-UpgradeTree $scratch @('web') 3>$null
+        Check ((ReadText (Join-Path $scratch 'web/keep')) -eq 'check first' -and
+            (ReadText $database) -eq 'jobs') 'check for nested links before deleting any file'
+    } finally {
+        if ($windowsAcl) { [IO.Directory]::Delete($link) } else { [IO.File]::Delete($link) }
+    }
+
+    # An unexpected file must remain intact. Failure to clean a backup is not
+    # grounds for rolling back the verified application.
+    Put (Join-Path $base 'www/custom.txt') 'private'
+    $states.Enqueue($true); $states.Enqueue($true)
+    $messages = @(Invoke-ServerUpgrade 3>&1)
+    $retained = @(Get-ChildItem -LiteralPath $base -Directory -Filter 'bak-*' | Where-Object { $_.FullName -ne $legacy })
+    Check ($retained.Count -eq 1 -and ($messages -join ' ').Contains($retained[0].FullName) -and
+        (ReadText (Join-Path $retained[0].FullName 'www/custom.txt')) -eq 'private' -and
+        !(Test-Path -LiteralPath (Join-Path $base 'www/custom.txt'))) 'warn about retained folder without rolling back'
+
+    # A new job prevents the reverse switch. Preserve both sides and identify
+    # their matching paths so an administrator can distinguish them from old copies.
+    Put (Join-Path $base 'web/before-failure') 'old'
+    $failHealth = $true
+    $states.Enqueue($true); $states.Enqueue($true); $states.Enqueue($false)
+    $message = ''
+    try { Invoke-ServerUpgrade } catch { $message = $_.Exception.Message }
+    $stage = @(Get-ChildItem -LiteralPath $base -Directory -Filter 'n-*')
+    Check ($stage.Count -eq 1) 'unfinished rollback keeps its staging folder'
+    $saved = Join-Path $base ('bak-' + $stage[0].Name.Substring(2))
+    Check ($message.Contains('simulated health failure') -and $message.Contains($stage[0].FullName) -and
+        $message.Contains($saved) -and (ReadText (Join-Path $saved 'web/before-failure')) -eq 'old' -and
+        (ReadText (Join-Path $jobs 'result.txt')) -eq 'calculation' -and
+        (ReadText (Join-Path $caDir 'private')) -eq 'original') 'busy queue preserves rollback files, CA and results'
 } finally {
     if ([IO.Directory]::Exists($work)) { [IO.Directory]::Delete($work, $true) }
 }

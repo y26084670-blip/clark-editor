@@ -507,6 +507,37 @@ function Restore-ServerFiles($Journal) {
     }
 }
 
+# Only called for directories created by this invocation, under gui-update.lock.
+# Inspect each level before descending. Never traverse a junction or remove an
+# unexpected top-level entry, even if the previous tree came from an older setup.
+function Remove-UpgradeTree([string] $Folder, [string[]] $Parts) {
+    try {
+        $root = [IO.DirectoryInfo]::new((Get-PlainPath $Folder -Directory))
+        $site = Join-Path $root.FullName 'www'
+        $todo = [Collections.Stack]::new()
+        $checked = [Collections.Stack]::new()
+        $todo.Push($root)
+        while ($todo.Count) {
+            $item = $todo.Pop()
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw "Обнаружена ссылка: $($item.FullName)"
+            }
+            $checked.Push($item)
+            if ($item -isnot [IO.DirectoryInfo]) { continue }
+            foreach ($child in $item.GetFileSystemInfos()) {
+                if (($item -eq $root -and $child.Name -notin $Parts) -or
+                    ($item.FullName -eq $site -and $child.Name -notin 'clark-editor','clark-viewer')) {
+                    throw "Посторонний объект: $($child.FullName)"
+                }
+                $todo.Push($child)
+            }
+        }
+        while ($checked.Count) { $checked.Pop().Delete() }
+    } catch {
+        Write-Warning "Не удалось удалить временный каталог $Folder. $($_.Exception.Message)"
+    }
+}
+
 # Only the service executes this local script. Read and parse the launcher without
 # invoking it, creating a task, or depending on the installing user's profile.
 function New-WorkerPowerShellProbe([string] $Folder) {
@@ -1151,6 +1182,7 @@ function Invoke-ServerUpgrade([string] $OriginalConfig) {
     $journal = [Collections.Stack]::new()
     $created = [Collections.Generic.List[string]]::new()
     $safeCleanup = $true
+    $ownsBackup = $false
     $paused = $false
     $starting = $false
     if ((Test-Path -LiteralPath $next) -or (Test-Path -LiteralPath $backup)) {
@@ -1180,7 +1212,12 @@ function Invoke-ServerUpgrade([string] $OriginalConfig) {
             throw 'Другая установка уже создала хранилище pki. Повторите запуск.'
         }
         Set-ServerPermissions $next
-        if ($installed) { [void] (New-Item -ItemType Directory -Path $backup) }
+        if ($installed) {
+            [void] (New-Item -ItemType Directory -Path $backup)
+            $ownsBackup = $true
+        }
+        # A stopped pipeline may enter finally without entering catch.
+        $safeCleanup = $false
         Switch-ServerFiles $base $next $backup $parts $journal
         if ($autoTls) { $trust = Install-ServerTrust $base $priorPin }
         $starting = $true
@@ -1192,7 +1229,7 @@ function Invoke-ServerUpgrade([string] $OriginalConfig) {
             Start-ClarkService $name
         }
         Confirm-ClarkServer $DnsName
-        if ($installed) { Write-Host "Предыдущий комплект сохранён в $backup." }
+        $safeCleanup = $true
     } catch {
         $failure = $_
         $safeCleanup = $false
@@ -1221,14 +1258,20 @@ function Invoke-ServerUpgrade([string] $OriginalConfig) {
             if ($paused) { Resume-PreviousServices }
             $safeCleanup = $true
         } catch {
-            throw "Ошибка установки ($($failure.Exception.Message)). Откат не завершён ($($_.Exception.Message)). Проверьте службы и $base."
+            $paths = if ($ownsBackup) { "$backup и $next" } else { "$base и $next" }
+            throw "Ошибка установки ($($failure.Exception.Message)). Откат не завершён ($($_.Exception.Message)). Проверьте службы. Сохраните $paths до восстановления."
         }
         throw $failure
     } finally {
         if ($trust) { $trust.Certificate.Dispose() }
-        if ($safeCleanup -and [IO.Directory]::Exists($next)) {
-            try { [IO.Directory]::Delete($next, $true) }
-            catch { Write-Warning "Временная копия осталась в $next." }
+        if ($safeCleanup) {
+            # Cleanup must never initiate a rollback after the first deletion.
+            if ($ownsBackup) {
+                # The active CA must never be treated as old software.
+                $programs = $parts | Where-Object { $_ -notin 'pki','.clark-root.sha256' }
+                Remove-UpgradeTree $backup $programs
+            }
+            Remove-UpgradeTree $next $parts
         }
     }
 }

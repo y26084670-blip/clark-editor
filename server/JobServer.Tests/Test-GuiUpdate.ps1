@@ -101,6 +101,9 @@ try {
     Reject { Update-GuiTree $root $true } 'second package checksum'
     Check ([IO.File]::ReadAllText($homePage) -eq '5.0.0') 'no partial update'
     Test-SiteAccess $site
+    $legacy = Join-Path $root 'www-bak-01234567'
+    [void] [IO.Directory]::CreateDirectory($legacy)
+    [IO.File]::WriteAllText((Join-Path $legacy 'prior'), 'untouched')
     Make-Release Viewer '5.0.1'
     Update-GuiTree $root $true | Out-Null
     Check ([IO.File]::ReadAllText($homePage) -eq '5.1.0') 'Editor'
@@ -109,12 +112,62 @@ try {
     Check ([IO.File]::ReadAllText($job) -eq 'ok') 'jobs remain unchanged'
     Test-SiteAccess $site
     Update-GuiTree $root $true | Out-Null
-    $backups = @(Get-ChildItem -LiteralPath $root -Directory -Filter 'www-bak-*')
-    Check ($backups[0].Name -cmatch '^www-bak-[0-9a-f]{8}$') 'short NTFS backup name'
-    Check ($backups.Length -eq 1 -and [IO.File]::ReadAllText((Join-Path $backups[0].FullName 'clark-editor/index.html')) -eq '5.0.0') 'backup and idempotence'
-    Reject { Switch-GuiSite $site (Join-Path $root 'missing') (Join-Path $root 'rollback') } 'failed directory switch'
-    Check ([IO.File]::ReadAllText($homePage) -eq '5.1.0') 'old site restored'
+    Check (@(Get-ChildItem -LiteralPath $root -Directory -Filter 'www-bak-*').Length -eq 1 -and
+        [IO.File]::ReadAllText((Join-Path $legacy 'prior')) -eq 'untouched') 'only the previous unrelated copy remains'
+    $keep = $false
+    Reject { Switch-GuiSite $site (Join-Path $root 'missing') $legacy @{} ([ref] $keep) } 'occupied backup path'
+    Check (!$keep -and [IO.File]::ReadAllText((Join-Path $legacy 'prior')) -eq 'untouched') 'first move failed without switching'
+    Reject { Switch-GuiSite $site (Join-Path $root 'missing') (Join-Path $root 'rollback') @{} ([ref] $keep) } 'failed directory switch'
+    Check (!$keep -and [IO.File]::ReadAllText($homePage) -eq '5.1.0') 'old site restored'
     Test-SiteAccess $site
+
+    # Повреждение после переключения должно вернуть оба приложения.
+    Make-Release Editor '5.1.1'
+    $live = $site
+    $verify = (Get-Command Confirm-GuiSite).ScriptBlock
+    foreach ($fault in 'clark-editor/index.html', 'clark-viewer/index.html', 'clark-editor/clark-deployment.json',
+                          'clark-editor/clark-gui.json', 'clark-viewer/clark-gui.json') {
+        Reject {
+            function Confirm-GuiSite($Site, $Releases) {
+                if ($Site -eq $live) {
+                    $path = Join-Path $Site $fault
+                    if ($fault.EndsWith('index.html')) { [IO.File]::WriteAllText($path, '') }
+                    elseif ($fault.EndsWith('clark-deployment.json')) {
+                        [IO.File]::WriteAllText($path, '{"deployment":"internet"}')
+                    }
+                    else {
+                        $meta = [IO.File]::ReadAllText($path) | ConvertFrom-Json
+                        $meta.version = '5.0.0'
+                        [IO.File]::WriteAllText($path, ($meta | ConvertTo-Json))
+                    }
+                }
+                & $verify $Site $Releases
+            }
+            Update-GuiTree $root $true
+        } "post-switch check $fault"
+        Check ([IO.File]::ReadAllText($homePage) -eq '5.1.0' -and
+            [IO.File]::ReadAllText((Join-Path $site 'clark-viewer/index.html')) -eq '5.0.1' -and
+            @(Get-ChildItem -LiteralPath $root -Directory -Filter 'www-bak-*').Length -eq 1 -and
+            @(Get-ChildItem -LiteralPath $root -Directory -Filter 'g-*').Length -eq 0) "rollback $fault"
+    }
+
+    [IO.File]::WriteAllText((Join-Path $site 'custom.txt'), 'private')
+    $messages = @(Update-GuiTree $root $true 3>&1)
+    $retained = @(Get-ChildItem -LiteralPath $root -Directory -Filter 'www-bak-*' | Where-Object { $_.FullName -ne $legacy })
+    Check ($retained.Length -eq 1 -and $retained[0].Name -cmatch '^www-bak-[0-9a-f]{8}$' -and
+        ($messages -join ' ').Contains($retained[0].FullName) -and
+        [IO.File]::ReadAllText((Join-Path $retained[0].FullName 'custom.txt')) -eq 'private' -and
+        [IO.File]::ReadAllText($homePage) -eq '5.1.1') 'cleanup warns but never rolls back a healthy site'
+
+    $scratch = Join-Path $root 'link-test'
+    [void] [IO.Directory]::CreateDirectory($scratch)
+    $link = Join-Path $scratch 'nested'
+    $type = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { 'Junction' } else { 'SymbolicLink' }
+    [void] (New-Item -ItemType $type -Path $link -Target (Join-Path $root 'jobs'))
+    Remove-GuiTemporaryDirectory $scratch 3>$null
+    Check ((Test-Path -LiteralPath $link) -and [IO.File]::ReadAllText($job) -eq 'ok') 'cleanup refuses nested links'
+    if ($type -eq 'Junction') { [IO.Directory]::Delete($link) } else { [IO.File]::Delete($link) }
+
     Make-Release Editor '5.0.2'
     Reject { Update-GuiTree $root $true } 'downgrade'
     Make-Release Editor '6.0.0'
@@ -129,5 +182,30 @@ try {
         finally { $test.Dispose() }
         Reject { Expand-GuiPackage $zip (Join-Path $root 'scratch') } "unsafe path $name"
     }
+
+    # Блокируем обратный перенос. Должны сохраниться обе папки с одним кодом.
+    Make-Release Editor '5.1.2'
+    Make-Release Viewer '5.0.1'
+    $message = ''
+    try {
+        & {
+            function Confirm-GuiSite($Site, $Releases) {
+                if ($Site -eq $live) {
+                    $stage = Get-ChildItem -LiteralPath $root -Directory -Filter 'g-*'
+                    [void] [IO.Directory]::CreateDirectory((Join-Path $stage.FullName 'www'))
+                    throw 'post-switch failure'
+                }
+                & $verify $Site $Releases
+            }
+            Update-GuiTree $root $true | Out-Null
+        }
+    }
+    catch { $message = $_.Exception.Message }
+    $stage = @(Get-ChildItem -LiteralPath $root -Directory -Filter 'g-*')
+    Check ($stage.Length -eq 1) 'unfinished rollback retains staging directory'
+    $saved = Join-Path $root ('www-bak-' + $stage[0].Name.Substring(2))
+    Check ($message.Contains('post-switch failure') -and $message.Contains($stage[0].FullName) -and
+        $message.Contains($saved) -and [IO.File]::ReadAllText((Join-Path $saved 'clark-editor/index.html')) -eq '5.1.1' -and
+        [IO.File]::ReadAllText($job) -eq 'ok') 'unfinished rollback identifies both paths and preserves previous site'
 }
 finally { [IO.Directory]::Delete($root, $true) }

@@ -183,13 +183,13 @@ dialog::backdrop{background:#0d213c75}#dialogHead{border-bottom:1px solid var(--
 <div class="asideFoot"><button class="ghost" data-guide="diagnostics"><i data-icon="activity"></i>Диагностика</button><button class="ghost" data-reset><i data-icon="reset"></i>Сбросить</button></div>
 </div><div class="footnote"><i data-icon="save"></i><span id="saved"></span></div></aside>
 <div id="pane" class="box"></div></div>
-<div class="split endnote"><span>CLARK Server 1.9.1 &nbsp;·&nbsp; Windows x64 &nbsp;·&nbsp; PowerShell 5.1</span><button class="link" data-guide="server-update">Обновление и восстановление</button>
+<div class="split endnote"><span>CLARK Server 1.9.2 &nbsp;·&nbsp; Windows x64 &nbsp;·&nbsp; PowerShell 5.1</span><button class="link" data-guide="server-update">Обновление и восстановление</button>
 <div class="mobileTools" style="display:none"><button class="ghost" data-guide="diagnostics">Диагностика</button><button data-reset class="ghost">Сбросить отметки</button></div></div>
 </main>
 <dialog id="manual" aria-label="Руководство CLARK Server"><div class="split" id="dialogHead"><strong>Руководство администратора</strong><button id="exitBook" aria-label="Закрыть" class="ghost"><i data-icon="close"></i></button></div><div class="manualLayout"><div class="manualL"><input type="search" id="filter" placeholder="Поиск по разделам" aria-label="Поиск по разделам"><div id="toc"></div></div><article id="book"></article></div></dialog>
 <div id="printPages" class="printOnly"></div><div class="floatnote" id="toasts" aria-live="polite" hidden></div>
 <template id="readme"><h1 id="clark-server-сборка-и-развёртывание-в-локальной-сети">CLARK Server. Сборка и развёртывание в локальной сети</h1>
-<p>Обновлено 22 декабря 2026 года. CLARK Server 1.9.1 · Editor 5.7.1 · Viewer 5.0.2.</p>
+<p>Обновлено 23 декабря 2026 года. CLARK Server 1.9.2 · Editor 5.7.1 · Viewer 5.0.2.</p>
 <p>Откройте мастер в Google Chrome или Microsoft Edge. Команды установки и обновления выполняйте на сервере в Windows PowerShell 5.1 x64 от имени администратора. Решатель устанавливается отдельно.</p>
 <ul>
 <li><strong>Сервер уже работает.</strong> Нажмите «Обновить сервер» вверху мастера. Для <a href="#server-update">обновления</a> достаточно пункта 4.1 мастера.</li>
@@ -662,7 +662,6 @@ $api.station | Format-List room,name,lesson</code></pre>
 <p>Для ранее установленного сервера с собственным сертификатом сохраняется <code>external</code>. Для перехода на <code>auto</code> в режиме рабочих мест явно укажите <code>"certificateMode": "auto"</code> в <code>server-install.json</code>, подготовьте актуальную копию таблицы, выполните <code>.\Install-ClarkServer.ps1 -ApplyConfig</code> и <a href="#trust">настройте доверие</a> на клиентах. Если сервер уже использует <code>auto</code>, при штатном обновлении каталог <code>%%DRIVE%%:\CLARK-Server\pki</code> и его корень сохраняются.</p>
 <p>Перед заменой программ установщик проверяет общую очередь. При ожидающем или выполняющемся задании он отложит обновление с кодом выхода <code>3</code>. Повторите команду после освобождения очереди. Если очередь занята, а служба <code>ClarkJobWorker</code> остановлена или отсутствует, укажите <code>-Repair</code>. Установщик попытается восстановить обработку заданий прежним комплектом, отложит замену файлов и вернёт <code>3</code>. Для этого нужны исправные файлы прежнего обработчика.</p>
 <p>Во время замены сайт кратковременно недоступен. После успешной замены повторите <a href="#client-access">проверку доступа с учебного ПК</a>.</p>
-<p>Предыдущий комплект сохраняется в <code>%%DRIVE%%:\CLARK-Server\bak-&lt;код&gt;</code>. Защитите его так же, как рабочую установку. Он содержит настройки доступа и при <code>external</code> ключ сайта. Очередь и результаты остаются в <code>jobs</code>. При неудачном переключении установщик попытается вернуть прежний комплект. Если сервер успел принять новые задания, откат может быть отложен. Сохраните журнал из <code>%%DRIVE%%:\ClarkServerInstall\logs</code>, проверьте состояние служб и очереди. Не останавливайте обработчик текущего расчёта.</p>
 <div class="scrolltable"><table>
 <thead>
 <tr class="header">
@@ -697,6 +696,11 @@ $api.station | Format-List room,name,lesson</code></pre>
 </tr>
 </tbody>
 </table></div>
+<h3 id="temporary-backups">Временные копии и удаление старых папок</h3>
+<p>С версии 1.9.2 установщик временно переносит прежние программы в <code>bak-&lt;код&gt;</code> и удаляет этот каталог после проверки служб, HTTPS и очереди. При <a href="#gui-update">отдельном обновлении сайта</a> так же используется <code>www-bak-&lt;код&gt;</code>. Сценарий проверяет обе версии, стартовые страницы и профиль Editor <code>lan</code>. При ошибке переключения или проверки сценарий пытается вернуть прежний комплект. После успешного отката временные каталоги удаляются. Если очистке мешает занятый файл или ссылка, сценарий выводит предупреждение с путём. Рабочая версия остаётся на месте.</p>
+<p><strong>Старые копии удаляются вручную.</strong> После успешного обновления и <a href="#test-calculation">пробного расчёта</a> убедитесь, что сейчас не выполняется обновление сервера или сайта. В Проводнике откройте <code>%%DRIVE%%:\CLARK-Server</code>. Выберите только оставшиеся от прежних успешных обновлений папки <code>bak-xxxxxxxx</code> и <code>www-bak-xxxxxxxx</code>, где <code>xxxxxxxx</code> — восемь шестнадцатеричных цифр. Удалите их. Останавливать работающие службы для этого не требуется. Папки могут содержать прежние настройки доступа и закрытый ключ сайта.</p>
+<p><strong>Если откат не завершён</strong>, сохраните обе папки с одинаковым кодом. Для сервера это <code>n-&lt;код&gt;</code> и <code>bak-&lt;код&gt;</code>, для сайта — <code>g-&lt;код&gt;</code> и <code>www-bak-&lt;код&gt;</code>. При сообщении о сбое или отложенном откате сначала проверьте журнал в <code>%%DRIVE%%:\ClarkServerInstall\logs</code> и состояние очереди. Не прерывайте принятые задания и не удаляйте папки до восстановления.</p>
+<p>Действующие <code>www</code>, <code>web</code>, <code>worker</code>, <code>caddy</code>, <code>jobs</code>, <code>pki</code> и файлы настроек оставьте на месте. Временные копии программ не заменяют резервное копирование данных расчётов и <a href="#certificates">хранилища сертификатов</a>.</p>
 <h2 id="github-build">Как сформировать новый архив на GitHub</h2>
 <p>Этот раздел нужен при выпуске нового комплекта. Для установки готового комплекта достаточно <a href="#download-server">шагов 1–4</a>.</p>
 <ol type="1">
@@ -883,8 +887,7 @@ ClientRootSha256 = (Get-FileHash &#39;%%DRIVE%%:\ClarkServerInstall\tls\user-roo
 <pre class="powershell"><code>%%DRIVE%%:\CLARK-Server\Update-ClarkGui.ps1 -Drive %%DRIVE%%
 %%DRIVE%%:\CLARK-Server\Update-ClarkGui.ps1 -Drive %%DRIVE%% -Apply</code></pre>
 <p>Сценарий получает два манифеста с GitHub Pages и проверяет номер версии каждого приложения. Если версия хотя бы одного приложения выросла, а другая не уменьшилась, он получает обе сборки из GitHub Releases.</p>
-<p>Оба архива проверяются до замены. При ошибке сети или несовпадении SHA-256 действующий сайт сохраняется. Копия Editor получает профиль <code>lan</code>. Сценарий переключает весь каталог <code>www</code> двумя переименованиями. В этот момент возможен короткий перерыв загрузки страниц. При ошибке второго переименования сценарий возвращает предыдущий каталог. Службы, Решатель, <code>jobs</code>, ключи, таблица рабочих мест и параметры домена сохраняются. Сохраните открытые проекты перед обновлением. После обновления перезагрузите вкладки и повторите <a href="#first-job">проверку доступа</a>.</p>
-<p>Если ошибка обнаружилась после переключения, приостановите расписание, переименуйте текущий <code>www</code> в отдельную папку вне веб-корня и верните выбранному <code>www-bak-&lt;код&gt;</code> имя <code>www</code>. Проверьте версии и доступ к очереди. Резервные копии занимают место на диске до их явного удаления администратором.</p>
+<p>Оба архива проверяются до замены. При ошибке сети или несовпадении SHA-256 действующий сайт сохраняется. Копия Editor получает профиль <code>lan</code>. Сценарий переключает весь каталог <code>www</code> двумя переименованиями. В этот момент возможен короткий перерыв загрузки страниц. После переключения сценарий повторно проверяет сайт и <a href="#temporary-backups">удаляет временную копию или выполняет откат</a>. Службы, Решатель, <code>jobs</code>, ключи, таблица рабочих мест и параметры домена сохраняются. Сохраните открытые проекты перед обновлением. После обновления перезагрузите вкладки и повторите <a href="#first-job">проверку доступа</a>.</p>
 <h2 id="хранение-заданий-и-восстановление">Хранение заданий и восстановление</h2>
 <p>Решатель выполняет по одному заданию из очереди. Число процессов MPI задаётся на сервере в <code>runtime.json</code>. Поле MPI в Editor на серверную настройку не влияет.</p>
 <div class="scrolltable"><table>

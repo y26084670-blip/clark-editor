@@ -106,12 +106,76 @@ function Expand-GuiPackage([string] $Archive, [string] $Directory) {
     finally { $zip.Dispose() }
 }
 
-function Switch-GuiSite($Site, $Next, $Backup) {
-    [IO.Directory]::Move($Site, $Backup)
-    try { [IO.Directory]::Move($Next, $Site) }
+function Confirm-GuiSite($Site, $Releases) {
+    foreach ($id in 'editor', 'viewer') {
+        $folder = Join-Path $Site "clark-$id"
+        $meta = [IO.File]::ReadAllText((Join-Path $folder 'clark-gui.json')) | ConvertFrom-Json
+        $index = [IO.FileInfo]::new((Join-Path $folder 'index.html'))
+        if ((Read-GuiVersion $meta $id) -ne [version]$Releases[$id].Info.version -or $index.Length -lt 1) {
+            throw "Неполная сборка $id."
+        }
+    }
+    $profile = [IO.File]::ReadAllText((Join-Path $Site 'clark-editor/clark-deployment.json')) | ConvertFrom-Json
+    if ($profile.deployment -cne 'lan') { throw 'Editor не настроен для локального сервера.' }
+}
+
+function Switch-GuiSite($Site, $Next, $Backup, $Releases, [ref] $KeepWork) {
+    $activated = $false
+    # При прерывании PowerShell может выполнить finally без захода в catch.
+    # До проверки сайта или полного отката оставляем след незавершённой замены.
+    $KeepWork.Value = $true
+    try { [IO.Directory]::Move($Site, $Backup) }
     catch {
-        [IO.Directory]::Move($Backup, $Site)
+        # Занятый сайт остался на месте, возвращать его не требуется.
+        if ([IO.Directory]::Exists($Site)) { $KeepWork.Value = $false }
         throw
+    }
+    try {
+        [IO.Directory]::Move($Next, $Site)
+        $activated = $true
+        Confirm-GuiSite $Site $Releases
+        $KeepWork.Value = $false
+    }
+    catch {
+        $failure = $_
+        try {
+            if ($activated) { [IO.Directory]::Move($Site, $Next) }
+            [IO.Directory]::Move($Backup, $Site)
+            $KeepWork.Value = $false
+        }
+        catch {
+            throw "Ошибка обновления GUI ($($failure.Exception.Message)). Откат не завершён ($($_.Exception.Message)). Проверьте $Site, $Backup и $Next."
+        }
+        throw $failure
+    }
+}
+
+# Проверяем дерево целиком до удаления. Не входим в ссылки и не удаляем
+# рекурсивно файлы, появившиеся после проверки.
+function Remove-GuiTemporaryDirectory([string] $Path, [switch] $PreviousSite) {
+    try {
+        $root = [IO.DirectoryInfo]::new($Path)
+        $pending = [Collections.Stack]::new()
+        $checked = [Collections.Stack]::new()
+        $pending.Push($root)
+        while ($pending.Count) {
+            $entry = $pending.Pop()
+            if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Обнаружена ссылка $($entry.FullName)." }
+            $checked.Push($entry)
+            if ($entry -is [IO.DirectoryInfo]) {
+                $children = $entry.GetFileSystemInfos()
+                if ($PreviousSite -and $entry -eq $root -and
+                    ($children.Length -ne 2 -or $children.Name -cnotcontains 'clark-editor' -or
+                     $children.Name -cnotcontains 'clark-viewer')) {
+                    throw 'В корне прежнего сайта обнаружены посторонние файлы или каталоги.'
+                }
+                foreach ($child in $children) { $pending.Push($child) }
+            }
+        }
+        while ($checked.Count) { $checked.Pop().Delete() }
+    }
+    catch {
+        Write-Warning "Не удалось удалить временный каталог $Path. $($_.Exception.Message)"
     }
 }
 
@@ -134,6 +198,7 @@ function Update-GuiTree([string] $Root, [bool] $Install) {
         if ([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) { throw "Обнаружена ссылка: $path" }
     }
     $work = $null
+    $keepWork = $false
     # The server installer uses this same lock for its whole switch, including rollback.
     $lockPath = Join-Path $Root 'gui-update.lock'
     if ((Test-Path -LiteralPath $lockPath) -and
@@ -150,9 +215,9 @@ function Update-GuiTree([string] $Root, [bool] $Install) {
         if ((Test-Path -LiteralPath $candidate) -or (Test-Path -LiteralPath $backup)) {
             throw 'Временный каталог уже занят. Повторите обновление.'
         }
+        [void] (New-Item -ItemType Directory -Path $candidate)
         $work = $candidate
         $next = Join-Path $work 'www'
-        [void] [IO.Directory]::CreateDirectory($work)
         $releases = @{}
         $newer = $false
         foreach ($product in 'Editor', 'Viewer') {
@@ -189,19 +254,18 @@ function Update-GuiTree([string] $Root, [bool] $Install) {
             $target = Join-Path $next "clark-$id"
             New-GuiDirectory (Join-Path $site "clark-$id") $target
             Expand-GuiPackage $item.Path $target
-            $meta = [IO.File]::ReadAllText((Join-Path $target 'clark-gui.json')) | ConvertFrom-Json
-            if ((Read-GuiVersion $meta $id) -ne [version]$info.version -or
-                (Get-Item -LiteralPath (Join-Path $target 'index.html')).Length -lt 1) {
-                throw "Неполная сборка $id."
-            }
         }
         [IO.File]::WriteAllText((Join-Path $next 'clark-editor/clark-deployment.json'), '{"deployment":"lan"}')
-        Switch-GuiSite $site $next $backup
-        Write-Output "Сайт обновлён. Предыдущий каталог сохранён в $backup."
+        Confirm-GuiSite $next $releases
+        Switch-GuiSite $site $next $backup $releases ([ref] $keepWork)
+        Remove-GuiTemporaryDirectory $backup -PreviousSite
+        Write-Output 'Сайт обновлён и проверен.'
     }
     finally {
-        $lock.Dispose()
-        if ($work -and [IO.Directory]::Exists($work)) { [IO.Directory]::Delete($work, $true) }
+        try {
+            if ($work -and !$keepWork) { Remove-GuiTemporaryDirectory $work }
+        }
+        finally { $lock.Dispose() }
     }
 }
 

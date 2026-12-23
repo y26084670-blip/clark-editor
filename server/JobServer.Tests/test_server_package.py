@@ -33,7 +33,7 @@ class ServerPackage(unittest.TestCase):
         for name in bundle.JOB_TEMPLATES:
             shutil.copyfile(bundle.SERVER / "deployment" / name, self.job / name)
         shutil.copyfile(bundle.SERVER / "JobServer/appsettings.json", self.job / "appsettings.json")
-        (self.job / "JobServer.deps.json").write_text('{"libraries":{"JobServer/1.9.1":{}}}')
+        (self.job / "JobServer.deps.json").write_text('{"libraries":{"JobServer/1.9.2":{}}}')
         with ZipFile(self.root / "caddy.zip", "w") as z:
             z.writestr("caddy.exe", "fixture")
             z.writestr("LICENSE", "notice")
@@ -396,7 +396,7 @@ class ServerPackage(unittest.TestCase):
                       "calculationType", "modelica", "omModels", "outputOM", "results.json"):
             self.assertIn(label, steps)
         self.assertNotIn("«серверный расчёт»", steps)
-        self.assertIn("CLARK Server 1.9.1", html)
+        self.assertIn("CLARK Server 1.9.2", html)
 
     @unittest.skipUnless(shutil.which("node"), "Requires Node.js")
     def test_wizard_server_is_always_first(self):
@@ -827,6 +827,11 @@ class ServerPackage(unittest.TestCase):
             self.assertIn("CLARK-RootCA.cer", notes)
             self.assertIn("-SelectNetwork", notes)
             quick = z.read("START.txt").decode("utf-8-sig")
+            for guide in (quick, z.read("README.md").decode(), unescape(z.read(wizard).decode())):
+                self.assertIn("Старые копии удаляются вручную", guide)
+                for folder in ("n-<код>", "bak-<код>", "g-<код>", "www-bak-<код>"):
+                    self.assertIn(folder, guide)
+                self.assertNotIn("до их явного удаления администратором", guide)
             self.assertIn("-SelectNetwork", quick)
             self.assertIn(r".\Install-ClarkTrust.ps1", quick)
             self.assertNotRegex(quick, r"(?m)^#|<a id=|```")
@@ -836,7 +841,7 @@ class ServerPackage(unittest.TestCase):
                     self.assertIn(bundle.DOWNLOAD + "/" + name, help_text)
                 self.assertIn(r"D:\ClarkServerInstall", help_text)
             metadata = json.loads(z.read("server-bundle.json"))
-            self.assertEqual(metadata["jobServer"], "1.9.1")
+            self.assertEqual(metadata["jobServer"], "1.9.2")
             self.assertEqual(metadata["tag"], "server-current")
             self.assertEqual(metadata["commit"], "a" * 40)
             self.assertTrue(metadata["builtAt"].endswith("+00:00"))
